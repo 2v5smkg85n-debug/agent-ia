@@ -20,7 +20,7 @@ Les securites, dans le code et pas dans un reglage :
   - chaque ordre porte une reference ecrite sur le disque AVANT l'envoi : apres une panne, l'ordre est retrouve chez
     Kraken au lieu d'etre envoye une seconde fois.
 
-Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider
+Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider | essai
 """
 import base64
 import fcntl
@@ -152,7 +152,7 @@ def cle_verifiee(ch):
 def etat_vide(mode, maintenant):
     return {"version": 1, "mode": mode, "cree": int(maintenant), "positions": {}, "clos": [], "intention": None,
             "pnl_realise": 0.0, "base_pnl": 0.0, "coupe": None, "jour_traite": 0, "ref": 0, "ordres_blancs": {},
-            "dernier_passage": 0, "resume": {}, "echecs": 0}
+            "dernier_passage": 0, "resume": {}, "echecs": 0, "essais": []}
 
 
 def charger_etat(ch, mode, maintenant):
@@ -435,7 +435,10 @@ class BourseReelle:
     def __init__(self, k):
         self.k = k
 
-    def _ajouter(self, params):
+    def _ajouter(self, params, valider=False):
+        if valider:                                   # Kraken controle la forme de l'ordre et ne le place pas
+            self.k.prive("AddOrder", dict(params, validate="true"), relance=False)
+            return None
         r = self.k.prive("AddOrder", params, relance=False)
         ids = r.get("txid") or []
         if not ids:
@@ -447,14 +450,14 @@ class BourseReelle:
                               "volume": "%.*f" % (info["lot_dec"], volume), "price": "%.*f" % (info["prix_dec"], prix_limite),
                               "oflags": "fciq", "userref": ref})
 
-    def poser_stop(self, info, volume, prix, ref):
+    def poser_stop(self, info, volume, prix, ref, valider=False):
         return self._ajouter({"ordertype": "stop-loss", "type": "sell", "pair": info["alt"],
                               "volume": "%.*f" % (info["lot_dec"], volume), "price": "%.*f" % (info["prix_dec"], prix),
-                              "oflags": "fciq", "userref": ref})
+                              "oflags": "fciq", "userref": ref}, valider)
 
-    def vendre(self, info, volume, ref):
+    def vendre(self, info, volume, ref, valider=False):
         return self._ajouter({"ordertype": "market", "type": "sell", "pair": info["alt"],
-                              "volume": "%.*f" % (info["lot_dec"], volume), "oflags": "fciq", "userref": ref})
+                              "volume": "%.*f" % (info["lot_dec"], volume), "oflags": "fciq", "userref": ref}, valider)
 
     def ordre(self, txid):
         r = self.k.prive("QueryOrders", {"txid": txid})
@@ -1059,6 +1062,9 @@ def cmd_etat(ch, horloge=time.time):
     for m in ("reel", "blanc"):
         if os.path.exists(ch.stop(m)):
             print("ARRÊT DÉFINITIF en place (%s) : %s" % (os.path.basename(ch.stop(m)), open(ch.stop(m), encoding="utf-8").read().strip()))
+    essais = (lire_json(ch.etat("reel"), {}) or {}).get("essais") or []
+    if essais:
+        print("Essais réels faits : %d ; coût total %.2f EUR (comptés à part, pas dans les trades)." % (len(essais), -sum(t["pnl"] for t in essais)))
     if mode == "blanc" and (lire_json(ch.etat("reel"), {}) or {}).get("positions"):
         print("ATTENTION : des positions RÉELLES sont ouvertes mais la clé n'est plus valide : leurs stops restent chez "
               "Kraken, mais le module ne les gère plus. Refaites : python3 kraken_reel.py cle")
@@ -1306,6 +1312,130 @@ def cmd_liquider(ch, lire=input, **kw):
         v.close()
 
 
+def cmd_essai(ch, lire=input, transport=transport_http, dormir=time.sleep, horloge=time.time, alerter=None):
+    """Essai REEL du circuit complet, une seule fois et au plus petit montant du module : achat de BTC, stop pose chez
+    Kraken, controle du stop tel que Kraken l'a enregistre, retrait du stop, revente. Il passe par les memes fonctions
+    que le module (ouvrir, proteger, sortir). Si l'essai est interrompu, la position reste une position normale du
+    module : son stop est chez Kraken et les passages suivants la gerent."""
+    if not cle_verifiee(ch):
+        print("L'essai exige une clé vérifiée. Commande : python3 kraken_reel.py cle")
+        return 1
+    v = verrou(ch)
+    if v is None:
+        print("Un passage est en cours : réessayez dans une minute.")
+        return 1
+    try:
+        cle, secret = lire_cle(ch)
+        k = Kraken(transport, cle, secret, dormir, horloge, ch.nonce)
+        etat = charger_etat(ch, "reel", horloge())
+        mot = Moteur(ch, k, "reel", charger_reglages(ch), etat, BourseReelle(k), horloge,
+                     alerter if alerter is not None else alerter_telegram(ch), True)
+        if os.path.exists(ch.stop("reel")):
+            print("Arrêt définitif en place (%s) : pas d'essai." % os.path.basename(ch.stop("reel")))
+            return 1
+        if PAIRE_BTC in etat["positions"] or etat.get("intention"):
+            print("Le module a déjà une position BTC ou un achat en cours : pas d'essai maintenant.")
+            return 1
+        try:
+            info = paires_eur(k)[PAIRE_BTC]
+            m = mesures(bougies_paire(k, PAIRE_BTC, horloge(), combler_fin=False))
+            c = cours(k, {PAIRE_BTC})[PAIRE_BTC]
+            solde = mot.b.solde_eur()
+        except Exception as e:
+            print("Essai impossible : Kraken ne répond pas correctement (%s). Rien n'a été acheté." % e)
+            return 1
+        volume, raison = taille(info, c["ask"], m["atr"], mot.r["risque"]) if m else (None, "bougies BTC illisibles")
+        if volume is None:
+            print("Essai impossible : %s. Rien n'a été acheté." % raison)
+            return 1
+        cout, stop = volume * c["ask"], au_pas(c["ask"] - ATR_MULT * m["atr"], info)
+        print("ESSAI RÉEL avec de l'argent réel, une seule fois :")
+        print("  1. achat de %.8g BTC, soit environ %.2f EUR (vous avez %.2f EUR disponibles) ;" % (volume, cout, solde))
+        print("  2. stop posé chez Kraken vers %.8g EUR (%.1f %% plus bas), puis relu chez Kraken ;"
+              % (stop, (c["ask"] - stop) / c["ask"] * 100))
+        print("  3. retrait du stop et revente immédiate au marché.")
+        print("  Coût attendu : environ %.2f EUR (frais des deux ordres et écart achat-vente)."
+              % (cout * (2 * FRAIS_PCT / 100 + (c["ask"] - c["bid"]) / c["ask"])))
+        if solde < cout * (1 + GLISSEMENT_MAX_PCT / 100) * (1 + FRAIS_PCT / 100):
+            print("Pas assez d'euros disponibles sur Kraken pour cet essai. Rien n'a été acheté.")
+            return 1
+        for nom, forme in (("stop", lambda: mot.b.poser_stop(info, volume, stop, 1, valider=True)),
+                           ("vente au marché", lambda: mot.b.vendre(info, volume, 1, valider=True))):
+            try:
+                forme()
+            except ErreurKraken as e:
+                if not e.contient("Insufficient funds"):          # sans BTC sur le compte, ce refus-la est normal
+                    print("Kraken refuse la forme de l'ordre de %s (%s). Rien n'a été acheté." % (nom, e))
+                    return 1
+            except Incertain as e:
+                print("Kraken n'a pas répondu au contrôle de l'ordre de %s (%s). Rien n'a été acheté." % (nom, e))
+                return 1
+        if _propre(lire("Tapez ESSAI pour confirmer : ")).upper() != "ESSAI":
+            print("Non confirmé : rien n'a été acheté.")
+            return 1
+        mot.note("essai", "Essai réel demandé par l'utilisateur : achat, stop, revente de BTC.", alerte=True)
+        avant = etat["pnl_realise"]
+        raison = mot.ouvrir(info, m)
+        pos = etat["positions"].get(PAIRE_BTC)
+        for ligne in mot.lignes:
+            print("  " + ligne)
+        del mot.lignes[:]
+        if pos is None:
+            if raison:
+                print("Achat non fait : %s." % raison)
+            reste = "un achat reste à vérifier au prochain passage" if etat.get("intention") else "il ne reste rien d'ouvert"
+            print("ESSAI_ECHEC : %s. Envoyez cette sortie." % reste)
+            return 1
+        constats = []
+        try:
+            if not pos.get("stop_txid"):
+                raise RuntimeError("le stop n'a pas d'identifiant (réponse de Kraken perdue)")
+            brut = k.prive("QueryOrders", {"txid": pos["stop_txid"]})[pos["stop_txid"]]
+            d = brut.get("descr") or {}
+            constats = [("ordre ouvert chez Kraken", brut.get("status") in ("open", "pending")),
+                        ("type stop-loss à la vente", d.get("ordertype") == "stop-loss" and d.get("type") == "sell"),
+                        ("prix du stop %s = %.8g attendu" % (d.get("price"), pos["stop"]),
+                         abs(float(d.get("price") or 0) - pos["stop"]) <= (info.get("pas") or 10 ** -info["prix_dec"]) * 1.01),
+                        ("volume %s = %.8g acheté" % (brut.get("vol"), mot.restant(pos)),
+                         abs(float(brut.get("vol") or 0) - mot.restant(pos)) < 10 ** -info["lot_dec"])]
+        except Exception as e:
+            constats = [("relecture du stop chez Kraken (%s)" % e, False)]
+        print("Stop relu chez Kraken :")
+        for texte, bon in constats:
+            print("  %s %s" % ("OK   " if bon else "ÉCART", texte))
+        stop_txid = pos.get("stop_txid")
+        try:
+            mot.sortir(pos, "essai")
+        except Exception as e:
+            mot.note("erreur", "Revente de l'essai interrompue : %s" % e, alerte=True)
+        for ligne in mot.lignes:
+            print("  " + ligne)
+        if PAIRE_BTC in etat["positions"]:
+            print("ESSAI_INCOMPLET : la revente n'est pas encore confirmée. La position reste gérée par le module : "
+                  "son stop est chez Kraken et la revente est reprise au prochain passage (dans 15 minutes au plus).")
+            print("Pour suivre : python3 kraken_reel.py etat")
+            return 1
+        trade = etat["clos"].pop()                    # un essai n'est pas un trade de la strategie : range a part
+        etat["pnl_realise"] = avant
+        etat["essais"].append(trade)
+        mot.sauver()
+        retire = True
+        try:
+            retire = not stop_txid or mot.b.ordre(stop_txid)["statut"] != "ouvert"
+        except Exception:
+            pass
+        print("  %s stop retiré de chez Kraken après la revente" % ("OK   " if retire else "ÉCART"))
+        print("Résultat de l'essai : %+.2f EUR (achat %.2f EUR, frais %.2f + %.2f EUR)."
+              % (trade["pnl"], trade["cout"], trade["frais_entree"], trade["frais_sortie"]))
+        if retire and all(bon for _, bon in constats):
+            print("ESSAI_REUSSI : achat, stop chez Kraken et revente fonctionnent. Il ne reste rien d'ouvert.")
+            return 0
+        print("ESSAI_A_REVOIR : la position est revendue, mais un contrôle ci-dessus est en écart. Envoyez cette sortie.")
+        return 1
+    finally:
+        v.close()
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -1332,6 +1462,8 @@ def main(argv=None):
         return cmd_regler(ch, argv[1], argv[2])
     if commande == "liquider":
         return cmd_liquider(ch)
+    if commande == "essai":
+        return cmd_essai(ch)
     print(__doc__.strip().splitlines()[-1])
     return 1
 

@@ -607,3 +607,74 @@ def test_collage_inverse_remis_dans_l_ordre_et_double_collage_refuse(tmp_path, c
     saisies = iter([SECRET, SECRET])
     assert kr.cmd_cle(ch, lire=lambda invite: next(saisies), **_kw(fk)) == 1 and kr.lire_cle(ch) == (None, None)
     assert "deux fois" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Essai reel : achat, stop, revente
+# ---------------------------------------------------------------------------------------------------------------------
+def _essai(ch, fk, mot="ESSAI", alertes=None):
+    return kr.cmd_essai(ch, lire=lambda invite: mot, alerter=(alertes.append if alertes is not None else (lambda t: None)), **_kw(fk))
+
+
+def test_essai_reel_achete_pose_le_stop_le_relit_et_revend_sans_rien_laisser(tmp_path, capsys):
+    ch, fk, alertes = chemins(tmp_path, cle=True, verifie=True), marche(), []           # interrupteur reel NON mis
+    assert _essai(ch, fk, alertes=alertes) == 0
+    sortie = capsys.readouterr().out
+    assert "ESSAI_REUSSI" in sortie and "ÉCART" not in sortie and sortie.count("OK   ") == 5
+    assert CLE not in sortie and SECRET not in sortie
+    achats, stops, ventes = fk.ordres_envoyes("buy"), fk.ordres_envoyes("sell", "stop-loss"), fk.ordres_envoyes("sell", "market")
+    assert len(achats) == len(stops) == len(ventes) == 1 and achats[0]["pair"] == "XBTEUR"
+    assert stops[0]["volume"] == ventes[0]["volume"] == achats[0]["volume"]
+    assert float(stops[0]["price"]) < float(achats[0]["price"])
+    assert not [o for o in fk.ordres.values() if o["status"] == "open"]                   # plus aucun ordre chez Kraken
+    assert float(fk.soldes.get("XXBT", 0)) == 0 and 999.0 < float(fk.soldes["ZEUR"]) < 1000.0
+    e = kr.lire_json(ch.etat("reel"), {})
+    assert not e["positions"] and not e["clos"] and e["pnl_realise"] == 0 and len(e["essais"]) == 1
+    assert e["essais"][0]["motif"] == "essai" and -1.0 < e["essais"][0]["pnl"] < 0
+    assert any("Essai réel" in a for a in alertes) and any("Achat XBTEUR" in a for a in alertes)
+    assert kr.choisir_mode(ch, fk.t)[0] == "blanc"                                        # l'essai n'active pas le reel
+    kr.cmd_etat(ch, horloge=fk.horloge)
+    assert "Essais réels faits : 1" in capsys.readouterr().out
+
+
+def test_essai_sans_confirmation_ou_sans_cle_verifiee_n_envoie_aucun_ordre(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True, verifie=True), marche()
+    assert _essai(ch, fk, mot="oui") == 1 and not fk.ordres_envoyes() and not fk.ordres
+    assert "rien n'a été acheté" in capsys.readouterr().out
+    ch2 = chemins(tmp_path / "b", cle=True)
+    assert _essai(ch2, fk) == 1 and not fk.ordres_envoyes()
+    kr.ecrire_json(ch.etat("reel"), dict(kr.etat_vide("reel", fk.t), intention={"ref": 1}))
+    assert _essai(ch, fk) == 1 and not fk.ordres_envoyes()
+
+
+def test_essai_arrete_avant_l_achat_si_kraken_refuse_la_forme_du_stop_ou_si_les_euros_manquent(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True, verifie=True), marche()
+    fk.pannes["AddOrder"] = [("erreur", "EGeneral:Invalid arguments")]
+    assert _essai(ch, fk) == 1 and not fk.ordres_envoyes()
+    assert "refuse la forme de l'ordre de stop" in capsys.readouterr().out
+    fk.pannes["AddOrder"] = [("erreur", "EOrder:Insufficient funds")]                     # sans BTC : refus normal, on continue
+    fk.soldes["ZEUR"] = "3.0000"
+    assert _essai(ch, fk) == 1 and not fk.ordres_envoyes()
+    assert "Pas assez d'euros" in capsys.readouterr().out
+
+
+def test_essai_stop_impossible_a_poser_revend_tout_de_suite_et_le_dit(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True, verifie=True), marche()
+    fk.pannes["AddOrder"] = [None, None, None] + [("erreur", "EOrder:Trading agreement required")] * 3
+    assert _essai(ch, fk) == 1
+    sortie = capsys.readouterr().out
+    assert "ESSAI_ECHEC" in sortie and "impossible à poser" in sortie and "il ne reste rien d'ouvert" in sortie
+    assert float(fk.soldes.get("XXBT", 0)) == 0 and not [o for o in fk.ordres.values() if o["status"] == "open"]
+    assert not kr.lire_json(ch.etat("reel"), {})["positions"]
+
+
+def test_essai_interrompu_apres_l_achat_la_position_reste_geree_par_le_module(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True, verifie=True), marche()
+    fk.pannes["CancelOrder"] = [("erreur", "EService:Unavailable")] * 3                   # le stop ne peut pas etre retire
+    assert _essai(ch, fk) == 1 and "ESSAI_INCOMPLET" in capsys.readouterr().out
+    e = kr.lire_json(ch.etat("reel"), {})
+    assert list(e["positions"]) == ["XXBTZEUR"] and e["positions"]["XXBTZEUR"]["stop_txid"]
+    assert [o for o in fk.ordres.values() if o["status"] == "open" and o["descr"]["ordertype"] == "stop-loss"]
+    assert kr.choisir_mode(ch, fk.t)[:2] == ("reel", False)                               # gestion seule, sans achat
+    passer(ch, fk)                                                                        # le passage suivant finit la sortie
+    assert not kr.lire_json(ch.etat("reel"), {})["positions"] and float(fk.soldes.get("XXBT", 0)) == 0

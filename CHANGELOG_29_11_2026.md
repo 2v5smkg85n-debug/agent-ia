@@ -160,9 +160,34 @@ Mise à jour et nouvelle vérification de la clé déjà enregistrée :
 rm -rf /tmp/maj && mkdir -p /tmp/maj && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz -C /tmp/maj --strip-components=1 agent-ia-main/kraken_reel.py && grep -q "CAUSES_CLE_INCONNUE" /tmp/maj/kraken_reel.py && python3 -m py_compile /tmp/maj/kraken_reel.py && cp /tmp/maj/kraken_reel.py ~/agent-ia/ && cd ~/agent-ia && python3 kraken_reel.py verifier; echo fin
 ```
 
+## Ajout du soir : la commande d'essai réel
+
+Demande : « On peut faire un essai, une ouverture avec TP et SL correcte ». La clé venait d'être vérifiée par Kraken.
+
+Nouvelle commande `essai` : un aller-retour réel, une seule fois, pour contrôler tout le circuit avant de laisser le module tourner.
+
+1. Elle annonce le montant (la taille normale d'un trade du module, environ 10 € de bitcoin avec 1 € de risque), le prix du stop et le coût attendu (environ 0,16 € au cours du 29/11 au soir).
+2. Avant tout achat, elle fait contrôler par Kraken la forme de l'ordre de stop et de l'ordre de vente, sans les placer. En cas de refus, rien n'est acheté.
+3. Elle demande de taper ESSAI.
+4. Elle achète, pose le stop chez Kraken, puis relit le stop chez Kraken et compare : ordre ouvert, type stop-loss à la vente, prix, volume.
+5. Elle retire le stop, revend au marché, vérifie qu'il ne reste ni ordre ni position, et affiche le résultat en euros.
+
+Points à savoir :
+
+- L'essai passe par les mêmes fonctions que le module (achat, protection, sortie) : c'est le vrai circuit qui est essayé.
+- Il n'active pas le mode réel et ne compte pas dans les trades de la stratégie (il est rangé à part, visible dans `etat`).
+- S'il est interrompu après l'achat, la position reste protégée par son stop chez Kraken et le module la reprend au passage suivant.
+- Pas d'objectif de gain (TP) : c'est voulu. La stratégie retenue n'en a pas, son gain vient de quelques très gros trades qu'un objectif couperait (raisonnement, pas une mesure). Côté Kraken, l'ordre de clôture attaché à un achat ne peut pas porter à la fois un objectif et un stop (source : https://support.kraken.com/fr/articles/360038640052-conditional-close). La sortie en gain se fait donc par la règle journalière : vente quand la clôture passe sous le plus bas des 10 jours précédents.
+
+Cinq tests ajoutés (182 au total) : essai complet, refus sans confirmation ou sans clé vérifiée, arrêt avant l'achat si Kraken refuse la forme d'un ordre ou si les euros manquent, stop impossible à poser, essai interrompu repris par le module.
+
+```
+rm -rf /tmp/maj && mkdir -p /tmp/maj && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz -C /tmp/maj --strip-components=1 agent-ia-main/kraken_reel.py && grep -q "ESSAI_REUSSI" /tmp/maj/kraken_reel.py && python3 -m py_compile /tmp/maj/kraken_reel.py && cp /tmp/maj/kraken_reel.py ~/agent-ia/ && cd ~/agent-ia && python3 kraken_reel.py essai; echo fin
+```
+
 ## Vérifications faites
 
-- 177 tests passent (134 anciens, 43 nouveaux), sous Python 3.10 comme sur le VPS.
+- 182 tests passent (134 anciens, 48 nouveaux), sous Python 3.10 comme sur le VPS.
 - Les mesures du module ont été comparées à la recherche sur 579 cryptos et 23 122 jours : aucun écart.
 - Rejeu complet du module sur 9 ans, à blanc puis par le chemin réel face à un faux Kraken : mêmes résultats.
 - Installation, premier passage, `etat` et désinstallation essayés sur une copie du VPS.
