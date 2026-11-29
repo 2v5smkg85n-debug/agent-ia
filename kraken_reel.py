@@ -30,6 +30,7 @@ import hmac
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -1114,7 +1115,14 @@ def cmd_verifier(ch, transport=transport_http, dormir=time.sleep, horloge=time.t
         print("Aucune clé enregistrée. Commande : python3 kraken_reel.py cle")
         return 1
     k = Kraken(transport, cle, secret, dormir, horloge, ch.nonce)
-    ok, retrait = True, None
+    ok, retrait, erreurs = True, None, {}
+    print("Forme de la clé enregistrée : " + forme_cle(cle, secret) + ".")
+
+    def refuser(texte):
+        ecrire_json(ch.verif, {"ok": False, "empreinte": empreinte(cle), "quand": int(horloge())})
+        print(texte)
+        print("CLE_REFUSEE : les autres essais n'ont pas été faits.")
+        return 1
 
     def essai(nom, f):
         nonlocal ok
@@ -1122,6 +1130,7 @@ def cmd_verifier(ch, transport=transport_http, dormir=time.sleep, horloge=time.t
             print("  OK    " + nom + " : " + str(f()))
         except Exception as e:
             ok = False
+            erreurs[nom] = e
             print("  ÉCHEC " + nom + " : " + str(e))
 
     def solde():
@@ -1147,8 +1156,8 @@ def cmd_verifier(ch, transport=transport_http, dormir=time.sleep, horloge=time.t
         try:
             k.prive("CancelOrder", {"txid": "OAAAAA-AAAAA-AAAAAA"}, relance=False)
         except ErreurKraken as e:
-            if e.contient("Permission denied"):
-                raise
+            if any(e.contient(x) for x in ("Permission denied", "EAPI", "lockout", "EService")):
+                raise                                 # « ordre inconnu » prouve le droit ; ces erreurs-la, non
         return "droit présent"
 
     def retrait_interdit():
@@ -1165,6 +1174,15 @@ def cmd_verifier(ch, transport=transport_http, dormir=time.sleep, horloge=time.t
 
     print("Vérification de la clé (aucun ordre n'est placé) :")
     essai("lecture du solde", solde)
+    e = erreurs.get("lecture du solde")                 # inutile d'insister si Kraken ne reconnait pas la cle
+    if isinstance(e, ErreurKraken) and e.contient("Invalid key"):
+        return refuser(CAUSES_CLE_INCONNUE)
+    if isinstance(e, ErreurKraken) and e.contient("Invalid signature"):
+        return refuser("Kraken reconnaît la clé API mais pas la clé privée : le deuxième texte collé n'est pas le bon "
+                       "ou est incomplet.\nRelancez : python3 kraken_reel.py cle")
+    if isinstance(e, ErreurKraken) and e.contient("Temporary lockout"):
+        return refuser("Kraken bloque ce serveur quelques minutes après plusieurs essais avec une clé refusée.\n"
+                       "Attendez 15 minutes, puis : python3 kraken_reel.py verifier")
     essai("lecture des ordres ouverts", lambda: "%d ordre(s) ouvert(s) sur le compte" % len(k.prive("OpenOrders").get("open") or {}))
     essai("lecture des ordres terminés", lambda: (k.prive("ClosedOrders", {"start": int(horloge()) - 3600}), "droit présent")[1])
     essai("création d'ordre", ordre_essai)
@@ -1177,13 +1195,37 @@ def cmd_verifier(ch, transport=transport_http, dormir=time.sleep, horloge=time.t
 
 
 def _propre(texte):
-    return "".join(texte.replace("\u00a0", " ").split())
+    """Retire ce qu'un collage sur telephone peut ajouter : sequences du terminal, espaces, caracteres invisibles."""
+    texte = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", texte)
+    return "".join(c for c in texte if 33 <= ord(c) <= 126)
+
+
+def forme_cle(cle, secret):
+    """Decrit la cle sans la montrer : longueurs seulement."""
+    return ("clé API de %d caractères, clé privée de %d caractères (chez Kraken : d'habitude 56 et 88)"
+            % (len(cle or ""), len(secret or "")))
+
+
+CAUSES_CLE_INCONNUE = """Kraken ne reconnaît pas cette clé API. Causes possibles, de la plus fréquente à la plus rare :
+  1. le texte collé n'est pas le bon ou est incomplet (comparez les longueurs ci-dessus à 56 et 88) ;
+  2. la clé a été créée ailleurs que dans Kraken Pro > Settings > API (une clé « Futures » ne marche pas ici) ;
+  3. la clé a une date d'expiration dépassée, ou a été supprimée ;
+  4. la clé est limitée à une adresse IP qui n'est pas celle de ce serveur.
+Le plus simple : supprimez cette clé sur Kraken, créez-en une neuve, puis relancez : python3 kraken_reel.py cle
+N'insistez pas avec une clé refusée : au bout de plusieurs essais, Kraken bloque ce serveur quelques minutes."""
 
 
 def cmd_cle(ch, lire=getpass.getpass, **kw):
     print("La saisie est masquée : rien ne s'affiche quand vous collez, c'est normal.")
     cle = _propre(lire("Collez la clé API (API Key) puis Entrée : "))
     secret = _propre(lire("Collez la clé privée (Private Key) puis Entrée : "))
+    if cle and cle == secret:
+        print("Le même texte a été collé deux fois : rien n'a été enregistré. Copiez « API key », collez, "
+              "puis copiez « Private key », collez.")
+        return 1
+    if len(cle) >= 80 > len(secret) >= 40:
+        cle, secret = secret, cle
+        print("Les deux textes étaient dans l'ordre inverse (clé privée en premier) : ils ont été remis dans l'ordre.")
     try:
         if len(cle) < 20 or len(base64.b64decode(secret, validate=True)) < 32:
             raise ValueError

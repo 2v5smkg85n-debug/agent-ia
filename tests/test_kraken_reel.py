@@ -566,9 +566,44 @@ def test_module_autonome_bibliotheque_standard_seule_et_jamais_importe_par_le_bo
     arbre = ast.parse(open(os.path.join(RACINE, "kraken_reel.py"), encoding="utf-8").read())
     importes = {a.name.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.Import) for a in n.names}
     importes |= {n.module.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom)}
-    assert importes <= {"base64", "fcntl", "getpass", "hashlib", "hmac", "json", "math", "os", "statistics", "sys",
+    assert importes <= {"base64", "fcntl", "getpass", "hashlib", "hmac", "json", "math", "os", "re", "statistics", "sys",
                         "time", "urllib"}
     for nom in os.listdir(RACINE):
         if nom.endswith(".py") and nom != "kraken_reel.py":
             assert "kraken_reel" not in open(os.path.join(RACINE, nom), encoding="utf-8", errors="replace").read(), nom
     assert base64.b64decode(SECRET)
+
+
+def test_cle_inconnue_de_kraken_un_seul_appel_et_explication_sans_montrer_la_cle(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True), marche()
+    fk.pannes["Balance"] = [("erreur", "EAPI:Invalid key")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and not kr.cle_verifiee(ch)
+    sortie = capsys.readouterr().out
+    assert [m for g, m, p in fk.appels if g == "prive"] == ["Balance"]                    # pas six essais : un seul
+    assert "ne reconnaît pas cette clé" in sortie and "CLE_REFUSEE" in sortie and "OK " not in sortie
+    assert "%d caractères" % len(CLE) in sortie and "%d caractères" % len(SECRET) in sortie
+    assert CLE not in sortie and SECRET not in sortie
+    fk.pannes["Balance"] = [("erreur", "EAPI:Invalid signature")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and "clé privée" in capsys.readouterr().out
+    fk.pannes["Balance"] = [("erreur", "EGeneral:Temporary lockout")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and "15 minutes" in capsys.readouterr().out
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 0 and kr.cle_verifiee(ch)                    # la bonne cle passe ensuite
+
+
+def test_annulation_refusee_par_la_cle_n_est_pas_comptee_comme_un_droit(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True), marche()
+    fk.pannes["CancelOrder"] = [("erreur", "EAPI:Invalid key")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and "ÉCHEC annulation" in capsys.readouterr().out
+    fk.pannes["CancelOrder"] = [("erreur", "EGeneral:Permission denied")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and not kr.cle_verifiee(ch)
+
+
+def test_collage_inverse_remis_dans_l_ordre_et_double_collage_refuse(tmp_path, capsys):
+    ch, fk = chemins(tmp_path), marche()
+    saisies = iter(["\x1b[200~" + SECRET + "\x1b[201~", "\u200b" + CLE + "\u00a0"])   # prive d'abord, parasites du collage
+    assert kr.cmd_cle(ch, lire=lambda invite: next(saisies), **_kw(fk)) == 0
+    assert kr.lire_cle(ch) == (CLE, SECRET) and "ordre inverse" in capsys.readouterr().out
+    os.remove(ch.cle)
+    saisies = iter([SECRET, SECRET])
+    assert kr.cmd_cle(ch, lire=lambda invite: next(saisies), **_kw(fk)) == 1 and kr.lire_cle(ch) == (None, None)
+    assert "deux fois" in capsys.readouterr().out

@@ -140,9 +140,29 @@ touch ~/agent-ia/kraken_reel.STOP; echo fin
 - La dernière commande est l'arrêt d'urgence.
 - Désinstaller : `cd ~/agent-ia && bash installer_kraken_reel.sh desinstaller; echo fin` (refusé tant que des positions réelles sont ouvertes).
 
+## Correctif du soir : clé refusée par Kraken (« Invalid key »)
+
+Au premier essai sur le VPS, Kraken a répondu « EAPI:Invalid key » à tous les contrôles. D'après Kraken, cette erreur veut dire que la clé API envoyée est absente, mal formée, supprimée, expirée ou désactivée (sources : https://docs.kraken.com/exchange/guides/general/errors et https://support.kraken.com/fr/articles/360001491786-api-error-messages). Kraken prévient aussi qu'insister avec une clé inconnue bloque temporairement le serveur.
+
+Ce qui a été corrigé dans le module :
+
+- La ligne « annulation d'ordre » affichait OK alors que la clé était refusée : c'était une erreur du contrôle, corrigée.
+- La vérification s'arrête maintenant au premier appel si Kraken ne reconnaît pas la clé (un appel au lieu de six) et explique les causes possibles.
+- Elle affiche la longueur des deux textes enregistrés, jamais leur contenu, pour voir tout de suite si le collage est incomplet (d'habitude 56 et 88 caractères).
+- La saisie retire les caractères parasites d'un collage sur téléphone, remet les deux textes dans l'ordre s'ils ont été collés à l'envers, et refuse le même texte collé deux fois.
+- Messages dédiés si la clé privée est fausse ou si Kraken a bloqué le serveur.
+
+Essai fait contre le vrai Kraken avec une clé inventée de la bonne forme : même réponse « Invalid key », un seul appel, explication affichée. Trois tests ajoutés (177 au total).
+
+Mise à jour et nouvelle vérification de la clé déjà enregistrée :
+
+```
+rm -rf /tmp/maj && mkdir -p /tmp/maj && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz -C /tmp/maj --strip-components=1 agent-ia-main/kraken_reel.py && grep -q "CAUSES_CLE_INCONNUE" /tmp/maj/kraken_reel.py && python3 -m py_compile /tmp/maj/kraken_reel.py && cp /tmp/maj/kraken_reel.py ~/agent-ia/ && cd ~/agent-ia && python3 kraken_reel.py verifier; echo fin
+```
+
 ## Vérifications faites
 
-- 174 tests passent (134 anciens, 40 nouveaux), sous Python 3.10 comme sur le VPS.
+- 177 tests passent (134 anciens, 43 nouveaux), sous Python 3.10 comme sur le VPS.
 - Les mesures du module ont été comparées à la recherche sur 579 cryptos et 23 122 jours : aucun écart.
 - Rejeu complet du module sur 9 ans, à blanc puis par le chemin réel face à un faux Kraken : mêmes résultats.
 - Installation, premier passage, `etat` et désinstallation essayés sur une copie du VPS.
