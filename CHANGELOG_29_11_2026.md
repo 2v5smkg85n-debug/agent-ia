@@ -177,7 +177,7 @@ Points à savoir :
 - L'essai passe par les mêmes fonctions que le module (achat, protection, sortie) : c'est le vrai circuit qui est essayé.
 - Il n'active pas le mode réel et ne compte pas dans les trades de la stratégie (il est rangé à part, visible dans `etat`).
 - S'il est interrompu après l'achat, la position reste protégée par son stop chez Kraken et le module la reprend au passage suivant.
-- Pas d'objectif de gain (TP) : c'est voulu. La stratégie retenue n'en a pas, son gain vient de quelques très gros trades qu'un objectif couperait (raisonnement, pas une mesure). Côté Kraken, l'ordre de clôture attaché à un achat ne peut pas porter à la fois un objectif et un stop (source : https://support.kraken.com/fr/articles/360038640052-conditional-close). La sortie en gain se fait donc par la règle journalière : vente quand la clôture passe sous le plus bas des 10 jours précédents.
+- Pas d'objectif de gain (TP) : c'est voulu. La stratégie retenue n'en a pas, son gain vient de quelques très gros trades qu'un objectif couperait (raisonnement, pas une mesure). Côté Kraken, l'ordre de clôture attaché à un achat ne peut pas porter à la fois un objectif et un stop (source : https://support.kraken.com/articles/360038640052-conditional-close). La sortie en gain se fait donc par la règle journalière : vente quand la clôture passe sous le plus bas des 10 jours précédents.
 
 Cinq tests ajoutés (182 au total) : essai complet, refus sans confirmation ou sans clé vérifiée, arrêt avant l'achat si Kraken refuse la forme d'un ordre ou si les euros manquent, stop impossible à poser, essai interrompu repris par le module.
 
