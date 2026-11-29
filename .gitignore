@@ -41,3 +41,16 @@ rejeu_journal.log
 .rejeu_libs
 .rejeu_libs/
 .rejeu_libs.tmp/
+
+# mode reel Kraken (29/11/2026) : etat, reglages, journal et cle restent sur la machine
+kraken_reel_etat.json
+kraken_blanc_etat.json
+kraken_reel_reglages.json
+kraken_reel_verif.json
+kraken_reel_nonce
+kraken_reel.verrou
+kraken_reel_journal.jsonl
+kraken_reel.STOP
+kraken_blanc.STOP
+*.tmp
+*.cle

@@ -1,0 +1,574 @@
+"""Tests hors ligne du 29/11/2026 : mode reel Kraken (kraken_reel.py). Aucun appel reseau : tout passe par un faux
+Kraken qui controle la signature et le nonce de chaque appel prive et tient un carnet d'ordres.
+On verifie surtout les securites : a blanc par defaut, plafonds, arret definitif, jamais de vente d'un actif que le
+module n'a pas achete, jamais de second achat apres une panne."""
+import ast
+import base64
+import fcntl
+import json
+import math
+import os
+import stat
+import sys
+
+import pytest
+
+RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, RACINE)
+sys.path.insert(0, os.path.join(RACINE, "tests"))
+
+import kraken_reel as kr                       # noqa: E402
+from faux_kraken import CLE, SECRET, FauxKraken  # noqa: E402
+
+JOUR = 86400
+MINUIT = 1795910400          # 2026-11-29 00:00 UTC
+T = MINUIT + 180             # heure du premier passage de la journee
+
+
+def serie(n=300, depart=10.0, pente=0.0, vol=200_000.0, fin=MINUIT, dernier=None):
+    """n bougies journalieres terminees, la derniere etant celle de la veille de « fin ». Petite oscillation de 1 %.
+    dernier=(o, h, l, c) remplace la derniere bougie (une cassure, par exemple)."""
+    b, prix = [], depart
+    for i in range(n):
+        c = depart * (1 + pente) ** i * (1 + 0.01 * math.sin(i * 1.3))
+        b.append([fin - (n - i) * JOUR, prix, max(prix, c) * 1.002, min(prix, c) * 0.998, c, vol / c])
+        prix = c
+    if dernier:
+        b[-1][1:5] = list(dernier)
+    return b
+
+
+def marche(t=T, btc_pente=0.002, cassures=("AAAEUR",), calmes=("BBBEUR", "CCCEUR", "DDDEUR")):
+    fk = FauxKraken(t)
+    fk.ajouter("XXBTZEUR", serie(depart=30000.0, pente=btc_pente, vol=40e6), alt="XBTEUR", base="XXBT", prix_dec=1)
+    for i, nom in enumerate(cassures):
+        fk.ajouter(nom, serie(vol=5e6 - i * 1e6, dernier=(10.0, 11.6, 9.98, 11.5)), ordermin=0.5)
+    for i, nom in enumerate(calmes):
+        fk.ajouter(nom, serie(vol=1e6 - i * 1e5), ordermin=0.5)
+    return fk
+
+
+def chemins(tmp_path, reel=False, cle=False, verifie=False, **reglages):
+    ch = kr.Chemins(str(tmp_path), str(tmp_path / "cle.json"))
+    kr.ecrire_json(ch.reglages, dict(reglages, reel=reel))
+    if cle:
+        kr.ecrire_json(ch.cle, {"cle": CLE, "secret": SECRET}, prive=True)
+    if verifie:
+        kr.ecrire_json(ch.verif, {"ok": True, "empreinte": kr.empreinte(CLE), "quand": T})
+    return ch
+
+
+def passer(ch, fk, alertes=None):
+    mot, texte = kr.construire(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge,
+                               alerter=(alertes.append if alertes is not None else (lambda t: None)))
+    mot.passage()
+    return mot
+
+
+def reel(tmp_path, **reglages):
+    return chemins(tmp_path, reel=True, cle=True, verifie=True, **reglages)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Signature et calculs
+# ---------------------------------------------------------------------------------------------------------------------
+def test_signature_identique_au_vecteur_de_la_documentation_kraken():
+    secret = "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg=="
+    donnees = "nonce=1616492376594&ordertype=limit&pair=XBTUSD&price=37500&type=buy&volume=1.25"
+    assert kr.signer("/0/private/AddOrder", donnees, "1616492376594", secret) == \
+        "4/dpxb3iT4tp/ZCVEwSnEsLxx0bqyhLpdfOpc6fn7OR8+UClSV5n9E6aSS8MPtnRfp32bAb0nmbRn6H8ndwLUQ=="
+
+
+def test_mesures_suivent_les_definitions_de_la_recherche():
+    b = [tuple(x) for x in serie(200, pente=0.003)]
+    m = kr.mesures(b)
+    h, l, c = [x[2] for x in b], [x[3] for x in b], [x[4] for x in b]
+    assert m["haut_canal"] == max(h[-21:-1]) and m["bas_canal"] == min(l[-11:-1])      # le jour du signal est exclu
+    tr = [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(180, 200)]
+    assert m["atr"] == pytest.approx(sum(tr) / 20)
+    assert m["moyenne"] == pytest.approx(sum(c[-100:]) / 100)
+    assert m["volume_eur"] == pytest.approx(sorted(c[i] * b[i][5] for i in range(170, 200))[15], rel=1e-3)
+    assert m["age"] == 199 and kr.mesures(b[:20]) is None
+
+
+def test_la_bougie_du_jour_en_cours_n_est_jamais_lue_et_les_trous_sont_combles():
+    lignes = [[MINUIT - 4 * JOUR, 1, 2, 0.5, 1.5, 0, 10, 1], [MINUIT - 2 * JOUR, 1.5, 3, 1, 2.5, 0, 10, 1],
+              [MINUIT, 2.5, 99, 0.01, 50, 0, 10, 1]]
+    b = kr.bougies_closes(lignes, T)
+    assert [x[0] for x in b] == [MINUIT - 4 * JOUR, MINUIT - 3 * JOUR, MINUIT - 2 * JOUR, MINUIT - JOUR]
+    assert b[1][1:] == (1.5, 1.5, 1.5, 1.5, 0.0) and b[3][1:] == (2.5, 2.5, 2.5, 2.5, 0.0)
+    assert all(x[2] < 99 for x in b)
+    assert kr.bougies_closes(lignes, T, combler_fin=False)[-1][0] == MINUIT - 2 * JOUR
+
+
+def test_signal_d_achat_exige_cassure_et_anciennete():
+    cassure = [tuple(x) for x in serie(dernier=(10.0, 11.6, 9.98, 11.5))]
+    assert kr.signal_entree(kr.mesures(cassure))
+    assert not kr.signal_entree(kr.mesures([tuple(x) for x in serie()]))
+    assert not kr.signal_entree(kr.mesures(cassure[-100:]))                              # cotee depuis moins de 120 jours
+    assert kr.signal_sortie(kr.mesures([tuple(x) for x in serie(dernier=(10.0, 10.0, 8.9, 9.0))]))
+
+
+def test_taille_arrondie_vers_le_bas_minimums_et_bornes_du_stop():
+    info = {"ordermin": 0.5, "costmin": 0.45, "lot_dec": 2, "prix_dec": 3, "pas": 0.001}
+    assert kr.taille(info, 10.0, 0.27, 1.0) == (1.85, None)                              # 1 / (2 x 0,27) = 1,8518...
+    assert kr.taille(info, 10.0, 0.27, 1.0)[0] * 2 * 0.27 <= 1.0
+    assert kr.taille(info, 10.0, 0.04, 1.0)[0] is None                                    # stop de 0,8 % : trop serre
+    assert kr.taille(info, 10.0, 2.0, 1.0)[0] is None                                     # stop de 40 % : trop large
+    assert kr.taille(info, 10.0, 1.4, 1.0) == (0.5, None)                                 # minimum Kraken : 1,4 EUR risques
+    assert kr.taille(info, 10.0, 1.6, 1.0)[0] is None                                     # minimum Kraken : 1,6 EUR, refuse
+    assert kr.taille(dict(info, costmin=50.0), 10.0, 0.27, 1.0)[0] is None
+    assert kr.au_pas(10.96449, info) == 10.964
+
+
+def test_classement_ecarte_les_jetons_adosses_et_garde_vingt_paires():
+    mes = {"P%02d" % i: {"volume_eur": 1e6 - i * 1e4, "cloture": 10.0, "atr": 0.3} for i in range(30)}
+    mes["ADOSSE"] = {"volume_eur": 9e9, "cloture": 1.0, "atr": 0.001}
+    mes["VIDE"] = None
+    mes["PETITE"] = {"volume_eur": 5e4, "cloture": 10.0, "atr": 0.3}
+    top = kr.classement(mes)
+    assert top == ["P%02d" % i for i in range(20)]
+    assert kr.classement({"PETITE": mes["PETITE"]}) == []
+
+
+def test_les_stablecoins_ne_sont_jamais_des_paires_du_module():
+    fk = marche()
+    fk.ajouter("USDTEUR", serie(depart=0.92, vol=9e9))
+    fk.ajouter("PAXGEUR", serie(depart=3300.0, vol=9e9))
+    k = kr.Kraken(fk.transport, dormir=fk.dormir, horloge=fk.horloge)
+    assert {"USDTEUR", "PAXGEUR"}.isdisjoint(kr.paires_eur(k)) and "AAAEUR" in kr.paires_eur(k)
+
+
+def test_reglages_bornes_meme_si_le_fichier_est_modifie(tmp_path):
+    ch = chemins(tmp_path, reel="true", risque=500, positions=99, plafond=1e9, perte_max=-3)
+    r = kr.charger_reglages(ch)
+    assert r == {"reel": False, "risque": 10.0, "positions": 12, "plafond": 2000.0, "perte_max": 5.0}
+    kr.ecrire_json(ch.reglages, {"risque": "n'importe quoi", "plafond": float("nan")})
+    assert kr.charger_reglages(ch)["risque"] == 1.0 and kr.charger_reglages(ch)["plafond"] == 150.0
+    assert kr.cmd_regler(ch, "risque", "50") == 1 and kr.cmd_regler(ch, "risque", "2,5") == 0
+    assert kr.charger_reglages(ch)["risque"] == 2.5
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A blanc par defaut ; le reel exige cle + verification + interrupteur
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_blanc_tant_que_les_trois_conditions_ne_sont_pas_reunies(tmp_path):
+    assert kr.choisir_mode(chemins(tmp_path / "a"), T)[0] == "blanc"
+    assert kr.choisir_mode(chemins(tmp_path / "b", reel=True), T)[0] == "blanc"
+    assert kr.choisir_mode(chemins(tmp_path / "c", reel=True, cle=True), T)[0] == "blanc"
+    assert kr.choisir_mode(chemins(tmp_path / "d", reel=False, cle=True, verifie=True), T)[0] == "blanc"
+    ch = chemins(tmp_path / "e", reel=True, cle=True, verifie=True)
+    assert kr.choisir_mode(ch, T)[:2] == ("reel", True)
+    kr.ecrire_json(ch.cle, {"cle": CLE + "x", "secret": SECRET})                          # autre cle : a reverifier
+    assert kr.choisir_mode(ch, T)[0] == "blanc"
+
+
+@pytest.fixture(autouse=True)
+def _dossiers(tmp_path):
+    for nom in "abcde":
+        (tmp_path / nom).mkdir(exist_ok=True)
+
+
+def test_a_blanc_aucun_appel_prive_et_cycle_complet_jusqu_au_stop(tmp_path):
+    ch, fk, alertes = chemins(tmp_path), marche(), []
+    mot = passer(ch, fk, alertes)
+    pos = mot.e["positions"]["AAAEUR"]
+    m = kr.mesures(kr.bougies_closes([[b[0], b[1], b[2], b[3], b[4], 0, b[5], 0] for b in fk.jours["AAAEUR"]], T))
+    assert pos["prix_entree"] == pytest.approx(11.5 * 1.001) and pos["volume"] * 2 * m["atr"] <= 1.0
+    assert pos["stop"] == pytest.approx(pos["prix_entree"] - 2 * m["atr"], abs=1e-4) and pos["stop_txid"]
+    assert pos["frais_entree"] == pytest.approx(pos["cout"] * 0.008)
+    assert len(alertes) == 1 and "à blanc" in alertes[0]
+    fk.heures["AAAEUR"] = [[MINUIT + 3600, 11.4, 11.4, pos["stop"] * 0.99, pos["stop"] * 0.995]]
+    fk.t = MINUIT + 2 * 3600 + 120
+    mot = passer(ch, fk, alertes)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "stop"
+    trade = mot.e["clos"][0]
+    assert trade["recu"] == pytest.approx(trade["volume"] * pos["stop"] * 0.998)                # stop moins 0,2 % de glissement
+    assert trade["pnl"] == pytest.approx(trade["recu"] * 0.992 - trade["cout"] * 1.008, abs=1e-3)   # frais 0,8 % de chaque cote
+    assert -1.6 < trade["r"] < -1.0
+    assert mot.e["pnl_realise"] == pytest.approx(trade["pnl"], abs=1e-3)
+    assert all(genre == "public" for genre, _, _ in fk.appels) and not fk.ordres
+    assert not os.path.exists(ch.etat("reel")) and os.path.exists(ch.etat("blanc"))
+
+
+def test_sortie_quand_la_cloture_passe_sous_le_plus_bas_de_dix_jours(tmp_path):
+    ch, fk = chemins(tmp_path), marche()
+    passer(ch, fk)
+    prix = 11.5
+    for _ in range(15):                                                                   # la tendance monte quinze jours
+        fk.jour_suivant(AAAEUR=(prix, prix + 0.65, prix - 0.05, prix + 0.6))
+        prix += 0.6
+        mot = passer(ch, fk)
+        assert "AAAEUR" in mot.e["positions"]
+    fk.jour_suivant(AAAEUR=(prix, prix, 13.4, 13.5))                                      # puis casse le plus bas de 10 jours
+    mot = passer(ch, fk)
+    assert not mot.e["positions"]
+    trade = mot.e["clos"][0]
+    assert trade["motif"] == "canal" and trade["r"] > 2.5 and trade["pnl"] > 0
+    assert trade["recu"] == pytest.approx(trade["volume"] * 13.5 * 0.999)
+    assert mot.e["ordres_blancs"][[t for t, o in mot.e["ordres_blancs"].items() if "stop" in o][0]]["statut"] == "annule"
+
+
+def test_btc_sous_sa_moyenne_cent_jours_aucun_achat_et_aucun_classement(tmp_path):
+    ch, fk = chemins(tmp_path), marche(btc_pente=-0.002)
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and not mot.e["resume"]["btc_ok"] and mot.e["jour_traite"] == MINUIT - JOUR
+    assert [m for _, m, _ in fk.appels] == ["OHLC"]                                       # BTC seulement
+    passer(ch, fk)
+    assert len(fk.appels) == 1                                                            # journee deja traitee
+
+
+def test_passage_trop_tard_dans_la_journee_pas_d_achat(tmp_path):
+    ch, fk = chemins(tmp_path), marche(t=MINUIT + 8 * 3600)
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and "trop tard" in mot.e["resume"]["entrees"]
+
+
+def test_nombre_de_positions_et_capital_investi_plafonnes(tmp_path):
+    ch, fk = chemins(tmp_path / "a", positions=2), marche(cassures=("AAAEUR", "EEEEUR", "FFFEUR"))
+    mot = passer(ch, fk)
+    assert sorted(mot.e["positions"]) == ["AAAEUR", "EEEEUR"]                             # les plus echangees d'abord
+    assert any("FFFEUR" in x for x in mot.e["resume"]["ecartes"])
+    ch, fk = chemins(tmp_path / "b", risque=10, plafond=150), marche()
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and "plafond" in mot.e["resume"]["ecartes"][0]
+    ch, fk = chemins(tmp_path / "c", risque=1, plafond=30), marche(cassures=("AAAEUR", "EEEEUR", "FFFEUR"))
+    mot = passer(ch, fk)
+    assert len(mot.e["positions"]) == 1 and mot.investi() <= 30
+
+
+def test_pas_de_rachat_le_lendemain_d_une_sortie(tmp_path):
+    ch, fk = chemins(tmp_path), marche()
+    stop = passer(ch, fk).e["positions"]["AAAEUR"]["stop"]
+    fk.heures["AAAEUR"] = [[MINUIT + 3600, 11.4, 11.4, stop * 0.99, 11.0]]
+    fk.jour_suivant(AAAEUR=(11.5, 12.6, stop * 0.99, 12.5))                               # stop touche, puis nouveau plus haut
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "stop"
+    assert "sortie trop récente" in " ".join(mot.e["resume"]["ecartes"])
+
+
+def test_arret_definitif_a_la_perte_maximale_et_le_module_ne_se_relance_pas(tmp_path):
+    ch, fk, alertes = chemins(tmp_path, risque=5, perte_max=5, plafond=2000), marche(cassures=("AAAEUR", "EEEEUR")), []
+    mot = passer(ch, fk, alertes)
+    assert len(mot.e["positions"]) == 2
+    stop = mot.e["positions"]["AAAEUR"]["stop"]
+    fk.heures["AAAEUR"] = [[MINUIT + 3600, 11.4, 11.4, stop * 0.9, stop * 0.9]]
+    fk.t = MINUIT + 2 * 3600
+    mot = passer(ch, fk, alertes)
+    assert not mot.e["positions"]                                                         # la seconde est vendue aussi
+    assert {t["motif"] for t in mot.e["clos"]} == {"stop", "arrêt définitif"}
+    assert os.path.exists(ch.stop("blanc")) and any("ARRÊT DÉFINITIF" in a for a in alertes)
+    for _ in range(3):                                                                    # nouvelles cassures : rien
+        fk.jour_suivant(EEEEUR=(11.5, 13.1, 11.4, 13.0), AAAEUR=(11.0, 13.1, 10.9, 13.0))
+        mot = passer(ch, fk, alertes)
+        assert not mot.e["positions"] and os.path.exists(ch.stop("blanc"))
+        assert "arrêt définitif" in mot.e["resume"]["entrees"]
+    source = open(os.path.join(RACINE, "kraken_reel.py"), encoding="utf-8").read()
+    assert "os.remove" not in source and "os.unlink" not in source                        # le module n'efface rien
+    os.remove(ch.stop("blanc"))                                                           # seul l'utilisateur le retire
+    fk.jour_suivant(EEEEUR=(13.0, 15.1, 12.9, 15.0))
+    mot = passer(ch, fk, alertes)
+    assert mot.e["base_pnl"] == pytest.approx(mot.e["pnl_realise"]) and mot.e["coupe"] is None
+    assert "EEEEUR" in mot.e["positions"]
+
+
+def test_fichier_d_arret_cree_a_la_main_vend_tout(tmp_path):
+    ch, fk = chemins(tmp_path), marche()
+    assert passer(ch, fk).e["positions"]
+    open(ch.stop("blanc"), "w").write("arret demande")
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "arrêt définitif"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Mode reel, face au faux Kraken
+# ---------------------------------------------------------------------------------------------------------------------
+def test_reel_achat_limite_immediat_puis_stop_pose_chez_kraken(tmp_path):
+    ch, fk, alertes = reel(tmp_path), marche(), []
+    mot = passer(ch, fk, alertes)
+    achats, stops = fk.ordres_envoyes("buy"), fk.ordres_envoyes("sell", "stop-loss")
+    assert len(achats) == 1 and len(stops) == 1 and not fk.ordres_envoyes("sell", "market")
+    assert achats[0]["ordertype"] == "limit" and achats[0]["timeinforce"] == "IOC" and achats[0]["oflags"] == "fciq"
+    assert float(achats[0]["price"]) == pytest.approx(11.5 * 1.001 * 1.005, abs=1e-4)    # au plus 0,5 % au-dessus
+    pos = mot.e["positions"]["AAAEUR"]
+    assert float(stops[0]["volume"]) == pytest.approx(pos["volume"]) and float(stops[0]["price"]) == pos["stop"]
+    assert fk.ordres[pos["stop_txid"]]["status"] == "open" and mot.mode == "reel"
+    assert pos["frais_entree"] == pytest.approx(float(fk.ordres[pos["achat_txid"]]["fee"]))
+    assert achats[0]["userref"] != stops[0]["userref"]
+    assert "[KRAKEN RÉEL]" in alertes[0] and os.path.exists(ch.etat("reel")) and not os.path.exists(ch.etat("blanc"))
+
+
+def test_reel_stop_execute_par_kraken_les_chiffres_viennent_de_kraken(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    pos = dict(passer(ch, fk).e["positions"]["AAAEUR"])
+    fk.declencher("AAAEUR", pos["stop"] * 0.997)
+    fk.t += 900
+    mot = passer(ch, fk)
+    trade = mot.e["clos"][0]
+    o = fk.ordres[pos["stop_txid"]]
+    assert not mot.e["positions"] and trade["motif"] == "stop"
+    assert trade["recu"] == pytest.approx(float(o["cost"])) and trade["frais_sortie"] == pytest.approx(float(o["fee"]))
+    assert trade["pnl"] == pytest.approx(float(fk.soldes["ZEUR"]) - 1000.0, abs=1e-3)   # le compte dit la meme chose
+    assert len(fk.ordres_envoyes()) == 2
+
+
+def test_reel_ne_vend_jamais_ce_qu_il_n_a_pas_achete(tmp_path):
+    ch, fk = reel(tmp_path, risque=5, perte_max=5, plafond=2000), marche(cassures=("AAAEUR", "EEEEUR"))
+    fk.soldes.update({"AAA": "1000.0000000000", "EEE": "7.0000000000", "XXBT": "2.0000000000", "DOT": "55.0000000000"})
+    mot = passer(ch, fk)
+    achetes = {p["paire"]: p["volume"] for p in mot.e["positions"].values()}
+    fk.declencher("AAAEUR", mot.e["positions"]["AAAEUR"]["stop"] * 0.9)                  # grosse perte -> arret definitif
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and os.path.exists(ch.stop("reel"))
+    for p in fk.ordres_envoyes("sell"):
+        assert float(p["volume"]) <= achetes[fk._nom(p["pair"])] + 1e-9
+    assert {fk._nom(p["pair"]) for p in fk.ordres_envoyes()} == {"AAAEUR", "EEEEUR"}
+    assert float(fk.soldes["AAA"]) == pytest.approx(1000.0, abs=1e-7) and float(fk.soldes["EEE"]) == pytest.approx(7.0, abs=1e-7)
+    assert fk.soldes["XXBT"] == "2.0000000000" and fk.soldes["DOT"] == "55.0000000000"
+
+
+def test_reel_stop_impossible_a_poser_vente_immediate(tmp_path):
+    ch, fk, alertes = reel(tmp_path), marche(), []
+    fk.pannes["AddOrder"] = [None] + [("erreur", "EOrder:Trading agreement required")] * 3
+    mot = passer(ch, fk, alertes)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "stop impossible à poser"
+    ventes = fk.ordres_envoyes("sell", "market")
+    assert len(ventes) == 1 and float(ventes[0]["volume"]) == pytest.approx(mot.e["clos"][0]["volume"])
+    assert any("impossible à poser" in a for a in alertes)
+    assert not [o for o in fk.ordres.values() if o["status"] == "open"]
+
+
+def test_reel_reponse_perdue_l_achat_est_retrouve_jamais_renvoye(tmp_path):
+    ch, fk, alertes = reel(tmp_path), marche(), []
+    fk.pannes["AddOrder"] = ["reponse_perdue"]                                            # Kraken achete, la reponse se perd
+    mot = passer(ch, fk, alertes)
+    assert not mot.e["positions"] and mot.e["intention"] and mot.e["intention"]["txid"] is None
+    assert any("aucun second envoi" in a for a in alertes)
+    fk.t += 900
+    mot = passer(ch, fk, alertes)
+    assert len(fk.ordres_envoyes("buy")) == 1 and mot.e["intention"] is None
+    pos = mot.e["positions"]["AAAEUR"]
+    assert pos["volume"] == pytest.approx(float(fk.ordres[pos["achat_txid"]]["vol_exec"]))
+    assert fk.ordres[pos["stop_txid"]]["status"] == "open" and len(fk.ordres_envoyes("sell", "stop-loss")) == 1
+
+
+def test_reel_coupure_avant_l_envoi_rien_n_est_achete_ni_rachete(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.pannes["AddOrder"] = ["coupure"]
+    mot = passer(ch, fk)
+    assert mot.e["intention"] and not fk.ordres
+    fk.t += 300
+    assert passer(ch, fk).e["intention"]                                                  # moins de 10 minutes : on attend
+    fk.t += 600
+    mot = passer(ch, fk)
+    assert mot.e["intention"] is None and not mot.e["positions"] and not fk.ordres
+    assert not fk.ordres_envoyes("sell")
+
+
+def test_reel_arret_du_processus_entre_l_achat_et_le_stop(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.pannes["QueryOrders"] = ["coupure"] * 40                                           # l'achat part, le suivi tombe
+    with pytest.raises(Exception):
+        passer(ch, fk)
+    etat = json.load(open(ch.etat("reel")))
+    assert etat["intention"]["txid"] and not etat["positions"] and len(fk.ordres_envoyes("buy")) == 1
+    fk.pannes["QueryOrders"] = []
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert len(fk.ordres_envoyes("buy")) == 1 and fk.ordres[mot.e["positions"]["AAAEUR"]["stop_txid"]]["status"] == "open"
+
+
+def test_reel_stop_annule_hors_du_module_il_est_repose(tmp_path):
+    ch, fk, alertes = reel(tmp_path), marche(), []
+    pos = passer(ch, fk).e["positions"]["AAAEUR"]
+    fk.ordres[pos["stop_txid"]]["status"] = "canceled"
+    fk.t += 900
+    mot = passer(ch, fk, alertes)
+    nouveau = mot.e["positions"]["AAAEUR"]["stop_txid"]
+    assert nouveau != pos["stop_txid"] and fk.ordres[nouveau]["status"] == "open"
+    assert any("reposé" in a for a in alertes)
+
+
+def test_reel_stop_repose_dont_la_reponse_se_perd_pas_de_stop_en_double(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.pannes["AddOrder"] = [None, "reponse_perdue"]
+    mot = passer(ch, fk)
+    assert mot.e["positions"]["AAAEUR"]["stop_txid"] is None and mot.e["positions"]["AAAEUR"]["stop_ref"]
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert len(fk.ordres_envoyes("sell", "stop-loss")) == 1
+    assert fk.ordres[mot.e["positions"]["AAAEUR"]["stop_txid"]]["status"] == "open"
+
+
+def test_reel_achat_execute_en_partie_le_stop_porte_sur_ce_qui_est_execute(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.partiel = 0.5
+    mot = passer(ch, fk)
+    pos = mot.e["positions"]["AAAEUR"]
+    assert pos["volume"] == pytest.approx(float(fk.ordres_envoyes("buy")[0]["volume"]) / 2)
+    assert float(fk.ordres_envoyes("sell", "stop-loss")[0]["volume"]) == pytest.approx(pos["volume"])
+
+
+def test_reel_achat_non_execute_le_signal_est_abandonne(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.partiel = 0.0
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["intention"] is None and not fk.ordres_envoyes("sell")
+    fk.t += 900
+    passer(ch, fk)
+    assert len(fk.ordres_envoyes("buy")) == 1                                             # pas de nouvelle tentative
+
+
+def test_reel_pas_assez_d_euros_aucun_ordre(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    fk.soldes["ZEUR"] = "5.0000"
+    mot = passer(ch, fk)
+    assert not fk.ordres_envoyes() and "pas assez d'euros" in mot.e["resume"]["ecartes"][0]
+
+
+def test_reel_interrupteur_retire_plus_d_achat_mais_les_positions_restent_gerees(tmp_path):
+    ch, fk = reel(tmp_path), marche(cassures=("AAAEUR",))
+    pos = dict(passer(ch, fk).e["positions"]["AAAEUR"])
+    assert kr.cmd_blanc(ch) == 0 and kr.choisir_mode(ch, T)[:2] == ("reel", False)
+    fk.jour_suivant(BBBEUR=(10.0, 11.6, 9.98, 11.5))                                      # une cassure : pas d'achat
+    mot = passer(ch, fk)
+    assert sorted(mot.e["positions"]) == ["AAAEUR"] and len(fk.ordres_envoyes("buy")) == 1
+    fk.declencher("AAAEUR", pos["stop"])
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "stop"
+    assert kr.choisir_mode(ch, T)[0] == "blanc"                                           # plus rien de reel a gerer
+
+
+def test_reel_sortie_canal_annule_le_stop_puis_vend_exactement_l_achat(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    passer(ch, fk)
+    prix = 11.5
+    for _ in range(15):
+        fk.jour_suivant(AAAEUR=(prix, prix + 0.65, prix - 0.05, prix + 0.6))
+        prix += 0.6
+        passer(ch, fk)
+    fk.jour_suivant(AAAEUR=(prix, prix, 13.4, 13.5))
+    mot = passer(ch, fk)
+    trade = mot.e["clos"][0]
+    assert trade["motif"] == "canal" and trade["pnl"] > 0 and not mot.e["positions"]
+    assert not [o for o in fk.ordres.values() if o["status"] == "open"]                    # plus aucun stop orphelin
+    vente = fk.ordres_envoyes("sell", "market")
+    assert len(vente) == 1 and float(vente[0]["volume"]) == pytest.approx(trade["volume"])
+    assert trade["pnl"] == pytest.approx(float(fk.soldes["ZEUR"]) - 1000.0, abs=1e-3)
+    assert float(fk.soldes.get("AAA", 0)) == pytest.approx(0.0, abs=1e-7)
+
+
+def test_reel_vente_refusee_le_stop_est_remis_et_la_sortie_reprise(tmp_path):
+    ch, fk, alertes = reel(tmp_path), marche(), []
+    passer(ch, fk)
+    open(ch.stop("reel"), "w").write("arret demande")
+    fk.pannes["AddOrder"] = [("erreur", "EService:Unavailable")]
+    fk.t += 900
+    mot = passer(ch, fk, alertes)
+    pos = mot.e["positions"]["AAAEUR"]
+    assert pos["sortie"] == "arrêt définitif" and fk.ordres[pos["stop_txid"]]["status"] == "open"
+    fk.t += 900
+    mot = passer(ch, fk, alertes)
+    assert not mot.e["positions"] and not [o for o in fk.ordres.values() if o["status"] == "open"]
+    assert sum("refusée" in a for a in alertes) == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Cle, verification, commandes
+# ---------------------------------------------------------------------------------------------------------------------
+def _kw(fk):
+    return {"transport": fk.transport, "dormir": fk.dormir, "horloge": fk.horloge}
+
+
+def test_verifier_ne_place_aucun_ordre_et_refuse_une_cle_qui_peut_retirer(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, cle=True), marche()
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 0 and kr.cle_verifiee(ch)
+    assert "CLE_VERIFIEE" in capsys.readouterr().out
+    assert not fk.ordres and not fk.ordres_envoyes()
+    assert all(p.get("validate") == "true" for g, m, p in fk.appels if m == "AddOrder")
+    fk.droit_retrait = True
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and not kr.cle_verifiee(ch)
+    assert "PEUT retirer" in capsys.readouterr().out
+    fk.droit_retrait = False
+    fk.pannes["Balance"] = [("erreur", "EGeneral:Permission denied")]
+    assert kr.cmd_verifier(ch, **_kw(fk)) == 1 and not kr.cle_verifiee(ch)
+
+
+def test_saisie_de_la_cle_masquee_fichier_prive_espaces_iphone_retires(tmp_path, capsys):
+    ch, fk = chemins(tmp_path), marche()
+    saisies = iter([CLE + "\u00a0", " " + SECRET + "\u00a0\n"])
+    assert kr.cmd_cle(ch, lire=lambda invite: next(saisies), **_kw(fk)) == 0
+    assert kr.lire_cle(ch) == (CLE, SECRET) and stat.S_IMODE(os.stat(ch.cle).st_mode) == 0o600
+    sortie = capsys.readouterr().out
+    assert SECRET not in sortie and CLE not in sortie
+    saisies = iter(["trop court", "pas du base64 !"])
+    assert kr.cmd_cle(ch, lire=lambda invite: next(saisies), **_kw(fk)) == 1 and kr.lire_cle(ch) == (CLE, SECRET)
+    assert SECRET not in open(os.path.join(RACINE, ".gitignore")).read()
+    assert not os.path.exists(ch.env)                                                     # rien n'est ecrit dans .env
+
+
+def test_passage_en_reel_exige_cle_verifiee_et_confirmation(tmp_path):
+    ch = chemins(tmp_path, cle=True)
+    assert kr.cmd_reel(ch, lire=lambda invite: "REEL") == 1 and not kr.charger_reglages(ch)["reel"]
+    kr.ecrire_json(ch.verif, {"ok": True, "empreinte": kr.empreinte(CLE)})
+    assert kr.cmd_reel(ch, lire=lambda invite: "oui") == 1 and not kr.charger_reglages(ch)["reel"]
+    assert kr.cmd_reel(ch, lire=lambda invite: "reel\u00a0") == 0 and kr.charger_reglages(ch)["reel"]
+    assert kr.choisir_mode(ch, T)[0] == "reel"
+
+
+def test_etat_et_signaux_ne_modifient_rien(tmp_path, capsys):
+    ch, fk = chemins(tmp_path), marche()
+    assert kr.cmd_signaux(ch, **_kw(fk)) == 0
+    sortie = capsys.readouterr().out
+    assert "SIGNAL D'ACHAT" in sortie and "achats permis" in sortie
+    assert sorted(os.listdir(str(tmp_path))) == ["a", "b", "c", "d", "e", "kraken_reel_reglages.json"]
+    passer(ch, fk)
+    avant = open(ch.etat("blanc")).read()
+    assert kr.cmd_etat(ch, horloge=fk.horloge) == 0
+    sortie = capsys.readouterr().out
+    assert "à blanc" in sortie and "AAAEUR" in sortie and "posé chez Kraken" in sortie
+    assert open(ch.etat("blanc")).read() == avant
+
+
+def test_un_seul_passage_a_la_fois_et_etat_illisible_rien_n_est_fait(tmp_path, capsys):
+    ch, fk = chemins(tmp_path), marche()
+    with open(ch.verrou, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert kr.cmd_passage(ch, **_kw(fk)) == 0 and not fk.appels
+    assert "déjà en cours" in capsys.readouterr().out
+    open(ch.etat("blanc"), "w").write("{ceci n'est pas du json")
+    assert kr.cmd_passage(ch, **_kw(fk)) == 1 and not fk.appels
+    assert "illisible" in capsys.readouterr().out
+
+
+def test_panne_de_kraken_le_passage_echoue_proprement_et_reprend(tmp_path, capsys):
+    ch, fk = chemins(tmp_path), marche()
+    fk.pannes["OHLC"] = ["coupure"] * 3
+    assert kr.cmd_passage(ch, alerter=lambda t: None, **_kw(fk)) == 1
+    assert json.load(open(ch.etat("blanc")))["jour_traite"] == 0
+    fk.t += 900
+    assert kr.cmd_passage(ch, alerter=lambda t: None, **_kw(fk)) == 0
+    assert "AAAEUR" in json.load(open(ch.etat("blanc")))["positions"]
+
+
+def test_nonce_toujours_croissant_meme_si_l_horloge_recule(tmp_path):
+    ch, fk = reel(tmp_path), marche()
+    k = kr.Kraken(fk.transport, CLE, SECRET, fk.dormir, fk.horloge, ch.nonce)
+    k.prive("Balance")
+    fk.t -= 3600
+    kr.Kraken(fk.transport, CLE, SECRET, fk.dormir, fk.horloge, ch.nonce).prive("Balance")    # le faux Kraken le controle
+
+
+def test_module_autonome_bibliotheque_standard_seule_et_jamais_importe_par_le_bot():
+    arbre = ast.parse(open(os.path.join(RACINE, "kraken_reel.py"), encoding="utf-8").read())
+    importes = {a.name.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.Import) for a in n.names}
+    importes |= {n.module.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom)}
+    assert importes <= {"base64", "fcntl", "getpass", "hashlib", "hmac", "json", "math", "os", "statistics", "sys",
+                        "time", "urllib"}
+    for nom in os.listdir(RACINE):
+        if nom.endswith(".py") and nom != "kraken_reel.py":
+            assert "kraken_reel" not in open(os.path.join(RACINE, nom), encoding="utf-8", errors="replace").read(), nom
+    assert base64.b64decode(SECRET)
