@@ -6,6 +6,8 @@
 
 J'ai recensé tout ce que Kraken laisse acheter par programme en dehors des cryptos, puis rejoué la règle du module sur chaque marché avec les vrais frais. Aucun ne passe le rejeu. Je n'ai donc rien ajouté au module : le faire reviendrait à payer des frais sur des trades sans avantage mesuré.
 
+Mise à jour du même jour : j'ai rejoué la règle sur les actions les plus échangées avec le financement réel des contrats Kraken. Le seul chiffre qui était positif (les actions) devient négatif : −0,26 R par trade à 20 % de financement par an, niveau mesuré ces derniers mois. Détail dans la section « Les actions les plus échangées, avec le vrai financement ».
+
 Aujourd'hui, l'or ne donnerait de toute façon aucun achat : il baisse lui aussi (3 366 € à la clôture du 29/11, contre un plus haut de 20 jours à 3 688 €).
 
 ## Comment lire les chiffres
@@ -73,6 +75,78 @@ Le seul chiffre positif, celui des actions, est gonflé : ce sont les actions qu
 
 La vente à découvert par ces contrats perd aussi sur ces marchés (−0,04 à −0,15 R).
 
+## Les actions les plus échangées, avec le vrai financement
+
+Demande du 1er décembre : « Rejoue la règle sur les actions les plus échangées en incluant les frais de financement réels ». Le rejeu est fait en deux temps, et il retourne le seul chiffre positif du tableau précédent : il devient négatif.
+
+### Sur les vrais contrats de Kraken
+
+J'ai pris les 28 contrats d'actions et de fonds ouverts aux clients européens, leurs prix heure par heure, et le financement réellement prélevé chaque heure pendant chaque trade. Frais de 0,05 % par côté, écart mesuré contrat par contrat.
+
+| Mesure | Résultat |
+|---|---|
+| Trades (19 contrats ; les 9 autres sont trop récents) | 51 |
+| Avant tous frais | +0,05 R |
+| Après frais, écart et financement réel | −0,13 R [−0,68 ; +0,42] |
+| Financement payé par trade | 0,16 R |
+| Frais et écart par trade | 0,02 R |
+
+Le financement coûte donc huit fois plus que les frais. L'historique est court (les plus anciens contrats datent de décembre 2025), la fourchette est large et ne prouve rien seule. Elle sert surtout à mesurer le vrai niveau du financement :
+
+| Financement payé par l'acheteur | Par an |
+|---|---|
+| Pendant les trades de la règle, depuis avril 2026 (45 trades) | 19,2 % |
+| Moyenne des 28 contrats sur 90 jours | 21,7 % |
+| Moyenne des 28 contrats sur 30 jours | 15,8 % |
+| Pendant tous les trades de la règle | 9,9 % |
+| Toutes les heures depuis l'ouverture | 5,7 % |
+
+Les premiers mois (décembre 2025 à avril 2026) affichaient un financement négatif, puis il est resté entre +16 et +36 % par an chaque mois depuis juillet. Le niveau réaliste aujourd'hui est donc de 10 à 20 % par an. Je supposais 8 % dans le rejeu précédent : c'était trop optimiste.
+
+Je pensais que le financement serait plus cher juste après une cassure à la hausse. Les données ne le confirment pas nettement : il est plus cher pendant les trades sur 8 contrats seulement sur 19.
+
+### Sur 27 ans d'historique
+
+Univers : les 503 actions du S&P 500 d'aujourd'hui, plus celles que Kraken cote en contrat. À chaque date, seules les 20 actions au plus gros volume en dollars (médiane sur 30 jours, comme dans le module) ont le droit d'ouvrir. Le classement change donc avec le temps : en 2002 il contient Microsoft, Intel, Cisco, General Electric, Citigroup ; en 2026, Nvidia, Micron, Tesla, SanDisk, AMD.
+
+| Financement supposé | Trades | Résultat par trade | Années gagnantes |
+|---|---|---|---|
+| 0 % (sans financement) | 2 505 | +0,12 R [+0,01 ; +0,23] | 18 sur 27 |
+| 10 % par an | 2 505 | −0,07 R [−0,17 ; +0,04] | 14 sur 27 |
+| 20 % par an | 2 505 | −0,26 R [−0,35 ; −0,16] | 2 sur 27 |
+| 30 % par an | 2 505 | −0,45 R [−0,54 ; −0,36] | — |
+
+La règle a bien un petit avantage sur les actions, mais il disparaît dès que le financement dépasse 6 % par an. Chaque point de financement coûte 0,019 R par trade, parce que les trades gagnants durent longtemps (31 jours en moyenne) et que le financement se paie chaque heure.
+
+Par période, à 20 % par an :
+
+| Période | Trades | Résultat par trade |
+|---|---|---|
+| 2000-2009 | 835 | −0,35 R [−0,48 ; −0,22] |
+| 2010-2019 | 992 | −0,29 R [−0,44 ; −0,15] |
+| 2020-2026 | 694 | −0,09 R [−0,32 ; +0,14] |
+| 2023-2026 | 395 | +0,05 R [−0,29 ; +0,39] |
+
+Autres vérifications, à 20 % par an :
+
+- Filtre de marché (indice S&P 500 au-dessus de sa moyenne de 100 jours, l'équivalent du filtre bitcoin) : −0,29 R [−0,39 ; −0,18] sur 2 183 trades. Il n'aide pas.
+- Univers plus étroit ou plus large : 10 actions −0,17 R ; 50 actions −0,32 R ; 100 actions −0,33 R.
+- Sans les cinq meilleures actions (Apple, Tesla, AMD, Nvidia, Robinhood) : −0,34 R. Les pires sont Exxon, Intel, Cisco, Pfizer.
+- Les 17 actions que Kraken cote, sans classement : +0,25 R [+0,07 ; +0,43]. C'est le chiffre positif du tableau précédent. Il vient du choix après coup des gagnantes : dès qu'on prend les actions les plus échangées à chaque date, sans connaître la suite, il devient négatif.
+- Vente à découvert, où le vendeur reçoit le financement : −0,26 R sans financement, +0,01 R [−0,09 ; +0,11] à 20 % par an. Nul.
+
+### Conclusion
+
+Sur les actions par contrat perpétuel, la règle du module perd de l'argent au niveau de financement mesuré aujourd'hui. Je n'ajoute donc pas ce marché au module. La crypto au comptant reste le seul marché où la règle montre un avantage mesuré (+0,78 R), et il n'y a pas de financement à payer puisque le module achète les pièces elles-mêmes.
+
+### Limites propres à ce rejeu
+
+- L'univers long ne contient que des sociétés encore cotées aujourd'hui. Les disparues (Lehman, Yahoo, Sun...) manquent, ainsi que les sociétés étrangères. Ce biais embellit le résultat, qui est pourtant déjà négatif.
+- Le financement réel n'est connu que depuis décembre 2025. Sur l'historique long, il est appliqué comme un taux constant.
+- Sur l'historique long, les prix viennent de Yahoo Finance (séances américaines). Les contrats Kraken cotent jour et nuit, week-end compris.
+- Dividendes et change dollar-euro ignorés. Le tarif de 0,05 % est promotionnel jusqu'au 10 février 2027.
+- Sur les contrats réels, 51 trades seulement, dont un encore ouvert.
+
 ## Limites de ces mesures
 
 - Les rejeux sur l'or mondial, les devises, les matières premières et les actions utilisent des historiques journaliers de Yahoo Finance, pas ceux des contrats Kraken, trop récents. L'or en euros est reconstitué à partir de l'or en dollars et du cours euro-dollar.
@@ -94,3 +168,8 @@ La vente à découvert par ces contrats perd aussi sur ces marchés (−0,04 à 
 - Historique des financements (API publique) : https://futures.kraken.com/derivatives/api/v3/historical-funding-rates?symbol=PF_XAUUSD
 - Archive journalière Kraken : https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data
 - Historiques des sous-jacents : https://finance.yahoo.com/quote/GC=F/history
+- Sens et calcul du financement des contrats perpétuels : https://support.kraken.com/articles/4844359082772-linear-multi-collateral-derivatives-contract-specifications
+- Cours et volumes des contrats (API publique) : https://futures.kraken.com/derivatives/api/v3/tickers
+- Bougies des contrats (API publique) : https://futures.kraken.com/api/charts/v1/mark/PF_NVDAXUSD/1d
+- Composition du S&P 500 : https://en.wikipedia.org/wiki/List_of_S%26P_500_companies
+- Historiques des actions : https://finance.yahoo.com/quote/NVDA/history
