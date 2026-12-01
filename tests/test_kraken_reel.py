@@ -142,7 +142,8 @@ def test_les_stablecoins_ne_sont_jamais_des_paires_du_module():
 def test_reglages_bornes_meme_si_le_fichier_est_modifie(tmp_path):
     ch = chemins(tmp_path, reel="true", risque=500, positions=99, plafond=1e9, perte_max=-3)
     r = kr.charger_reglages(ch)
-    assert r == {"reel": False, "risque": 10.0, "positions": 12, "plafond": 2000.0, "perte_max": 5.0, "oi": 0}
+    assert r == {"reel": False, "risque": 10.0, "positions": 12, "plafond": 2000.0, "perte_max": 5.0, "oi": 0,
+                 "tirelire": 0.0, "tirelire_part": 0.0, "tirelire_reserve": 10.0}
     kr.ecrire_json(ch.reglages, {"risque": "n'importe quoi", "plafond": float("nan")})
     assert kr.charger_reglages(ch)["risque"] == 1.0 and kr.charger_reglages(ch)["plafond"] == 150.0
     assert kr.cmd_regler(ch, "risque", "50") == 1 and kr.cmd_regler(ch, "risque", "2,5") == 0
@@ -921,3 +922,275 @@ def test_veille_ne_fait_aucun_appel_a_kraken_et_ne_modifie_aucun_etat(tmp_path, 
     assert veiller(ch, T + 9 * 3600, []) == 0
     assert open(ch.etat("reel")).read() == avant
     assert "retards" in json.load(open(ch.veille))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Tirelire bitcoin (01/12/2026) : epargne a part du trading, eteinte par defaut
+# ---------------------------------------------------------------------------------------------------------------------
+BTC = "XXBTZEUR"
+
+
+def minimum_btc(fk):
+    """Ce que coute au pire le plus petit ordre BTC du faux Kraken : prix demande + 0,5 % de marge + 0,8 % de frais."""
+    demande = fk.cours(BTC) * (1 + fk.ecart)
+    return float(fk.paires[BTC]["ordermin"]) * round(demande * 1.005, 1) * 1.008
+
+
+def achats_btc(fk):
+    return [o for o in fk.ordres.values() if o["descr"]["type"] == "buy" and o["descr"]["pair"] == "XBTEUR"]
+
+
+def test_tirelire_eteinte_par_defaut_rien_n_est_lu_ni_achete(tmp_path):
+    ch, fk = reel(tmp_path / "a"), marche(cassures=())
+    for _ in range(4):
+        mot = passer(ch, fk)
+        fk.jour_suivant()
+    t = mot.e["tirelire"]
+    assert t["btc"] == 0 and t["cagnotte"] == 0 and t["motif"] == "éteinte" and not fk.ordres_envoyes()
+    assert not [1 for g, m, p in fk.appels if m in ("Ticker", "AssetPairs") and p.get("pair") == BTC]
+    ch, fk = chemins(tmp_path / "b"), marche(btc_pente=-0.002)                            # ancien fichier d'etat sans tirelire
+    e = kr.etat_vide("blanc", T)
+    del e["tirelire"]
+    kr.ecrire_json(ch.etat("blanc"), e)
+    assert passer(ch, fk).e["tirelire"]["motif"] == "éteinte" and [m for _, m, _ in fk.appels] == ["OHLC"]
+
+
+def test_tirelire_a_blanc_un_versement_par_jour_puis_achat_au_minimum_de_kraken(tmp_path):
+    ch, fk, alertes = chemins(tmp_path, tirelire=2), marche(cassures=()), []
+    mini = minimum_btc(fk)
+    assert 4 < mini < 6
+    t = passer(ch, fk, alertes).e["tirelire"]
+    assert t["cagnotte"] == 2 and t["btc"] == 0 and "il faut" in t["motif"] and t["minimum"] == pytest.approx(mini, abs=0.02)
+    appels = len(fk.appels)
+    fk.t += 900
+    assert passer(ch, fk, alertes).e["tirelire"]["cagnotte"] == 2 and len(fk.appels) == appels   # ni second versement ni relecture
+    fk.jour_suivant()
+    assert passer(ch, fk, alertes).e["tirelire"]["cagnotte"] == 4
+    fk.jour_suivant()
+    mot = passer(ch, fk, alertes)
+    t = mot.e["tirelire"]
+    achat = t["achats"][0]
+    assert len(t["achats"]) == 1 and t["btc"] == pytest.approx(achat["volume"]) and achat["volume"] >= 0.0001
+    assert achat["prix"] == pytest.approx(fk.cours(BTC) * 1.001, abs=0.1) and achat["frais"] == pytest.approx(achat["cout"] * 0.008, abs=1e-3)
+    assert t["depense"] == pytest.approx(achat["cout"] + achat["frais"], abs=1e-3)
+    assert t["cagnotte"] == pytest.approx(6 - t["depense"], abs=1e-3) and 0 <= t["cagnotte"] < mini
+    assert len(alertes) == 1 and "à blanc" in alertes[0] and "Tirelire bitcoin : achat" in alertes[0]
+    assert all(g in ("public", "contrats") for g, _, _ in fk.appels) and not fk.ordres    # aucun ordre reel, aucune cle
+    assert mot.e["pnl_realise"] == 0 and not mot.e["positions"] and not mot.e["clos"]      # ce n'est pas un trade
+
+
+def test_tirelire_reelle_l_ordre_et_les_chiffres_viennent_de_kraken(tmp_path):
+    ch, fk, alertes = reel(tmp_path, tirelire=6), marche(cassures=()), []
+    mot = passer(ch, fk, alertes)
+    t = mot.e["tirelire"]
+    envoyes = fk.ordres_envoyes()
+    assert len(envoyes) == 1 and envoyes[0]["type"] == "buy" and envoyes[0]["ordertype"] == "limit"
+    assert envoyes[0]["timeinforce"] == "IOC" and envoyes[0]["pair"] == "XBTEUR" and envoyes[0]["oflags"] == "fciq"
+    assert float(envoyes[0]["volume"]) * float(envoyes[0]["price"]) * 1.008 <= 6.0         # jamais plus que la cagnotte
+    o = fk.ordres[t["achats"][0]["txid"]]
+    assert t["btc"] == pytest.approx(float(o["vol_exec"])) == pytest.approx(float(fk.soldes["XXBT"]))
+    assert t["depense"] == pytest.approx(float(o["cost"]) + float(o["fee"]), abs=1e-3)
+    assert float(fk.soldes["ZEUR"]) == pytest.approx(1000 - t["depense"], abs=1e-3)
+    assert t["cagnotte"] == pytest.approx(6 - t["depense"], abs=1e-3) and t["intention"] is None
+    assert "[KRAKEN RÉEL] Tirelire bitcoin : achat" in alertes[0] and len(alertes) == 1
+    assert mot.e["pnl_realise"] == 0 and mot.e["resume"]["resultat"] == 0                  # hors de la perte maximale
+    assert not [o for o in fk.ordres.values() if o["status"] == "open"]                    # aucun stop, aucun ordre en attente
+    fk.t += 3700
+    assert len(passer(ch, fk, alertes).e["tirelire"]["achats"]) == 1                       # la cagnotte est vide : rien de plus
+
+
+def test_tirelire_respecte_la_reserve_d_euros_et_ne_prend_pas_plus_d_une_semaine_d_avance(tmp_path):
+    ch, fk = reel(tmp_path / "a", tirelire=6), marche(cassures=())
+    fk.soldes["ZEUR"] = "12.0000"
+    t = passer(ch, fk).e["tirelire"]
+    assert not fk.ordres_envoyes() and "pas assez d'euros libres" in t["motif"] and t["cagnotte"] == 6
+    fk.soldes["ZEUR"] = "17.0000"
+    fk.t += 900
+    assert not fk.ordres_envoyes() and not passer(ch, fk).e["tirelire"]["achats"]          # pas avant une heure
+    fk.t += 3600
+    t = passer(ch, fk).e["tirelire"]
+    assert len(t["achats"]) == 1 and float(fk.soldes["ZEUR"]) >= 10.0                      # la reserve de 10 EUR est intacte
+    ch, fk = reel(tmp_path / "b", tirelire=1, tirelire_reserve=50), marche(cassures=())
+    fk.soldes["ZEUR"] = "20.0000"
+    for _ in range(30):
+        mot = passer(ch, fk)
+        fk.jour_suivant()
+    assert not fk.ordres_envoyes() and 2 * minimum_btc(fk) - 0.1 <= mot.e["tirelire"]["cagnotte"] <= 2 * minimum_btc(fk) + 1.1
+
+
+def test_tirelire_part_des_gains_seulement_au_dessus_du_plus_haut_resultat(tmp_path):
+    ch, fk = reel(tmp_path, risque=5, plafond=2000, tirelire_part=50), marche()
+    passer(ch, fk)
+    prix = 11.5
+    for _ in range(15):
+        fk.jour_suivant(AAAEUR=(prix, prix + 0.65, prix - 0.05, prix + 0.6))
+        prix += 0.6
+        mot = passer(ch, fk)
+        assert mot.e["tirelire"]["cagnotte"] == 0 and not achats_btc(fk)                   # un gain latent ne compte pas
+    fk.jour_suivant(AAAEUR=(prix, prix, 13.4, 13.5))
+    mot = passer(ch, fk)
+    gain, t = mot.e["clos"][0]["pnl"], mot.e["tirelire"]
+    assert gain > 2 * minimum_btc(fk) and t["sommet"] == pytest.approx(gain, abs=1e-3)
+    assert len(achats_btc(fk)) == 1 and t["depense"] + t["cagnotte"] == pytest.approx(gain / 2, abs=1e-3)
+    assert float(fk.soldes["XXBT"]) == pytest.approx(t["btc"]) and float(fk.soldes.get("AAA", 0)) == pytest.approx(0, abs=1e-7)
+    mis = t["depense"] + t["cagnotte"]
+    for resultat, attendu in ((gain - 3, mis), (gain - 1, mis), (gain + 1, mis + 0.5)):   # une perte, un retour partiel, un nouveau plus haut
+        e = kr.lire_json(ch.etat("reel"), None)
+        e["pnl_realise"] = resultat
+        kr.ecrire_json(ch.etat("reel"), e)
+        fk.t += 900
+        t = passer(ch, fk).e["tirelire"]
+        assert t["depense"] + t["cagnotte"] == pytest.approx(attendu, abs=1e-3)
+
+
+def test_tirelire_reponse_perdue_l_achat_est_retrouve_et_compte_une_seule_fois(tmp_path):
+    ch, fk, alertes = reel(tmp_path / "a", tirelire=6), marche(cassures=()), []
+    fk.pannes["AddOrder"] = ["reponse_perdue"]
+    t = passer(ch, fk, alertes).e["tirelire"]
+    assert t["intention"] and t["intention"]["txid"] is None and t["btc"] == 0 and any("aucun second envoi" in a for a in alertes)
+    fk.t += 900
+    t = passer(ch, fk, alertes).e["tirelire"]
+    assert len(fk.ordres_envoyes("buy")) == 1 and t["intention"] is None and len(t["achats"]) == 1
+    assert t["btc"] == pytest.approx(float(fk.soldes["XXBT"]))
+    ch, fk = reel(tmp_path / "b", tirelire=6), marche(cassures=())                         # la demande n'arrive pas chez Kraken
+    fk.pannes["AddOrder"] = ["coupure"]
+    assert passer(ch, fk).e["tirelire"]["intention"]
+    fk.t += 300
+    assert passer(ch, fk).e["tirelire"]["intention"] and not fk.ordres                     # dix minutes de patience avant de conclure
+    fk.t += 600
+    t = passer(ch, fk).e["tirelire"]
+    assert t["intention"] is None and t["btc"] == 0 and not fk.ordres and t["cagnotte"] == 6
+    fk.t += 3600
+    t = passer(ch, fk).e["tirelire"]
+    assert len(fk.ordres) == 1 and len(t["achats"]) == 1 and t["btc"] == pytest.approx(float(fk.soldes["XXBT"]))
+
+
+def test_tirelire_pas_de_second_achat_tant_que_le_premier_n_est_pas_eclairci(tmp_path):
+    ch, fk = reel(tmp_path, tirelire=6), marche(cassures=())
+    fk.partiel = 0                                                                        # ordre pris par Kraken, rien d'execute...
+    fk.priv_CancelOrder = lambda p: {"count": 1}                                          # ...et qui reste « ouvert » chez Kraken
+    e = kr.etat_vide("reel", T)
+    e["tirelire"] = dict(kr.TIRELIRE_VIDE, achats=[], cagnotte=6.0, jour=MINUIT, sommet=0.0,
+                         intention={"ref": 77, "quand": T - 5000, "volume": 0.0001, "txid": "OFAUX1-AAAAA-000001"})
+    kr.ecrire_json(ch.etat("reel"), e)
+    fk.ordres["OFAUX1-AAAAA-000001"] = {"status": "open", "userref": 77, "vol": "0.00010000", "vol_exec": "0.00000000",
+                                        "cost": "0.00000", "fee": "0.00000", "price": "0", "opentm": T - 5000, "oflags": "fciq",
+                                        "descr": {"pair": "XBTEUR", "type": "buy", "ordertype": "limit", "price": "50000.0"}}
+    t = passer(ch, fk).e["tirelire"]
+    assert t["intention"]["txid"] == "OFAUX1-AAAAA-000001" and not fk.ordres_envoyes() and t["btc"] == 0 and t["cagnotte"] == 6
+
+
+def test_tirelire_achat_partiel_ou_refuse(tmp_path):
+    ch, fk = reel(tmp_path / "a", tirelire=12), marche(cassures=())
+    fk.partiel = 0.5
+    t = passer(ch, fk).e["tirelire"]
+    o = list(fk.ordres.values())[0]
+    assert t["btc"] == pytest.approx(float(o["vol_exec"])) and t["btc"] == pytest.approx(float(o["vol"]) / 2, abs=1e-8)
+    assert t["cagnotte"] == pytest.approx(12 - float(o["cost"]) - float(o["fee"]), abs=1e-3)     # le reste attend
+    ch, fk = reel(tmp_path / "b", tirelire=6), marche(cassures=())
+    fk.pannes["AddOrder"] = [("erreur", "EOrder:Insufficient funds")]
+    t = passer(ch, fk).e["tirelire"]
+    assert t["btc"] == 0 and t["intention"] is None and t["cagnotte"] == 6 and "refusé" in t["motif"]
+    ch, fk = reel(tmp_path / "c", tirelire=6), marche(cassures=())
+    fk.prix[BTC] = fk.cours(BTC)
+    fk.ecart = 0.02                                                                       # ecart achat-vente de 4 %
+    t = passer(ch, fk).e["tirelire"]
+    assert not fk.ordres and "écart" in t["motif"]
+
+
+def test_tirelire_le_trading_ne_vend_jamais_le_bitcoin_de_la_tirelire(tmp_path):
+    ch, fk = reel(tmp_path, tirelire=8), marche(cassures=())
+    dernier = fk.jours[BTC][-1][4]
+    fk.jours[BTC][-1][1:5] = [dernier, dernier * 1.11, dernier * 0.998, dernier * 1.10]   # le bitcoin casse son plus haut
+    mot = passer(ch, fk)
+    pos, t = mot.e["positions"][BTC], mot.e["tirelire"]
+    assert t["btc"] > 0 and pos["volume"] > 0 and fk.ordres[pos["stop_txid"]]["status"] == "open"
+    assert float(fk.ordres[pos["stop_txid"]]["vol"]) == pytest.approx(pos["volume"])       # le stop ne couvre que le trade
+    assert float(fk.soldes["XXBT"]) == pytest.approx(pos["volume"] + t["btc"])
+    fk.declencher(BTC, pos["stop"] * 0.997)
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["clos"][0]["motif"] == "stop" and mot.e["clos"][0]["vendu"] == pytest.approx(pos["volume"])
+    assert float(fk.soldes["XXBT"]) == pytest.approx(t["btc"], abs=1e-9) and mot.e["tirelire"]["btc"] == t["btc"]
+    ch2, fk2 = reel(tmp_path / "a", tirelire=8), marche(cassures=())                       # meme chose avec « liquider »
+    fk2.jours[BTC][-1][1:5] = [dernier, dernier * 1.11, dernier * 0.998, dernier * 1.10]
+    t2 = passer(ch2, fk2).e["tirelire"]
+    assert kr.cmd_liquider(ch2, lire=lambda q: "VENDRE", transport=fk2.transport, dormir=fk2.dormir, horloge=fk2.horloge,
+                           alerter=lambda x: None) == 0
+    assert float(fk2.soldes["XXBT"]) == pytest.approx(t2["btc"], abs=1e-9) and t2["btc"] > 0
+
+
+def test_tirelire_aucun_achat_pendant_un_arret_definitif_ni_interrupteur_retire(tmp_path):
+    ch, fk = reel(tmp_path / "a", tirelire=6), marche(cassures=())
+    open(ch.stop("reel"), "w").write("arrêt")
+    t = passer(ch, fk).e["tirelire"]
+    assert not fk.ordres_envoyes() and "arrêt définitif" in t["motif"] and t["btc"] == 0
+    ch, fk = reel(tmp_path / "b", tirelire=6), marche(cassures=())
+    mot, _ = kr.construire(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge, alerter=lambda x: None)
+    mot.achats = False
+    mot.passage()
+    assert not fk.ordres_envoyes() and "interrupteur" in mot.e["tirelire"]["motif"]
+
+
+def test_tirelire_eteinte_la_cagnotte_est_abandonnee_le_bitcoin_reste(tmp_path, capsys):
+    ch, fk = chemins(tmp_path, tirelire=7), marche(cassures=())
+    t = passer(ch, fk).e["tirelire"]
+    btc = t["btc"]
+    assert btc > 0 and t["cagnotte"] > 0
+    assert kr.cmd_tirelire_eteindre(ch) == 0 and not kr.tirelire_allumee(kr.charger_reglages(ch))
+    fk.jour_suivant()
+    appels = len([1 for g, m, p in fk.appels if p.get("pair") == BTC and m != "OHLC"])
+    t = passer(ch, fk).e["tirelire"]
+    assert t["cagnotte"] == 0 and t["btc"] == btc and t["motif"] == "éteinte"
+    assert len([1 for g, m, p in fk.appels if p.get("pair") == BTC and m != "OHLC"]) == appels
+    capsys.readouterr()
+    assert kr.cmd_tirelire(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge) == 0
+    sortie = capsys.readouterr().out
+    assert "éteinte" in sortie and "%.8f BTC en 1 achat" % btc in sortie and "Valeur aujourd'hui" in sortie
+    assert "ne revend jamais" in sortie and "à blanc" in sortie
+
+
+def test_tirelire_une_panne_ne_gene_pas_le_passage(tmp_path):
+    ch, fk = reel(tmp_path), marche(cassures=())
+    passer(ch, fk)
+    assert kr.cmd_regler(ch, "tirelire", "6") == 0
+    fk.pannes["Ticker"] = ["coupure"] * 3
+    fk.t += 900
+    mot = passer(ch, fk)
+    assert mot.e["dernier_passage"] == int(fk.t) and mot.e["echecs"] == 0 and any("Tirelire bitcoin" in x for x in mot.lignes)
+    assert not fk.ordres_envoyes() and mot.e["tirelire"]["cagnotte"] == 6
+    fk.t += 900
+    assert len(passer(ch, fk).e["tirelire"]["achats"]) == 1
+
+
+def test_tirelire_reglages_bornes_commandes_et_affichages(tmp_path, capsys, monkeypatch):
+    ch = reel(tmp_path)
+    assert kr.cmd_regler(ch, "tirelire", "25") == 1 and kr.cmd_regler(ch, "tirelire_part", "150") == 1
+    assert kr.cmd_regler(ch, "tirelire_reserve", "-1") == 1 and not kr.tirelire_allumee(kr.charger_reglages(ch))
+    capsys.readouterr()
+    assert kr.cmd_regler(ch, "tirelire", "1,5") == 0
+    assert "ARGENT RÉEL" in capsys.readouterr().out
+    assert kr.cmd_regler(ch, "tirelire_part", "50") == 0 and kr.cmd_regler(ch, "tirelire_reserve", "20") == 0
+    r = kr.charger_reglages(ch)
+    assert (r["tirelire"], r["tirelire_part"], r["tirelire_reserve"]) == (1.5, 50.0, 20.0)
+    assert kr.texte_tirelire(r) == "1.5 EUR par jour + 50 % des gains réalisés, en laissant 20 EUR libres pour le trading"
+    kr.ecrire_json(ch.reglages, dict(kr.lire_json(ch.reglages, {}), tirelire=9999, tirelire_part="x"))
+    r = kr.charger_reglages(ch)
+    assert r["tirelire"] == 20.0 and r["tirelire_part"] == 0.0 and r["reel"] is True       # bornes meme si le fichier est modifie
+    fk = marche(cassures=())
+    passer(ch, fk)
+    capsys.readouterr()
+    assert kr.cmd_etat(ch, horloge=fk.horloge) == 0
+    sortie = capsys.readouterr().out
+    assert "Tirelire bitcoin : 20 EUR par jour" in sortie and "BTC mis de côté en 1 achat" in sortie
+    assert "tirelire" not in [x for x in sortie.splitlines() if x.startswith("Réglages")][0]
+    assert any("Tirelire bitcoin" in x for x in kr._resume_compte(ch, fk.t, fk.t - 7 * JOUR))
+    monkeypatch.setenv("KRAKEN_REEL_DOSSIER", str(tmp_path))
+    monkeypatch.setenv("KRAKEN_REEL_CLE", str(tmp_path / "cle.json"))
+    assert kr.main(["tirelire", "eteindre"]) == 0 and kr.main(["tirelire", "autre"]) == 1
+    assert not kr.tirelire_allumee(kr.charger_reglages(ch))
+    assert not any("Tirelire" in x for x in kr._resume_compte(chemins(tmp_path / "a"), fk.t, 0))
+    capsys.readouterr()
+    assert kr.main(["temoin", "regler", "tirelire", "2"]) == 0                              # le temoin peut l'essayer sans argent
+    assert "à blanc" in capsys.readouterr().out and kr.charger_reglages(kr.chemins_temoin(ch))["tirelire"] == 2.0
+    assert not kr.tirelire_allumee(kr.charger_reglages(ch))

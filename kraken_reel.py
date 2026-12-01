@@ -23,6 +23,12 @@ Les securites, dans le code et pas dans un reglage :
   - chaque ordre porte une reference ecrite sur le disque AVANT l'envoi : apres une panne, l'ordre est retrouve chez
     Kraken au lieu d'etre envoye une seconde fois.
 
+La tirelire bitcoin (eteinte par defaut, « regler tirelire 1 ») : de l'epargne, pas du trading. Une cagnotte en euros
+grossit d'un montant fixe par jour et/ou d'une part des gains realises ; des qu'elle couvre le plus petit ordre BTC de
+Kraken, le module achete du bitcoin et le laisse sur le compte. Il ne le revend jamais, ne le protege par aucun stop et
+ne le compte pas dans la perte maximale. Aucun achat si cela ferait passer les euros libres sous la reserve gardee pour
+le trading, ni pendant un arret definitif. C'est un ACHAT : le bitcoin peut baisser.
+
 Deux aides qui ne touchent jamais a l'argent :
   - « temoin » : une seconde copie de la regle, dans le sous-dossier temoin/, TOUJOURS a blanc (aucune cle lue, aucun
     ordre), avec ses propres reglages (8 positions, filtre « oi » eteint par defaut). Elle montre ce que la regle donne
@@ -30,7 +36,7 @@ Deux aides qui ne touchent jamais a l'argent :
   - « veille » : lancee chaque heure par un minuteur a part. Previent sur Telegram si aucun passage n'a reussi depuis
     3 heures (minuteur arrete, panne durable) et envoie un resume chaque lundi.
 
-Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider | essai | veille | temoin [passage|etat|regler NOM VALEUR]
+Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider | essai | veille | tirelire [eteindre] | temoin [passage|etat|tirelire|regler NOM VALEUR]
 """
 import base64
 import fcntl
@@ -85,13 +91,22 @@ STABLES = {"USDT", "USDC", "DAI", "EURT", "EURC", "EUROP", "EURQ", "EURR", "TUSD
            "RLUSD", "FDUSD", "BUSD", "EURS", "AUSD", "USTC", "USDY", "USUAL", "STETH", "WETH", "CBETH", "RETH", "BSOL",
            "XSTSLA"}
 
-REGLAGES_DEFAUT = {"reel": False, "risque": 1.0, "positions": 8, "plafond": 150.0, "perte_max": 60.0, "oi": 0}
+REGLAGES_DEFAUT = {"reel": False, "risque": 1.0, "positions": 8, "plafond": 150.0, "perte_max": 60.0, "oi": 0,
+                   "tirelire": 0.0, "tirelire_part": 0.0, "tirelire_reserve": 10.0}
 BORNES = {"risque": (0.5, 10.0), "positions": (1, 12), "plafond": (10.0, 2000.0), "perte_max": (5.0, 500.0),
-          "oi": (0, 1)}
+          "oi": (0, 1), "tirelire": (0.0, 20.0), "tirelire_part": (0.0, 100.0), "tirelire_reserve": (0.0, 2000.0)}
 LIBELLES = {"risque": "risque par trade (EUR)", "positions": "positions en meme temps",
             "plafond": "capital investi au plus (EUR)", "perte_max": "perte maximale avant arret definitif (EUR)",
-            "oi": "filtre des contrats BTC (0 = eteint, 1 = allume)"}
+            "oi": "filtre des contrats BTC (0 = eteint, 1 = allume)",
+            "tirelire": "tirelire bitcoin : euros mis de cote par jour (0 = rien)",
+            "tirelire_part": "tirelire bitcoin : part des gains realises convertie (%)",
+            "tirelire_reserve": "tirelire bitcoin : euros laisses libres pour le trading"}
 ENTIERS = ("positions", "oi")
+REGLAGES_TIRELIRE = ("tirelire", "tirelire_part", "tirelire_reserve")
+TIRELIRE_RETARD_JOURS = 7       # le versement journalier s'arrete quand la cagnotte a une semaine d'avance
+TIRELIRE_PAUSE = 3600           # entre deux regards sur le prix du bitcoin (secondes)
+TIRELIRE_VIDE = {"cagnotte": 0.0, "jour": 0, "sommet": None, "btc": 0.0, "depense": 0.0, "frais": 0.0, "achats": [],
+                 "intention": None, "motif": "", "vu": 0, "minimum": None}
 
 
 # =====================================================================================================================
@@ -160,6 +175,29 @@ def lire_cle(ch):
     return (cle, secret) if cle and secret else (None, None)
 
 
+def tirelire_allumee(r):
+    return r["tirelire"] > 0 or r["tirelire_part"] > 0
+
+
+def texte_tirelire(r):
+    if not tirelire_allumee(r):
+        return "éteinte"
+    morceaux = (["%g EUR par jour" % r["tirelire"]] if r["tirelire"] > 0 else []) + \
+               (["%g %% des gains réalisés" % r["tirelire_part"]] if r["tirelire_part"] > 0 else [])
+    return " + ".join(morceaux) + ", en laissant %g EUR libres pour le trading" % r["tirelire_reserve"]
+
+
+def lire_tirelire(e):
+    """La tirelire d'un fichier d'etat, completee (les anciens fichiers n'en ont pas)."""
+    t = e.get("tirelire")
+    if not isinstance(t, dict):
+        t = {}
+    e["tirelire"] = t
+    for nom, v in TIRELIRE_VIDE.items():
+        t.setdefault(nom, list(v) if isinstance(v, list) else v)
+    return t
+
+
 def empreinte(cle):
     return hashlib.sha256((cle or "").encode()).hexdigest()[:16]
 
@@ -173,7 +211,7 @@ def cle_verifiee(ch):
 def etat_vide(mode, maintenant):
     return {"version": 1, "mode": mode, "cree": int(maintenant), "positions": {}, "clos": [], "intention": None,
             "pnl_realise": 0.0, "base_pnl": 0.0, "coupe": None, "jour_traite": 0, "ref": 0, "ordres_blancs": {},
-            "dernier_passage": 0, "resume": {}, "echecs": 0, "essais": []}
+            "dernier_passage": 0, "resume": {}, "echecs": 0, "essais": [], "tirelire": {}}
 
 
 def charger_etat(ch, mode, maintenant):
@@ -374,9 +412,10 @@ def taille(info, prix, atr, risque):
 # =====================================================================================================================
 # Marche (donnees publiques)
 # =====================================================================================================================
-def paires_eur(k):
+def paires_eur(k, paire=None):
+    """Les paires EUR de Kraken (hors jetons adosses). paire=NOM : cette paire seulement (un appel plus leger)."""
     out = {}
-    for nom, v in k.public("AssetPairs").items():
+    for nom, v in (k.public("AssetPairs", pair=paire) if paire else k.public("AssetPairs")).items():
         if v.get("quote") not in ("ZEUR", "EUR") or v.get("aclass_base", "currency") != "currency":
             continue
         alt = v.get("altname") or nom
@@ -1005,12 +1044,138 @@ class Moteur:
                   % (resume["jour"], btc["cloture"], MOYENNE_BTC, btc["moyenne"], resume["entrees"][0].upper() + resume["entrees"][1:],
                      (" Écartés : " + " ; ".join(resume["ecartes"]) + ".") if resume["ecartes"] else ""))
 
+    # --- tirelire bitcoin ----------------------------------------------------------------------------------------
+    def tirelire_finir(self):
+        """L'ordre de la tirelire est chez Kraken : on lit ce qui a ete execute et on le compte une seule fois."""
+        t = self.e["tirelire"]
+        it = t["intention"]
+        o = self.b.attendre(it["txid"])
+        if o["statut"] == "ouvert":
+            self.b.annuler(it["txid"])
+            o = self.b.attendre(it["txid"])
+            if o["statut"] == "ouvert":
+                return None
+        t["intention"] = None
+        if o["vol_exec"] <= 0:
+            t["motif"] = "achat non exécuté (le prix a bougé de plus de %g %%) : nouvel essai dans l'heure" % GLISSEMENT_MAX_PCT
+            return self.sauver()
+        prix = o["cout"] / o["vol_exec"]
+        t["cagnotte"] = round(max(0.0, t["cagnotte"] - o["cout"] - o["frais"]), 4)
+        t["btc"] = round(t["btc"] + o["vol_exec"], 8)
+        t["depense"] = round(t["depense"] + o["cout"] + o["frais"], 4)
+        t["frais"] = round(t["frais"] + o["frais"], 4)
+        t["achats"].append({"quand": int(self.horloge()), "volume": o["vol_exec"], "prix": round(prix, 1),
+                            "cout": round(o["cout"], 4), "frais": round(o["frais"], 4), "txid": it["txid"]})
+        t["motif"] = "dernier achat le " + _date(self.horloge())
+        self.sauver()
+        return self.note("tirelire", "Tirelire bitcoin : achat de %.8f BTC à %.1f EUR (%.2f EUR, frais %.2f). "
+                         "Total mis de côté : %.8f BTC pour %.2f EUR. Ce bitcoin reste sur le compte, le module ne le revend pas."
+                         % (o["vol_exec"], prix, o["cout"], o["frais"], t["btc"], t["depense"]), alerte=True)
+
+    def tirelire_reprendre(self):
+        """Un achat de la tirelire etait en cours a l'arret precedent : on le retrouve chez Kraken, on ne le renvoie pas."""
+        t = self.e["tirelire"]
+        it = t.get("intention")
+        if not it:
+            return
+        if not it.get("txid"):
+            trouves = self.b.par_reference(it["ref"])
+            if trouves:
+                it["txid"] = trouves[0]["txid"]
+                self.sauver()
+            elif self.horloge() - it["quand"] < 600:
+                return
+            else:
+                t["intention"] = None
+                self.sauver()
+                return self.note("reprise", "Tirelire bitcoin : aucun ordre chez Kraken pour cette référence, rien n'a été acheté.")
+        self.tirelire_finir()
+
+    def tirelire(self, arrete):
+        """Epargne en bitcoin, a part du trading. Rien n'est lu ni envoye tant que les deux reglages sont a zero."""
+        t = lire_tirelire(self.e)
+        self.tirelire_reprendre()                     # un ordre deja parti est toujours compte, meme tirelire eteinte
+        pnl = self.e["pnl_realise"]
+        if t["sommet"] is None:
+            t["sommet"] = max(0.0, pnl)
+        if not tirelire_allumee(self.r):
+            t["sommet"] = max(t["sommet"], pnl)       # les gains faits tirelire eteinte ne seront pas convertis apres coup
+            t["cagnotte"], t["motif"] = 0.0, "éteinte"   # la cagnotte en attente est abandonnee, le bitcoin achete reste
+            return
+        maintenant = int(self.horloge())
+        debut_jour = maintenant // JOUR * JOUR
+        if pnl > t["sommet"]:                         # seulement les gains au-dessus du plus haut resultat deja atteint
+            part = (pnl - t["sommet"]) * self.r["tirelire_part"] / 100
+            t["sommet"] = pnl
+            if part > 0:
+                t["cagnotte"] = round(t["cagnotte"] + part, 4)
+                self.note("tirelire", "Tirelire bitcoin : %.2f EUR des gains réalisés mis de côté (cagnotte %.2f EUR)."
+                          % (part, t["cagnotte"]))
+        if t["jour"] < debut_jour:                    # un seul versement par jour, meme apres plusieurs jours d'arret
+            t["jour"] = debut_jour
+            plafond = max(TIRELIRE_RETARD_JOURS * self.r["tirelire"], 2 * (t["minimum"] or 5.0))
+            if self.r["tirelire"] > 0 and t["cagnotte"] < plafond:
+                t["cagnotte"] = round(t["cagnotte"] + self.r["tirelire"], 4)
+        self.sauver()
+        if t.get("intention"):
+            return
+        if arrete:
+            t["motif"] = "arrêt définitif en place : aucun achat"
+            return
+        if not self.achats:
+            t["motif"] = "interrupteur réel retiré : aucun achat"
+            return
+        if maintenant - int(t["vu"] or 0) < TIRELIRE_PAUSE:
+            return                                    # le prix du bitcoin n'est relu qu'une fois par heure
+        info = paires_eur(self.k, PAIRE_BTC).get(PAIRE_BTC)
+        c = cours(self.k, {PAIRE_BTC}).get(PAIRE_BTC)
+        if not info or not c or c["ask"] <= 0:
+            t["motif"] = "cours du bitcoin indisponible"
+            return
+        limite = au_pas(c["ask"] * (1 + GLISSEMENT_MAX_PCT / 100), info)
+        unite = limite * (1 + FRAIS_PCT / 100)        # ce qu'un bitcoin peut couter au pire, frais compris
+        t["vu"], t["minimum"] = maintenant, round(max(info["ordermin"] * unite, info["costmin"]) + 0.005, 2)
+        volume = arrondi_bas(t["cagnotte"] / unite, info["lot_dec"])
+        if volume < info["ordermin"] or volume * limite < info["costmin"]:
+            t["motif"] = "cagnotte %.2f EUR : il faut %.2f EUR pour le plus petit achat de Kraken" % (t["cagnotte"], t["minimum"])
+            return
+        if info["statut"] != "online":
+            t["motif"] = "paire BTC en maintenance chez Kraken"
+            return
+        ecart = (c["ask"] - c["bid"]) / c["bid"] * 100 if c["bid"] > 0 else 999.0
+        if ecart > ECART_MAX_PCT:
+            t["motif"] = "écart achat-vente de %.2f %% : achat remis" % ecart
+            return
+        cout = volume * unite
+        solde = self.b.solde_eur()
+        if solde - cout < self.r["tirelire_reserve"]:
+            t["motif"] = ("pas assez d'euros libres : %.2f EUR sur Kraken, il en faut %.2f (achat %.2f + réserve %g)"
+                          % (solde, cout + self.r["tirelire_reserve"], cout, self.r["tirelire_reserve"]))
+            return
+        t["intention"] = {"ref": self.reference(), "quand": maintenant, "volume": volume, "txid": None}
+        self.sauver()
+        try:
+            t["intention"]["txid"] = self.b.acheter(info, volume, limite, t["intention"]["ref"])
+        except Incertain as e:
+            return self.note("incertain", "Tirelire bitcoin : réponse de Kraken perdue (%s). Vérification au prochain "
+                             "passage, aucun second envoi." % e, alerte=True)
+        except ErreurKraken as e:
+            t["intention"], t["motif"] = None, "achat refusé par Kraken (%s)" % e
+            self.sauver()
+            return self.note("alerte", "Tirelire bitcoin : " + t["motif"] + ".")
+        self.sauver()
+        self.tirelire_finir()
+
     def passage(self):
         self.reprendre_intention()
         prix = cours(self.k, set(self.e["positions"])) if self.e["positions"] else {}
         self.surveiller(prix)
         arrete = self.controler_perte(prix)
         self.journee(arrete)
+        try:
+            self.tirelire(arrete)
+        except Exception as e:                        # la tirelire ne doit jamais gener le trading
+            self.note("erreur", "Tirelire bitcoin : %s (nouvel essai au prochain passage)." % e)
         self.e["dernier_passage"] = int(self.horloge())
         self.e["echecs"] = 0
         self.e["resume"]["cours"] = {p: (prix.get(p) or {}).get("bid") for p in self.e["positions"]}
@@ -1129,7 +1294,7 @@ def cmd_etat(ch, horloge=time.time):
     print("Clé Kraken : %s ; interrupteur réel : %s" % (
         ("enregistrée et vérifiée" if cle_verifiee(ch) else "enregistrée, PAS vérifiée") if cle else "aucune",
         "mis" if r["reel"] else "non mis"))
-    print("Réglages : " + " ; ".join("%s = %g" % (LIBELLES[n], r[n]) for n in BORNES))
+    print("Réglages : " + " ; ".join("%s = %g" % (LIBELLES[n], r[n]) for n in BORNES if n not in REGLAGES_TIRELIRE))
     for m in ("reel", "blanc"):
         if os.path.exists(ch.stop(m)):
             print("ARRÊT DÉFINITIF en place (%s) : %s" % (os.path.basename(ch.stop(m)), open(ch.stop(m), encoding="utf-8").read().strip()))
@@ -1167,6 +1332,62 @@ def cmd_etat(ch, horloge=time.time):
         len(clos), gagnants, e.get("pnl_realise", 0.0), res.get("resultat", e.get("pnl_realise", 0.0))))
     for t in clos[-5:]:
         print("  %s %s -> %s : %+.2f EUR (%+.2f R), %s" % (t["alt"], _date(t["ouvert"]), _date(t["ferme"]), t["pnl"], t["r"], t["motif"]))
+    print(_ligne_tirelire(r, e))
+    return 0
+
+
+def _ligne_tirelire(r, e):
+    t = lire_tirelire(dict(e, tirelire=dict(e.get("tirelire") or {})))
+    texte = "Tirelire bitcoin : " + texte_tirelire(r)
+    if tirelire_allumee(r):
+        texte += " ; cagnotte %.2f EUR" % t["cagnotte"]
+    if t["btc"] > 0:
+        texte += " ; %.8f BTC mis de côté en %d achat(s) pour %.2f EUR" % (t["btc"], len(t["achats"]), t["depense"])
+    if tirelire_allumee(r) and t["motif"]:
+        texte += " ; " + t["motif"]
+    return texte + (" (détail : python3 kraken_reel.py tirelire)" if tirelire_allumee(r) or t["btc"] > 0 else
+                    " (explications : python3 kraken_reel.py tirelire)")
+
+
+def cmd_tirelire(ch, transport=transport_http, dormir=time.sleep, horloge=time.time):
+    """Lecture seule : ou en est la tirelire bitcoin. Aucun ordre, aucun fichier modifie."""
+    mode, _, texte = choisir_mode(ch, horloge())
+    r = charger_reglages(ch)
+    e = lire_json(ch.etat(mode), None) or {}
+    t = lire_tirelire(dict(e, tirelire=dict(e.get("tirelire") or {})))
+    print("Tirelire bitcoin — mode %s : %s." % (texte, texte_tirelire(r)))
+    if tirelire_allumee(r):
+        print("Cagnotte en attente : %.2f EUR%s." % (t["cagnotte"], (" (plus petit achat de Kraken : environ %.2f EUR)" % t["minimum"]) if t["minimum"] else ""))
+        if t["motif"]:
+            print("Dernier état : " + t["motif"] + ".")
+        if t.get("intention"):
+            print("Un achat est en cours de vérification chez Kraken.")
+    if t["btc"] > 0:
+        print("Bitcoin mis de côté : %.8f BTC en %d achat(s), pour %.2f EUR frais compris (dont %.2f EUR de frais) ; prix moyen %.0f EUR."
+              % (t["btc"], len(t["achats"]), t["depense"], t["frais"], t["depense"] / t["btc"]))
+        try:
+            offre = cours(Kraken(transport, dormir=dormir, horloge=horloge), {PAIRE_BTC})[PAIRE_BTC]["bid"]
+            print("Valeur aujourd'hui : %.2f EUR (%+.2f EUR) au cours de %.0f EUR." % (t["btc"] * offre, t["btc"] * offre - t["depense"], offre))
+        except Exception:
+            print("Valeur aujourd'hui : cours du bitcoin indisponible pour l'instant.")
+        for a in t["achats"][-5:]:
+            print("  %s : %.8f BTC à %.0f EUR (%.2f EUR, frais %.2f)" % (_date(a["quand"]), a["volume"], a["prix"], a["cout"], a["frais"]))
+    else:
+        print("Aucun bitcoin mis de côté pour l'instant.")
+    print("Ce que c'est : de l'épargne en bitcoin, à part du trading. C'est un ACHAT avec vos euros : rien n'est gratuit et le "
+          "bitcoin peut baisser. Le module ne revend jamais ce bitcoin, ne le protège par aucun stop et ne le compte pas dans "
+          "la perte maximale. Il reste sur votre compte%s." % (" Kraken" if mode == "reel" else " (ici à blanc : aucun argent)"))
+    print("Régler : python3 kraken_reel.py regler tirelire 1        (euros par jour, de 0 à 20)")
+    print("         python3 kraken_reel.py regler tirelire_part 50   (part des gains réalisés, en %)")
+    print("         python3 kraken_reel.py regler tirelire_reserve 10 (euros laissés libres pour le trading)")
+    print("Éteindre : python3 kraken_reel.py tirelire eteindre")
+    return 0
+
+
+def cmd_tirelire_eteindre(ch):
+    _regler(ch, "tirelire", 0.0)
+    _regler(ch, "tirelire_part", 0.0)
+    print("Tirelire bitcoin éteinte : plus aucun achat, la cagnotte en attente est abandonnée. Le bitcoin déjà acheté reste sur le compte.")
     return 0
 
 
@@ -1213,6 +1434,8 @@ def _resume_compte(ch, maintenant, depuis, marche=True):
         len(clos), sum(1 for t in clos if t["pnl"] > 0), e.get("pnl_realise", 0.0), len(recents), sum(t["pnl"] for t in recents)))
     if os.path.exists(ch.stop(mode)):
         lignes.append("ARRÊT DÉFINITIF en place : plus aucun achat.")
+    if tirelire_allumee(r) or (e.get("tirelire") or {}).get("btc"):
+        lignes.append(_ligne_tirelire(r, e).split(" (détail")[0] + ".")
     return lignes
 
 
@@ -1409,7 +1632,8 @@ def cmd_reel(ch, lire=input, **kw):
         return 1
     r = charger_reglages(ch)
     print("Passage en RÉEL avec de l'argent réel sur Kraken :")
-    print("  " + "\n  ".join("%s : %g" % (LIBELLES[n], r[n]) for n in BORNES))
+    print("  " + "\n  ".join("%s : %g" % (LIBELLES[n], r[n]) for n in BORNES if n not in REGLAGES_TIRELIRE))
+    print("  tirelire bitcoin : " + texte_tirelire(r) + (" (achats de bitcoin avec de l'argent réel)" if tirelire_allumee(r) else ""))
     print("  Aucun gain n'est garanti. Les années de baisse, cette stratégie perd.")
     if _propre(lire("Tapez REEL pour confirmer : ")).upper() != "REEL":
         print("Non confirmé : le module reste à blanc.")
@@ -1443,6 +1667,15 @@ def cmd_regler(ch, nom, valeur):
         return 1
     _regler(ch, nom, int(v) if nom in ENTIERS else v)
     print("Réglé : %s = %g" % (LIBELLES[nom], v))
+    if nom in REGLAGES_TIRELIRE:
+        r = charger_reglages(ch)
+        mode = choisir_mode(ch, time.time())[0]
+        print("Tirelire bitcoin : " + texte_tirelire(r) + ".")
+        if tirelire_allumee(r):
+            print(("ARGENT RÉEL : le module achètera du bitcoin sur votre compte Kraken dès que la cagnotte couvrira le plus "
+                   "petit ordre (quelques euros)." if mode == "reel" else
+                   "Ici à blanc : aucun argent, les achats sont simulés.") +
+                  " Il ne le revend jamais. Éteindre : python3 kraken_reel.py tirelire eteindre")
     return 0
 
 
@@ -1601,8 +1834,8 @@ def main(argv=None):
     ch = Chemins()
     if argv and argv[0] == "temoin":
         ch, argv = chemins_temoin(ch), argv[1:]
-        if argv and argv[0] not in ("passage", "etat", "regler"):
-            print("Le portefeuille témoin est toujours à blanc. Commandes : temoin | temoin passage | temoin regler NOM VALEUR")
+        if argv and argv[0] not in ("passage", "etat", "regler", "tirelire"):
+            print("Le portefeuille témoin est toujours à blanc. Commandes : temoin | temoin passage | temoin tirelire | temoin regler NOM VALEUR")
             return 1
     commande = argv[0] if argv else "etat"
     if commande == "passage":
@@ -1627,6 +1860,10 @@ def main(argv=None):
         return cmd_essai(ch)
     if commande == "veille":
         return cmd_veille(ch)
+    if commande == "tirelire" and len(argv) == 1:
+        return cmd_tirelire(ch)
+    if commande == "tirelire" and argv[1:] == ["eteindre"]:
+        return cmd_tirelire_eteindre(ch)
     print(__doc__.strip().splitlines()[-1])
     return 1
 

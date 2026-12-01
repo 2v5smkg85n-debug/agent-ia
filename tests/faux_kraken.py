@@ -148,6 +148,8 @@ class FauxKraken:
 
     # --- public --------------------------------------------------------------------------------------------------
     def pub_AssetPairs(self, p):
+        if p.get("pair"):                             # comme la vraie API : seulement les paires demandees
+            return {self._nom(x): dict(self.paires[self._nom(x)]) for x in p["pair"].split(",")}
         return {n: dict(self.paires[n]) for n in self.actives()}
 
     def pub_Ticker(self, p):

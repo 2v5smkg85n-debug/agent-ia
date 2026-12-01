@@ -71,6 +71,14 @@ Ma recommandation : passer le risque à 0,50 €. C'est de l'argent réel, donc 
 
 **Laboratoire du 22 novembre.** Je ne sais pas s'il tourne sur votre serveur ni avec quelle option. Par défaut, il peut promouvoir seul une variante après 60 trades virtuels favorables. Une commande de lecture donne son état ; ensuite vous choisirez entre garder ces promotions automatiques ou le laisser seulement observer.
 
+## 6. Tirelire bitcoin dans le module réel (éteinte par défaut)
+
+Ajoutée dans la nuit du 1er décembre. Une cagnotte en euros grossit d'un montant fixe par jour et/ou d'une part des gains réalisés ; dès qu'elle couvre le plus petit ordre bitcoin de Kraken (environ 3,40 €), le module achète du bitcoin et le laisse sur le compte. Il ne le revend jamais, ne le protège par aucun stop et ne le compte pas dans la perte maximale. Aucun achat sous la réserve d'euros gardée pour le trading, ni pendant un arrêt définitif.
+
+Trois réglages : `tirelire` (euros par jour, 0 à 20), `tirelire_part` (% des gains réalisés), `tirelire_reserve` (euros laissés libres, 10 au départ). Commandes : `python3 kraken_reel.py tirelire`, `python3 kraken_reel.py tirelire eteindre`, et l'essai sans argent sur le témoin avec `python3 kraken_reel.py temoin regler tirelire 1`.
+
+C'est un achat avec vos euros : rien n'est gratuit et le bitcoin peut baisser. Le détail, ce que je n'ai pas construit et les solutions hors bitcoin sont dans `TIRELIRE_01_12_2026.md`. 13 nouveaux tests, 245 au total.
+
 ## Aussi corrigé
 
 Les tests automatiques de GitHub échouaient depuis plusieurs jours parce qu'une bibliothèque n'y était pas installée. C'est réparé, ils passent.
