@@ -60,7 +60,6 @@ GEMINI_URL = (f"https://generativelanguage.googleapis.com/v1beta/models/"
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
-BINANCE_TICKER_URL = "https://api.binance.com/api/v3/ticker/24hr"
 FNG_URL = "https://api.alternative.me/fng/"
 MARCHE_SYMBOLES = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"]
 
@@ -162,19 +161,13 @@ def _fetch_market_context():
     if requests is None:
         return ctx
 
-    # Prix / variations 24h via Binance (public, sans clé)
+    # Prix / variations 24h via Kraken (public, sans clé ; remplace Binance depuis le 01/12/2026).
+    # Une monnaie que Kraken ne cote pas est simplement absente du contexte.
     try:
-        symbols_param = json.dumps(MARCHE_SYMBOLES)
-        r = requests.get(
-            BINANCE_TICKER_URL,
-            params={"symbols": symbols_param},
-            timeout=15,
-        )
-        r.raise_for_status()
-        data = r.json()
-        for item in data:
-            sym = item.get("symbol")
-            if not sym:
+        import source_kraken
+        for sym in MARCHE_SYMBOLES:
+            item = source_kraken.ticker_24h(sym)
+            if not item:
                 continue
             ctx["prix"][sym] = {
                 "prix": item.get("lastPrice"),

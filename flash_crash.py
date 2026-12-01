@@ -67,11 +67,11 @@ def sauver_state(state):
 def get_prix_btc():
     """Recupere le prix actuel du BTC."""
     try:
-        url = "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read())
-        return float(data["price"])
+        import source_kraken
+        p = float(source_kraken.prix("BTCUSDT") or 0)      # BTC en dollars chez Kraken (remplace Binance)
+        if p <= 0:
+            raise ValueError("prix Kraken indisponible")
+        return p
     except Exception:
         # Fallback: CoinGecko
         try:

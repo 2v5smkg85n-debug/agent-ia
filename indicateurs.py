@@ -85,7 +85,7 @@ SYMBOLES_SUIVIS = list(NOMS.keys())
 def historique_ohlcv(symbole="BTCUSDT", intervalle="1h", limite=200):
     """
     Recupere l'historique OHLCV (chandeliers).
-    Crypto -> CoinGecko (primaire) puis Binance (fallback). Forex/actions -> Yahoo.
+    Crypto -> KuCoin, CoinGecko, Kraken puis Revolut X. Forex/actions -> Yahoo.
     intervalle: 15m, 1h, 4h, 1d
     limite: nombre de bougies (max 1000)
     """
@@ -96,7 +96,7 @@ def historique_ohlcv(symbole="BTCUSDT", intervalle="1h", limite=200):
         bougies = _historique_yahoo(symbole, intervalle, limite)
         if bougies:
             return bougies
-    # Crypto -> CoinGecko d'abord (pas de geo-blocage), puis Binance, puis Revolut X
+    # Crypto -> KuCoin d'abord, puis CoinGecko, puis Kraken, puis Revolut X
     # Cache pour eviter le rate limit CoinGecko (40+ appels par cycle sinon)
     cache_key = (symbole, intervalle)
     if cache_key in _CACHE_BOUGIES:
@@ -118,8 +118,8 @@ def historique_ohlcv(symbole="BTCUSDT", intervalle="1h", limite=200):
         import time as _t
         _CACHE_BOUGIES[cache_key] = {"bougies": bougies, "timestamp": _t.time()}
         return bougies
-    # 3. Binance (fallback - geo-bloque UE mais essaie au cas ou)
-    bougies = _historique_binance(symbole, intervalle, limite)
+    # 3. Kraken (repli - API publique, paires en dollars ; remplace Binance depuis le 01/12/2026)
+    bougies = _historique_kraken(symbole, intervalle, limite)
     if bougies and len(bougies) >= 20:
         import time as _t
         _CACHE_BOUGIES[cache_key] = {"bougies": bougies, "timestamp": _t.time()}
@@ -297,16 +297,11 @@ def _historique_kucoin(symbole, intervalle, limite):
     except Exception:
         return []
 
-def _historique_binance(symbole, intervalle, limite):
+def _historique_kraken(symbole, intervalle, limite):
+    """Bougies publiques de Kraken (paires en dollars), a la place de Binance. 720 bougies au plus."""
     try:
-        url = (f"https://api.binance.com/api/v3/klines?"
-               f"symbol={symbole}&interval={intervalle}&limit={limite}")
-        r = requests.get(url, timeout=15)
-        if r.status_code != 200:
-            return []
-        data = r.json()
-        if not isinstance(data, list):
-            return []
+        import source_kraken
+        data = source_kraken.klines(symbole, intervalle, limite)
         bougies = []
         for b in data:
             bougies.append({
@@ -318,45 +313,20 @@ def _historique_binance(symbole, intervalle, limite):
                 "volume": float(b[5])
             })
         return bougies
-    except Exception as e:
+    except Exception:
         return []
 
 def historique_ohlcv_long(symbole="BTCUSDT", intervalle="1h", nb_bougies=17520):
-    """Fetch >1000 bougies via CoinGecko (primaire) ou pagination Binance."""
+    """Historique long via CoinGecko (primaire) puis Kraken. Kraken ne rend que les 720 dernieres bougies
+    d'un intervalle : au-dela, la liste est plus courte que demande."""
     if _est_symbole_yahoo(symbole):
         return historique_ohlcv(symbole, intervalle, min(nb_bougies, 1000))
     # Essaie CoinGecko d'abord (jusqu'a 90 jours)
     bougies = _historique_coingecko(symbole, intervalle, min(nb_bougies, 1000))
     if bougies and len(bougies) >= 60:
         return bougies
-    # Fallback: pagination Binance
-    import time as _t
-    interval_ms = {"15m": 900000, "30m": 1800000, "1h": 3600000,
-                   "4h": 14400000, "1d": 86400000}.get(intervalle, 3600000)
-    now_ms = int(_t.time() * 1000)
-    start_ms = now_ms - nb_bougies * interval_ms
-    bougies = []
-    calls = 0
-    while start_ms < now_ms and len(bougies) < nb_bougies and calls < 40:
-        calls += 1
-        try:
-            url = (f"https://api.binance.com/api/v3/klines?symbol={symbole}"
-                   f"&interval={intervalle}&startTime={start_ms}&limit=1000")
-            r = requests.get(url, timeout=15)
-            if r.status_code != 200:
-                break
-            data = r.json()
-            if not isinstance(data, list) or not data:
-                break
-            chunk = [{"temps": x[0], "ouverture": float(x[1]), "haut": float(x[2]),
-                      "bas": float(x[3]), "cloture": float(x[4]), "volume": float(x[5])} for x in data]
-            bougies.extend(chunk)
-            start_ms = chunk[-1]["temps"] + interval_ms  # avance apres la derniere
-            if len(chunk) < 1000:
-                break  # plus de donnees dispo (coin recent)
-            _t.sleep(0.1)  # rate-limit friendly
-        except Exception:
-            break
+    # Repli : Kraken (720 bougies au plus)
+    bougies = _historique_kraken(symbole, intervalle, min(nb_bougies, 720))
     # dedup par temps + tri + trim
     seen = {}
     for x in bougies:
@@ -436,11 +406,11 @@ def prix_actuel(symbole):
             return float(r.json()[coin_id]["eur"])
         except:
             pass
-    # Fallback Binance
+    # Dernier repli : Kraken (prix en dollars, comme l'etait le repli Binance en USDT)
     try:
-        r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbole}", timeout=10)
-        return float(r.json()["price"])
-    except:
+        import source_kraken
+        return source_kraken.prix(symbole)
+    except Exception:
         return None
 
 # ============================================

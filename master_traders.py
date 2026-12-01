@@ -58,7 +58,7 @@ def sauver_master(data):
 
 
 def get_ohlc(symbole, jours=30):
-    """Recupere les bougies OHLC via Binance (rapide, pas de rate-limit)."""
+    """Recupere les bougies OHLC via Kraken (API publique), puis CoinGecko."""
     base = symbole.replace("USDT", "")
     binance_sym = base + "USDT"
     cache_key = f"ohlc_{base}_{jours}"
@@ -69,12 +69,12 @@ def get_ohlc(symbole, jours=30):
             return get_ohlc._cache[cache_key][1]
     try:
         import urllib.request
+        import source_kraken
         interval = "1d" if jours >= 10 else "1h"
         limit = min(jours, 30) if interval == "1d" else min(jours * 24, 500)
-        url = f"https://api.binance.com/api/v3/klines?symbol={binance_sym}&interval={interval}&limit={limit}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode())
+        data = source_kraken.klines(binance_sym, interval, limit)   # Kraken, a la place de Binance
+        if not data:
+            raise ValueError("bougies Kraken indisponibles")
         bougies = []
         for b in data:
             bougies.append({"ts": b[0], "open": float(b[1]), "high": float(b[2]), "low": float(b[3]), "close": float(b[4])})
@@ -101,7 +101,7 @@ def get_ohlc(symbole, jours=30):
 
 
 def get_prix_histo(symbole, jours=30):
-    """Recupere l'historique des prix via Binance (rapide, pas de rate-limit)."""
+    """Recupere l'historique des prix via Kraken (API publique), puis CoinGecko."""
     base = symbole.replace("USDT", "")
     binance_sym = base + "USDT"
     cache_key = f"prix_{base}_{jours}"
@@ -112,12 +112,12 @@ def get_prix_histo(symbole, jours=30):
             return get_prix_histo._cache[cache_key][1]
     try:
         import urllib.request
+        import source_kraken
         interval = "1d" if jours >= 10 else "1h"
         limit = min(jours, 30) if interval == "1d" else min(jours * 24, 500)
-        url = f"https://api.binance.com/api/v3/klines?symbol={binance_sym}&interval={interval}&limit={limit}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode())
+        data = source_kraken.klines(binance_sym, interval, limit)   # Kraken, a la place de Binance
+        if not data:
+            raise ValueError("bougies Kraken indisponibles")
         prices = [float(b[4]) for b in data]  # close price de chaque bougie
         get_prix_histo._cache[cache_key] = (time.time(), prices)
         return prices

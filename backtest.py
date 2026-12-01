@@ -64,21 +64,18 @@ def sauver_backtests(backtests):
     sauver(FICHIER_BACKTESTS, backtests)
 
 # ============================================
-# RECUPERATION HISTORIQUE DES PRIX (Binance, gratuit)
+# RECUPERATION HISTORIQUE DES PRIX (Kraken, gratuit)
 # ============================================
 def historique_prix(symbole="BTCUSDT", intervalle="1d", jours=365):
     """
-    Recupere l'historique des prix (chandeliers OHLCV) via Binance.
+    Recupere l'historique des prix (chandeliers OHLCV) via Kraken (720 bougies au plus), a la place de Binance.
     intervalle: 1d (jour), 4h, 1h, 15m...
     jours: nombre de jours d'historique
     """
     try:
-        fin = int(time.time() * 1000)
+        import source_kraken
         debut = int((time.time() - jours * 86400) * 1000)
-        url = (f"https://api.binance.com/api/v3/klines?"
-               f"symbol={symbole}&interval={intervalle}&startTime={debut}&endTime={fin}&limit=1000")
-        r = requests.get(url, timeout=30)
-        data = r.json()
+        data = source_kraken.klines(symbole, intervalle, 720, debut_ms=debut)
         # Format: [openTime, open, high, low, close, volume, ...]
         bougies = []
         for b in data:

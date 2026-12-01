@@ -23,7 +23,14 @@ Les securites, dans le code et pas dans un reglage :
   - chaque ordre porte une reference ecrite sur le disque AVANT l'envoi : apres une panne, l'ordre est retrouve chez
     Kraken au lieu d'etre envoye une seconde fois.
 
-Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider | essai
+Deux aides qui ne touchent jamais a l'argent :
+  - « temoin » : une seconde copie de la regle, dans le sous-dossier temoin/, TOUJOURS a blanc (aucune cle lue, aucun
+    ordre), avec ses propres reglages (8 positions, filtre « oi » eteint par defaut). Elle montre ce que la regle donne
+    a l'echelle ou elle a ete rejouee, a cote du compte reel qui n'a de quoi ouvrir qu'une position ;
+  - « veille » : lancee chaque heure par un minuteur a part. Previent sur Telegram si aucun passage n'a reussi depuis
+    3 heures (minuteur arrete, panne durable) et envoie un resume chaque lundi.
+
+Commandes : passage | etat | signaux | verifier | cle | reel | blanc | regler NOM VALEUR | liquider | essai | veille | temoin [passage|etat|regler NOM VALEUR]
 """
 import base64
 import fcntl
@@ -68,6 +75,9 @@ TOLERANCE_MINIMUM = 1.5      # si le minimum de Kraken impose plus gros : accept
 PIECE_ATTACHEE_PCT = 0.3     # ATR sous 0,3 % du prix : jeton adosse a une monnaie, ecarte du classement
 OI_CONTRAT = "PF_XBTUSD"     # contrat perpetuel BTC de Kraken Futures dont on lit les positions ouvertes
 OI_JOURS = 7                 # filtre facultatif « oi » : positions ouvertes de la veille contre 7 jours plus tot
+RETARD_ALERTE_H = 3          # veille : passages toutes les 15 minutes, donc 3 h sans passage reussi = alerte
+RAPPEL_ALERTE_H = 24         # veille : rappel une fois par jour tant que la panne dure
+HEURE_RESUME = 7             # veille : resume hebdomadaire le lundi a partir de 7 h UTC
 
 STABLES = {"USDT", "USDC", "DAI", "EURT", "EURC", "EUROP", "EURQ", "EURR", "TUSD", "PYUSD", "USDD", "USDE", "USDG",
            "USDQ", "USDR", "USDS", "USDUC", "UST", "PAXG", "WBTC", "TBTC", "LSETH", "LSSOL", "JITOSOL", "MSOL", "MIM",
@@ -90,7 +100,8 @@ ENTIERS = ("positions", "oi")
 class Chemins:
     """Tous les fichiers du module. A blanc et reel ont chacun leur etat : rien ne se melange."""
 
-    def __init__(self, dossier=None, cle=None):
+    def __init__(self, dossier=None, cle=None, temoin=False):
+        self.temoin = temoin          # portefeuille temoin : toujours a blanc, quoi que disent les fichiers
         self.dossier = dossier or os.environ.get("KRAKEN_REEL_DOSSIER") or DOSSIER
         self.cle = cle or os.environ.get("KRAKEN_REEL_CLE") or os.path.join(os.path.expanduser("~"), ".kraken_reel.cle")
         j = lambda nom: os.path.join(self.dossier, nom)
@@ -99,6 +110,7 @@ class Chemins:
         self.nonce = j("kraken_reel_nonce")
         self.verrou = j("kraken_reel.verrou")
         self.journal = j("kraken_reel_journal.jsonl")
+        self.veille = j("kraken_reel_veille.json")
         self.env = j(".env")
 
     def etat(self, mode):
@@ -619,7 +631,7 @@ class Moteur:
             pass
         if alerte:
             try:
-                self._alerter(("[KRAKEN RÉEL] " if self.mode == "reel" else "[Kraken à blanc, aucun argent] ") + texte)
+                self._alerter(etiquette(self.ch, self.mode) + texte)
             except Exception:
                 pass
 
@@ -1026,9 +1038,22 @@ def alerter_telegram(ch):
     return envoyer
 
 
+def etiquette(ch, mode):
+    return "[Kraken témoin, aucun argent] " if ch.temoin else "[KRAKEN RÉEL] " if mode == "reel" else "[Kraken à blanc, aucun argent] "
+
+
+def chemins_temoin(ch):
+    """Les fichiers du portefeuille temoin : sous-dossier temoin/, et un chemin de cle qui n'existe pas."""
+    dossier = os.path.join(ch.dossier, "temoin")
+    os.makedirs(dossier, exist_ok=True)
+    return Chemins(dossier, os.path.join(dossier, "aucune_cle"), temoin=True)
+
+
 def choisir_mode(ch, maintenant):
     """Renvoie (mode, achats_autorises, explication). Le reel exige cle + verification + interrupteur ; des positions
     reelles deja ouvertes restent gerees meme si l'interrupteur est retire (sans nouvel achat)."""
+    if ch.temoin:
+        return "blanc", True, "à blanc — portefeuille témoin (aucune clé, aucun ordre réel)"
     r = charger_reglages(ch)
     cle, _ = lire_cle(ch)
     ouvertes = bool((lire_json(ch.etat("reel"), {}) or {}).get("positions"))
@@ -1164,6 +1189,80 @@ def cmd_signaux(ch, transport=transport_http, dormir=time.sleep, horloge=time.ti
         print("  %-10s %9.0f k EUR/jour  clôture %-12.8g plus haut 20 j %-12.8g  stop %4.1f %%  %s" % (
             info["alt"], m["volume_eur"] / 1000, m["cloture"], m["haut_canal"], ATR_MULT * m["atr"] / m["cloture"] * 100,
             "SIGNAL D'ACHAT" + ("" if marche["btc_ok"] else " (bloqué par le filtre BTC)") if signal_entree(m) else ""))
+    return 0
+
+
+def _resume_compte(ch, maintenant, depuis, marche=True):
+    """Lignes de resume d'un compte (reel, a blanc ou temoin) a partir de son fichier d'etat. Lecture seule."""
+    mode, _, texte = choisir_mode(ch, maintenant)
+    e = lire_json(ch.etat(mode), None)
+    if not e:
+        return ["Mode %s : aucun passage enregistré." % texte]
+    r, res, clos = charger_reglages(ch), e.get("resume") or {}, e.get("clos") or []
+    lignes = ["Mode %s. Dernier passage : %s UTC." % (texte, _date(e.get("dernier_passage")))]
+    if marche and "btc" in res:
+        lignes.append("BTC %.0f EUR, moyenne %d jours %.0f EUR : %s." % (
+            res["btc"], MOYENNE_BTC, res["moyenne_btc"], "achats permis" if res.get("btc_ok") else "aucun achat"))
+    if marche and res.get("oi") is not None:
+        lignes.append("Contrats BTC : positions ouvertes %+.1f %% sur %d jours (filtre %s)." % (
+            res["oi"], OI_JOURS, "allumé" if r["oi"] else "éteint"))
+    recents = [t for t in clos if t.get("ferme", 0) >= depuis]
+    lignes.append("Positions ouvertes : %d sur %d%s." % (len(e.get("positions") or {}), r["positions"],
+                  (" (" + ", ".join(p["alt"] for p in e["positions"].values()) + ")") if e.get("positions") else ""))
+    lignes.append("Trades terminés : %d (%d gagnants), résultat %+.2f EUR ; sur 7 jours : %d, %+.2f EUR." % (
+        len(clos), sum(1 for t in clos if t["pnl"] > 0), e.get("pnl_realise", 0.0), len(recents), sum(t["pnl"] for t in recents)))
+    if os.path.exists(ch.stop(mode)):
+        lignes.append("ARRÊT DÉFINITIF en place : plus aucun achat.")
+    return lignes
+
+
+def cmd_veille(ch, horloge=time.time, alerter=None):
+    """Lancee chaque heure par un minuteur A PART de celui des passages. Lecture seule des fichiers d'etat, aucun appel
+    a Kraken, aucun ordre. Deux roles : prevenir si plus aucun passage ne reussit, et envoyer un resume le lundi."""
+    envoyer = alerter if alerter is not None else alerter_telegram(ch)
+    maintenant = int(horloge())
+    v = lire_json(ch.veille, {}) or {}
+    v.setdefault("premiere", maintenant)
+    v.setdefault("retards", {})
+    comptes = [("principal", ch)]
+    if os.path.isdir(os.path.join(ch.dossier, "temoin")):
+        comptes.append(("temoin", chemins_temoin(ch)))
+
+    def dire(texte):
+        print(texte)
+        try:
+            envoyer(texte)
+            return True
+        except Exception as e:
+            print("Envoi Telegram impossible : %s" % e)
+            return False
+
+    for nom, c in comptes:
+        mode, _, _ = choisir_mode(c, maintenant)
+        e = lire_json(c.etat(mode), None) or {}
+        dernier = int(e.get("dernier_passage") or 0) or v["premiere"]
+        heures = (maintenant - dernier) / 3600.0
+        deja = v["retards"].get(nom)
+        if heures > RETARD_ALERTE_H:
+            if not deja or maintenant - deja >= RAPPEL_ALERTE_H * 3600:
+                ouvertes = len(e.get("positions") or {})
+                if dire(etiquette(c, mode) + "Aucun passage réussi depuis %.0f h (dernier : %s UTC). Le minuteur est peut-être "
+                        "arrêté ou Kraken injoignable.%s Voir : tail -5 ~/agent-ia/%s"
+                        % (heures, _date(dernier), (" %d position(s) ouverte(s) : leurs stops restent posés chez Kraken."
+                                                    % ouvertes) if ouvertes and mode == "reel" else "",
+                           "kraken_temoin.log" if c.temoin else "kraken_reel.log")):
+                    v["retards"][nom] = maintenant
+        elif deja:
+            if dire(etiquette(c, mode) + "Les passages ont repris (dernier : %s UTC)." % _date(dernier)):
+                v["retards"].pop(nom, None)
+    semaine = (maintenant - 4 * JOUR - HEURE_RESUME * 3600) // (7 * JOUR)      # change le lundi a 7 h UTC
+    if v.get("semaine") != semaine:
+        lignes = ["Kraken — résumé de la semaine"] + _resume_compte(ch, maintenant, maintenant - 7 * JOUR)
+        if len(comptes) > 1:
+            lignes += ["", "Portefeuille témoin (aucun argent) :"] + _resume_compte(comptes[1][1], maintenant, maintenant - 7 * JOUR, marche=False)[1:]
+        if dire("\n".join(lignes)):
+            v["semaine"] = semaine
+    ecrire_json(ch.veille, v)
     return 0
 
 
@@ -1500,6 +1599,11 @@ def main(argv=None):
     except Exception:
         pass
     ch = Chemins()
+    if argv and argv[0] == "temoin":
+        ch, argv = chemins_temoin(ch), argv[1:]
+        if argv and argv[0] not in ("passage", "etat", "regler"):
+            print("Le portefeuille témoin est toujours à blanc. Commandes : temoin | temoin passage | temoin regler NOM VALEUR")
+            return 1
     commande = argv[0] if argv else "etat"
     if commande == "passage":
         return cmd_passage(ch)
@@ -1521,6 +1625,8 @@ def main(argv=None):
         return cmd_liquider(ch)
     if commande == "essai":
         return cmd_essai(ch)
+    if commande == "veille":
+        return cmd_veille(ch)
     print(__doc__.strip().splitlines()[-1])
     return 1
 

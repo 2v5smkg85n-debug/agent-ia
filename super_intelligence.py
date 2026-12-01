@@ -602,20 +602,18 @@ def get_social_sentiment(symbole="BTCUSDT"):
 _cache_funding = {"data": None, "ts": 0}
 
 def get_funding_rates(symbole="BTCUSDT"):
-    """Recupere les funding rates depuis Binance (API publique, pas de cle requise)."""
+    """Taux de financement du contrat perpetuel chez Kraken Futures (API publique, pas de cle requise).
+    Kraken le publie par heure : source_kraken le ramene a 8 heures, l'unite des seuils ci-dessous."""
     if _cache_funding["data"] is not None and time.time() - _cache_funding["ts"] < 300:
         return _cache_funding["data"]
 
     result = {"rate": 0, "sentiment": "neutre", "score": 0}
 
     try:
-        import urllib.request
-        # Binance funding rate API (public, no auth)
-        binance_sym = symbole.replace("USDT", "") + "USDT"
-        url = f"https://fapi.binance.com/fapi/v1/premiumIndex?symbol={binance_sym}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read())
+        import source_kraken
+        data = source_kraken.financement(symbole)        # Kraken Futures, a la place de Binance
+        if not data:
+            raise ValueError("financement Kraken indisponible")
 
         rate = float(data.get("lastFundingRate", 0))
         result["rate"] = rate

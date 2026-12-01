@@ -401,11 +401,8 @@ def _get_eur_usdt_rate():
     btc_eur = get_prix_revolut("BTCUSDT")
     if btc_eur > 0:
         try:
-            url = "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read())
-            btc_usdt = float(data["price"])
+            import source_kraken
+            btc_usdt = float(source_kraken.prix("BTCUSDT") or 0)   # BTC en dollars chez Kraken (remplace Binance)
             if btc_usdt > 0:
                 _eur_usdt_rate = btc_eur / btc_usdt
                 _eur_usdt_ts = time.time()
@@ -481,33 +478,27 @@ def get_prix_kucoin_batch(symboles_bot, force_fresh=False):
         return {}
 
 
-def get_prix_binance_batch(symboles):
-    """Recupere les prix de plusieurs cryptos en appel(s) Binance.
-    Retourne les prix en EUR (conversion USDT -> EUR via taux cache).
-    Decoupe en chunks de 10 pour eviter l'erreur URL trop longue."""
+def get_prix_kraken_batch(symboles):
+    """Prix de plusieurs cryptos chez Kraken (API publique, un appel par lot de 30), a la place de Binance.
+    Retourne les prix en EUR (conversion dollars -> EUR via le taux en cache).
+    Les monnaies que Kraken ne cote pas sont absentes du resultat."""
     if not symboles:
         return {}
     resultats = {}
-    # Decoupe en chunks de 10 symboles max (URL trop longue sinon)
-    for i in range(0, len(symboles), 10):
-        chunk = symboles[i:i+10]
-        try:
-            import urllib.parse
-            symbols_json = json.dumps(chunk)
-            symbols_encoded = urllib.parse.quote(symbols_json)
-            url = f"https://api.binance.com/api/v3/ticker/price?symbols={symbols_encoded}"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read())
+    try:
+        import source_kraken
+        prix_usd = source_kraken.prix_lot(list(symboles))
+        if prix_usd:
             _rate = _get_eur_usdt_rate()
-            for item in data:
-                sym = item["symbol"]
-                prix_usdt = float(item["price"])
-                resultats[sym] = prix_usdt * _rate
-        except Exception as e:
-            # Continue avec le prochain chunk si un echoue
-            continue
+            for sym, p in prix_usd.items():
+                resultats[sym] = float(p) * _rate
+    except Exception:
+        pass
     return resultats
+
+
+# Ancien nom, garde pour les copies de paper_trading.py deja installees : il n'appelle plus Binance.
+get_prix_binance_batch = get_prix_kraken_batch
 
 
 def get_prix_avec_variation(symbole):

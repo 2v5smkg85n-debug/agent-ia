@@ -123,10 +123,12 @@ def prix_binance(symbole):
             }
     except:
         pass
-    # Fallback Binance
+    # Repli : Kraken (resume 24 h recalcule sur les bougies d'une heure ; remplace Binance)
     try:
-        r = requests.get(f"https://api.binance.com/api/v3/ticker/24hr?symbol={symbole}", timeout=15)
-        d = r.json()
+        import source_kraken
+        d = source_kraken.ticker_24h(symbole)
+        if not d:
+            return None
         return {
             "prix": float(d["lastPrice"]),
             "variation24h": float(d["priceChangePercent"]),

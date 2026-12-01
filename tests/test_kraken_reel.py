@@ -796,3 +796,128 @@ def test_oi_les_contrats_ne_sont_jamais_appeles_avec_la_cle(tmp_path):
     mot, _ = kr.construire(reel(tmp_path, oi=1), transport=espion, dormir=fk.dormir, horloge=fk.horloge, alerter=lambda t: None)
     mot.passage()
     assert vus == [(None, None)] and list(mot.e["positions"]) == ["AAAEUR"]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Portefeuille temoin et veille du 01/12/2026
+# ---------------------------------------------------------------------------------------------------------------------
+def test_temoin_toujours_a_blanc_meme_si_on_lui_donne_cle_verification_et_interrupteur(tmp_path):
+    ch = reel(tmp_path)
+    t = kr.chemins_temoin(ch)
+    assert t.dossier == str(tmp_path / "temoin") and t.temoin and t.cle != ch.cle
+    kr.ecrire_json(t.cle, {"cle": CLE, "secret": SECRET}, prive=True)                    # tout ce qu'il faudrait pour le reel
+    kr.ecrire_json(t.verif, {"ok": True, "empreinte": kr.empreinte(CLE), "quand": T})
+    kr.ecrire_json(t.reglages, {"reel": True})
+    assert kr.choisir_mode(t, T)[0] == "blanc" and kr.choisir_mode(ch, T)[0] == "reel"
+    fk = marche()
+    mot = passer(t, fk)
+    assert mot.mode == "blanc" and list(mot.e["positions"]) == ["AAAEUR"]
+    assert not [a for a in fk.appels if a[0] == "prive"] and not fk.ordres
+    assert os.path.exists(t.etat("blanc")) and not os.path.exists(t.etat("reel"))
+    assert not os.path.exists(ch.etat("reel")) and not os.path.exists(ch.etat("blanc"))   # le compte principal n'est pas touche
+
+
+def test_temoin_a_ses_propres_reglages_filtre_eteint_et_huit_positions(tmp_path):
+    ch = chemins(tmp_path, oi=1, positions=1)
+    t = kr.chemins_temoin(ch)
+    assert kr.charger_reglages(t)["oi"] == 0 and kr.charger_reglages(t)["positions"] == 8
+    fk = marche(cassures=("AAAEUR", "EEEEUR"))
+    contrats(fk, fin=900.0, debut=1000.0)
+    assert not passer(ch, fk).e["positions"]                                             # filtre allume : rien
+    mot = passer(t, fk)
+    assert sorted(mot.e["positions"]) == ["AAAEUR", "EEEEUR"] and mot.e["positions"]["AAAEUR"]["oi"] == -10.0
+    assert kr.cmd_regler(t, "positions", "3") == 0
+    assert kr.charger_reglages(t)["positions"] == 3 and kr.charger_reglages(ch)["positions"] == 1
+
+
+def test_temoin_en_ligne_de_commande_refuse_tout_ce_qui_touche_a_l_argent(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("KRAKEN_REEL_DOSSIER", str(tmp_path))
+    monkeypatch.setenv("KRAKEN_REEL_CLE", str(tmp_path / "cle.json"))
+    for commande in ("cle", "reel", "essai", "liquider", "verifier", "blanc", "veille", "signaux"):
+        assert kr.main(["temoin", commande]) == 1
+        assert "toujours à blanc" in capsys.readouterr().out
+    assert kr.main(["temoin"]) == 0
+    sortie = capsys.readouterr().out
+    assert "portefeuille témoin" in sortie and "Clé Kraken : aucune" in sortie
+    assert kr.main(["temoin", "regler", "positions", "4"]) == 0
+    assert json.load(open(str(tmp_path / "temoin" / "kraken_reel_reglages.json")))["positions"] == 4
+    assert not os.path.exists(str(tmp_path / "kraken_reel_reglages.json"))
+
+
+def veiller(ch, t, messages, panne=False):
+    def envoyer(texte):
+        if panne:
+            raise OSError("Telegram injoignable")
+        messages.append(texte)
+    return kr.cmd_veille(ch, horloge=lambda: t, alerter=envoyer)
+
+
+def test_veille_previent_une_fois_quand_les_passages_s_arretent_puis_rappelle_et_annonce_la_reprise(tmp_path, capsys):
+    ch, fk, m = chemins(tmp_path), marche(), []
+    passer(ch, fk)
+    assert veiller(ch, T + 3600, m) == 0 and len(m) == 1 and m[0].startswith("Kraken — résumé de la semaine")
+    del m[:]
+    veiller(ch, T + 2 * 3600, m)
+    assert m == []                                                                       # 2 h sans passage : rien
+    veiller(ch, T + 4 * 3600, m)
+    assert len(m) == 1 and "Aucun passage réussi depuis 4 h" in m[0] and m[0].startswith("[Kraken à blanc")
+    veiller(ch, T + 5 * 3600, m)
+    veiller(ch, T + 20 * 3600, m)
+    assert len(m) == 1                                                                   # pas de repetition avant 24 h
+    veiller(ch, T + 29 * 3600, m)
+    assert len(m) == 2 and "depuis 29 h" in m[1]
+    fk.jour_suivant()
+    fk.t = T + 30 * 3600
+    passer(ch, fk)
+    veiller(ch, T + 30 * 3600 + 60, m)
+    assert len(m) == 3 and "repris" in m[2]
+    veiller(ch, T + 30 * 3600 + 1800, m)
+    assert len(m) == 3
+
+
+def test_veille_envoi_impossible_l_alerte_est_retentee_au_tour_suivant(tmp_path, capsys):
+    ch, fk, m = chemins(tmp_path), marche(), []
+    passer(ch, fk)
+    veiller(ch, T + 60, m)
+    del m[:]
+    assert veiller(ch, T + 5 * 3600, m, panne=True) == 0 and m == []
+    assert "Envoi Telegram impossible" in capsys.readouterr().out
+    veiller(ch, T + 6 * 3600, m)
+    assert len(m) == 1 and "depuis 6 h" in m[0]
+
+
+def test_veille_resume_une_fois_par_semaine_le_lundi_matin_avec_le_temoin(tmp_path, capsys):
+    ch, fk, m = reel(tmp_path, oi=1), marche(), []
+    contrats(fk, fin=1100.0, debut=1000.0)
+    passer(ch, fk)
+    passer(kr.chemins_temoin(ch), fk)
+    lundi7 = MINUIT + JOUR + 7 * 3600                                                    # lundi 30/11/2026, 7 h UTC
+    veiller(ch, T + 600, m)
+    assert len(m) == 1
+    r = m[0]
+    assert "Mode RÉEL" in r and "achats permis" in r and "+10.0 % sur 7 jours (filtre allumé)" in r
+    assert "Positions ouvertes : 1 sur 8 (AAAEUR)" in r and "Trades terminés : 0" in r
+    assert "Portefeuille témoin (aucun argent) :" in r and r.count("Positions ouvertes") == 2 and r.count("moyenne 100 jours") == 1
+    assert CLE not in r and SECRET not in r
+    fk.jour_suivant()
+    fk.t = lundi7 - 2 * 3600
+    passer(ch, fk)
+    passer(kr.chemins_temoin(ch), fk)
+    veiller(ch, lundi7 - 3600, m)
+    assert len(m) == 1                                                                   # meme semaine : pas de second resume
+    veiller(ch, lundi7, m)
+    veiller(ch, lundi7 + 3600, m)
+    assert len(m) == 2 and m[1].startswith("Kraken — résumé de la semaine")
+
+
+def test_veille_ne_fait_aucun_appel_a_kraken_et_ne_modifie_aucun_etat(tmp_path, monkeypatch):
+    ch, fk = reel(tmp_path), marche()
+    passer(ch, fk)
+    avant = open(ch.etat("reel")).read()
+
+    def interdit(*a, **k):
+        raise AssertionError("la veille ne doit appeler personne d'autre que Telegram")
+    monkeypatch.setattr(kr, "transport_http", interdit)
+    assert veiller(ch, T + 9 * 3600, []) == 0
+    assert open(ch.etat("reel")).read() == avant
+    assert "retards" in json.load(open(ch.veille))

@@ -419,11 +419,11 @@ def tous_les_prix():
                 prix.update(prix_batch)
                 print(f"  [COINGECKO-BATCH] {len(prix_batch)} cryptos (fallback)")
             else:
-                # Dernier recours: Binance
-                prix_batch = pr.get_prix_binance_batch(syms_crypto)
+                # Dernier recours: Kraken (remplace Binance depuis le 01/12/2026)
+                prix_batch = pr.get_prix_kraken_batch(syms_crypto)
                 if prix_batch:
                     prix.update(prix_batch)
-                    print(f"  [BINANCE-BATCH] {len(prix_batch)} cryptos (fallback final)")
+                    print(f"  [KRAKEN-BATCH] {len(prix_batch)} cryptos (fallback final)")
     except Exception as e:
         print(f"  [BATCH] Erreur: {e}")
 
@@ -3292,9 +3292,9 @@ def _check_crypto_sl_rapide():
             if _p > 0:
                 prix[_s] = _p
         _missing = [s for s in _crypto_syms if s not in prix or prix[s] <= 0]
-    # 3. Fallback Binance batch si CoinGecko aussi rate-limite
+    # 3. Fallback Kraken batch si CoinGecko aussi rate-limite (remplace Binance depuis le 01/12/2026)
     if _missing:
-        _bn = pr.get_prix_binance_batch(_missing)
+        _bn = pr.get_prix_kraken_batch(_missing)
         for _s, _p in _bn.items():
             if _p > 0:
                 prix[_s] = _p
