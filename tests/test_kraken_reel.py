@@ -142,7 +142,7 @@ def test_les_stablecoins_ne_sont_jamais_des_paires_du_module():
 def test_reglages_bornes_meme_si_le_fichier_est_modifie(tmp_path):
     ch = chemins(tmp_path, reel="true", risque=500, positions=99, plafond=1e9, perte_max=-3)
     r = kr.charger_reglages(ch)
-    assert r == {"reel": False, "risque": 10.0, "positions": 12, "plafond": 2000.0, "perte_max": 5.0}
+    assert r == {"reel": False, "risque": 10.0, "positions": 12, "plafond": 2000.0, "perte_max": 5.0, "oi": 0}
     kr.ecrire_json(ch.reglages, {"risque": "n'importe quoi", "plafond": float("nan")})
     assert kr.charger_reglages(ch)["risque"] == 1.0 and kr.charger_reglages(ch)["plafond"] == 150.0
     assert kr.cmd_regler(ch, "risque", "50") == 1 and kr.cmd_regler(ch, "risque", "2,5") == 0
@@ -187,7 +187,7 @@ def test_a_blanc_aucun_appel_prive_et_cycle_complet_jusqu_au_stop(tmp_path):
     assert trade["pnl"] == pytest.approx(trade["recu"] * 0.992 - trade["cout"] * 1.008, abs=1e-3)   # frais 0,8 % de chaque cote
     assert -1.6 < trade["r"] < -1.0
     assert mot.e["pnl_realise"] == pytest.approx(trade["pnl"], abs=1e-3)
-    assert all(genre == "public" for genre, _, _ in fk.appels) and not fk.ordres
+    assert all(genre in ("public", "contrats") for genre, _, _ in fk.appels) and not fk.ordres    # lectures publiques seulement
     assert not os.path.exists(ch.etat("reel")) and os.path.exists(ch.etat("blanc"))
 
 
@@ -678,3 +678,121 @@ def test_essai_interrompu_apres_l_achat_la_position_reste_geree_par_le_module(tm
     assert kr.choisir_mode(ch, fk.t)[:2] == ("reel", False)                               # gestion seule, sans achat
     passer(ch, fk)                                                                        # le passage suivant finit la sortie
     assert not kr.lire_json(ch.etat("reel"), {})["positions"] and float(fk.soldes.get("XXBT", 0)) == 0
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Filtre facultatif « oi » du 01/12/2026 : positions ouvertes du contrat BTC de Kraken Futures
+# ---------------------------------------------------------------------------------------------------------------------
+def contrats(fk, fin, debut, jour=MINUIT - JOUR):
+    """Positions ouvertes en fin de jour : « fin » la veille (jour du signal), « debut » sept jours plus tot ; le jour
+    en cours porte une valeur absurde qui ne doit jamais etre lue."""
+    fk.oi = {jour - 7 * JOUR: debut, jour: fin, jour + JOUR: 999999.0}
+
+
+def test_oi_eteint_par_defaut_la_mesure_est_lue_et_consignee_mais_ne_bloque_rien(tmp_path):
+    fk = marche()
+    contrats(fk, fin=900.0, debut=1000.0)
+    ch = chemins(tmp_path)
+    assert kr.charger_reglages(ch)["oi"] == 0
+    mot = passer(ch, fk)
+    assert list(mot.e["positions"]) == ["AAAEUR"] and mot.e["positions"]["AAAEUR"]["oi"] == -10.0
+    assert mot.e["resume"]["oi"] == -10.0 and mot.e["resume"]["oi_bloque"] is False
+    appels = [a for a in fk.appels if a[0] == "contrats"]
+    assert len(appels) == 1 and appels[0][1].endswith("/PF_XBTUSD/open-interest") and appels[0][2]["interval"] == "86400"
+
+
+def test_oi_allume_positions_ouvertes_en_baisse_aucun_achat_et_c_est_dit(tmp_path, capsys):
+    fk = marche()
+    contrats(fk, fin=900.0, debut=1000.0)
+    ch = chemins(tmp_path, oi=1)
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["resume"]["oi_bloque"] is True and mot.e["jour_traite"] == MINUIT - JOUR
+    assert "filtre des contrats BTC" in mot.e["resume"]["entrees"] and "-10.0 %" in mot.e["resume"]["entrees"]
+    assert not [a for a in fk.appels if a[0] == "prive"]
+    assert kr.cmd_etat(ch, horloge=fk.horloge) == 0
+    assert "AUCUN ACHAT ce jour-là" in capsys.readouterr().out
+
+
+def test_oi_allume_positions_ouvertes_en_hausse_l_achat_se_fait(tmp_path):
+    fk = marche()
+    contrats(fk, fin=1100.0, debut=1000.0)
+    mot = passer(chemins(tmp_path, oi=1), fk)
+    assert list(mot.e["positions"]) == ["AAAEUR"] and mot.e["positions"]["AAAEUR"]["oi"] == 10.0
+    assert "+10.0 % sur 7 jours" in mot.e["resume"]["entrees"]
+
+
+@pytest.mark.parametrize("cas", ["panne", "vide", "trou", "zero", "illisible"])
+def test_oi_allume_mesure_absente_ou_illisible_le_filtre_est_ignore_et_le_passage_continue(tmp_path, cas):
+    fk = marche()
+    if cas == "panne":
+        fk.oi_panne = True
+    elif cas == "trou":
+        fk.oi = {MINUIT - JOUR: 900.0}                       # la valeur d'il y a sept jours manque
+    elif cas == "zero":
+        contrats(fk, fin=900.0, debut=0.0)
+    elif cas == "illisible":
+        contrats(fk, fin="?", debut=1000.0)
+    mot = passer(chemins(tmp_path, oi=1), fk)
+    assert list(mot.e["positions"]) == ["AAAEUR"] and mot.e["positions"]["AAAEUR"]["oi"] is None
+    assert mot.e["resume"]["oi"] is None and "filtre ignoré" in mot.e["resume"]["entrees"]
+
+
+def test_oi_n_est_pas_lu_quand_aucun_achat_n_est_possible_et_ne_gene_pas_les_sorties(tmp_path):
+    fk = marche(btc_pente=-0.002)                              # BTC sous sa moyenne : le filtre de base suffit
+    contrats(fk, fin=900.0, debut=1000.0)
+    mot = passer(chemins(tmp_path, oi=1), fk)
+    assert not mot.e["positions"] and not [a for a in fk.appels if a[0] == "contrats"]
+    fk = marche()                                              # une position ouverte puis les contrats se vident
+    contrats(fk, fin=1100.0, debut=1000.0)
+    ch = chemins(tmp_path / "b", oi=1, positions=1)
+    os.makedirs(str(tmp_path / "b"), exist_ok=True)
+    mot = passer(ch, fk)
+    assert list(mot.e["positions"]) == ["AAAEUR"]
+    fk.jour_suivant(AAAEUR=(11.5, 11.5, 8.0, 8.5))             # le stop saute chez le faux Kraken
+    contrats(fk, fin=500.0, debut=1000.0, jour=MINUIT)
+    mot = passer(ch, fk)
+    assert not mot.e["positions"] and mot.e["clos"][-1]["oi"] == 10.0
+
+
+def test_oi_reglage_borne_entier_et_reversible(tmp_path, capsys):
+    ch = chemins(tmp_path)
+    assert kr.cmd_regler(ch, "oi", "1") == 0 and kr.charger_reglages(ch)["oi"] == 1
+    assert kr.cmd_regler(ch, "oi", "2") == 1 and kr.cmd_regler(ch, "oi", "0,5") == 1
+    assert kr.charger_reglages(ch)["oi"] == 1
+    assert kr.cmd_regler(ch, "oi", "0") == 0 and kr.charger_reglages(ch)["oi"] == 0
+    kr.ecrire_json(ch.reglages, {"oi": "n'importe quoi"})
+    assert kr.charger_reglages(ch)["oi"] == 0
+    assert kr.cmd_regler(ch, "inconnu", "1") == 1 and "filtre des contrats BTC" in capsys.readouterr().out
+
+
+def test_oi_signaux_affiche_la_mesure_sans_rien_modifier(tmp_path, capsys):
+    fk = marche()
+    contrats(fk, fin=900.0, debut=1000.0)
+    ch = chemins(tmp_path, oi=1)
+    avant = sorted(os.listdir(str(tmp_path)))
+    assert kr.cmd_signaux(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge) == 0
+    sortie = capsys.readouterr().out
+    assert "positions ouvertes -10.0 % sur 7 jours -> AUCUN ACHAT (positions ouvertes en baisse)" in sortie
+    assert sorted(os.listdir(str(tmp_path))) == avant and not [a for a in fk.appels if a[0] == "prive"]
+    fk.oi_panne = True
+    assert kr.cmd_signaux(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge) == 0
+    assert "mesure indisponible -> filtre ignoré" in capsys.readouterr().out
+    kr.cmd_regler(ch, "oi", "0")
+    capsys.readouterr()
+    fk.oi_panne = False
+    assert kr.cmd_signaux(ch, transport=fk.transport, dormir=fk.dormir, horloge=fk.horloge) == 0
+    assert "-> filtre éteint" in capsys.readouterr().out
+
+
+def test_oi_les_contrats_ne_sont_jamais_appeles_avec_la_cle(tmp_path):
+    fk = marche()
+    contrats(fk, fin=1100.0, debut=1000.0)
+    vus = []
+
+    def espion(url, donnees=None, entetes=None, delai=20):
+        if "futures.kraken.com" in url:
+            vus.append((donnees, entetes))
+        return fk.transport(url, donnees, entetes, delai)
+    mot, _ = kr.construire(reel(tmp_path, oi=1), transport=espion, dormir=fk.dormir, horloge=fk.horloge, alerter=lambda t: None)
+    mot.passage()
+    assert vus == [(None, None)] and list(mot.e["positions"]) == ["AAAEUR"]

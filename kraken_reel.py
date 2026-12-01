@@ -9,7 +9,10 @@ La strategie (figee par la recherche du 29/11/2026 sur les 649 paires EUR de l'a
   - stop : prix d'achat - 2 x ATR 20 jours, pose CHEZ Kraken des que l'achat est execute ;
   - sortie : la cloture du jour passe sous le plus bas des 10 jours precedents -> vente au marche ; pas d'objectif ;
   - filtres : BTC au-dessus de sa moyenne 100 jours (sinon aucune entree), seulement les 20 paires EUR les plus
-    echangees (mediane 30 jours, au moins 100 000 EUR par jour), cotees depuis 120 jours, stop entre 1 % et 35 %.
+    echangees (mediane 30 jours, au moins 100 000 EUR par jour), cotees depuis 120 jours, stop entre 1 % et 35 % ;
+  - filtre facultatif « oi » (eteint par defaut, « regler oi 1 ») : aucune entree si les positions ouvertes du contrat
+    BTC de Kraken Futures ont baisse sur 7 jours. Lecture publique sans cle ; mesure absente = filtre ignore. La mesure
+    est lue et consignee avec chaque trade meme filtre eteint, pour pouvoir juger plus tard (API_01_12_2026.md).
 
 Les securites, dans le code et pas dans un reglage :
   - a blanc tant que les TROIS conditions ne sont pas reunies : cle enregistree, cle verifiee (sans droit de retrait),
@@ -39,6 +42,7 @@ import urllib.request
 
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 API = "https://api.kraken.com"
+FUTURES = "https://futures.kraken.com"   # lecture publique seulement, sans cle : aucun ordre n'y est jamais envoye
 JOUR = 86400
 
 # --- strategie : ces nombres sont ceux de la recherche ; les changer invalide les chiffres annonces -------------------
@@ -62,6 +66,8 @@ ECART_MAX_PCT = 1.0          # pas d'achat si l'ecart achat-vente depasse 1 %
 GLISSEMENT_STOP_BLANC_PCT = 0.2
 TOLERANCE_MINIMUM = 1.5      # si le minimum de Kraken impose plus gros : accepte jusqu'a 1,5 fois le risque regle
 PIECE_ATTACHEE_PCT = 0.3     # ATR sous 0,3 % du prix : jeton adosse a une monnaie, ecarte du classement
+OI_CONTRAT = "PF_XBTUSD"     # contrat perpetuel BTC de Kraken Futures dont on lit les positions ouvertes
+OI_JOURS = 7                 # filtre facultatif « oi » : positions ouvertes de la veille contre 7 jours plus tot
 
 STABLES = {"USDT", "USDC", "DAI", "EURT", "EURC", "EUROP", "EURQ", "EURR", "TUSD", "PYUSD", "USDD", "USDE", "USDG",
            "USDQ", "USDR", "USDS", "USDUC", "UST", "PAXG", "WBTC", "TBTC", "LSETH", "LSSOL", "JITOSOL", "MSOL", "MIM",
@@ -69,10 +75,13 @@ STABLES = {"USDT", "USDC", "DAI", "EURT", "EURC", "EUROP", "EURQ", "EURR", "TUSD
            "RLUSD", "FDUSD", "BUSD", "EURS", "AUSD", "USTC", "USDY", "USUAL", "STETH", "WETH", "CBETH", "RETH", "BSOL",
            "XSTSLA"}
 
-REGLAGES_DEFAUT = {"reel": False, "risque": 1.0, "positions": 8, "plafond": 150.0, "perte_max": 60.0}
-BORNES = {"risque": (0.5, 10.0), "positions": (1, 12), "plafond": (10.0, 2000.0), "perte_max": (5.0, 500.0)}
+REGLAGES_DEFAUT = {"reel": False, "risque": 1.0, "positions": 8, "plafond": 150.0, "perte_max": 60.0, "oi": 0}
+BORNES = {"risque": (0.5, 10.0), "positions": (1, 12), "plafond": (10.0, 2000.0), "perte_max": (5.0, 500.0),
+          "oi": (0, 1)}
 LIBELLES = {"risque": "risque par trade (EUR)", "positions": "positions en meme temps",
-            "plafond": "capital investi au plus (EUR)", "perte_max": "perte maximale avant arret definitif (EUR)"}
+            "plafond": "capital investi au plus (EUR)", "perte_max": "perte maximale avant arret definitif (EUR)",
+            "oi": "filtre des contrats BTC (0 = eteint, 1 = allume)"}
+ENTIERS = ("positions", "oi")
 
 
 # =====================================================================================================================
@@ -129,7 +138,7 @@ def charger_reglages(ch):
         except Exception:
             v = float(REGLAGES_DEFAUT[nom])
         v = min(max(v, bas), haut)
-        r[nom] = int(v) if nom == "positions" else v
+        r[nom] = int(v) if nom in ENTIERS else v
     return r
 
 
@@ -391,6 +400,32 @@ def bougies_paire(k, paire, maintenant, combler_fin=True):
     return bougies_closes(lignes, maintenant, combler_fin)
 
 
+def positions_ouvertes_btc(transport, jour_signal):
+    """Positions ouvertes (« open interest ») du contrat perpetuel BTC de Kraken Futures : niveau a la fin du jour du
+    signal, compare a celui de OI_JOURS jours plus tot. Lecture publique, sans cle. Renvoie None si la mesure manque
+    ou est illisible : le filtre « oi » ne bloque alors rien (la regle de base reste seule juge)."""
+    url = "%s/api/charts/v1/analytics/%s/open-interest?since=%d&interval=%d" % (
+        FUTURES, OI_CONTRAT, jour_signal - (OI_JOURS + 3) * JOUR, JOUR)
+    for essai in range(2):
+        try:
+            r = transport(url).get("result") or {}
+            par_jour = {int(t): float(b[3]) for t, b in zip(r["timestamp"], r["data"])}
+            fin, debut = par_jour[jour_signal], par_jour[jour_signal - OI_JOURS * JOUR]
+            if not (math.isfinite(fin) and math.isfinite(debut) and fin > 0 and debut > 0):
+                return None
+            return {"jour": jour_signal, "fin": fin, "debut": debut, "variation": (fin / debut - 1) * 100,
+                    "hausse": fin > debut}
+        except Exception:
+            continue
+    return None
+
+
+def texte_oi(oi):
+    if not oi:
+        return "positions ouvertes sur les contrats BTC : mesure indisponible"
+    return "positions ouvertes sur les contrats BTC : %+.1f %% sur %d jours" % (oi["variation"], OI_JOURS)
+
+
 def lire_marche(k, maintenant, a_suivre, complet, meme_si_btc_bas=False):
     """Photo du marche pour le passage journalier. Le classement des paires (une soixantaine d'appels publics) n'est
     lu que s'il peut servir : achats possibles et BTC au-dessus de sa moyenne. Sinon : BTC et les positions ouvertes."""
@@ -625,7 +660,8 @@ class Moteur:
         risque = pos["volume"] * pos["distance"]
         trade = {k: pos[k] for k in ("paire", "alt", "volume", "prix_entree", "cout", "frais_entree", "stop", "distance",
                                     "ouvert", "recu", "frais_sortie", "vendu")}
-        trade.update(ferme=int(self.horloge()), motif=motif, pnl=round(pnl, 4), r=round(pnl / risque, 3) if risque else 0.0)
+        trade.update(ferme=int(self.horloge()), motif=motif, pnl=round(pnl, 4), r=round(pnl / risque, 3) if risque else 0.0,
+                     oi=pos.get("oi"))
         self.e["clos"].append(trade)
         self.e["pnl_realise"] = round(self.e["pnl_realise"] + pnl, 6)
         self.e["positions"].pop(pos["paire"], None)
@@ -812,7 +848,7 @@ class Moteur:
                "cout": o["cout"], "frais_entree": o["frais"], "distance": it["distance"],
                "stop": au_pas(prix - it["distance"], info), "achat_txid": it["txid"], "ouvert": int(self.horloge()),
                "stop_txid": None, "stop_ref": None, "vente_txid": None, "vente_ref": None, "sortie": None,
-               "vendu": 0.0, "recu": 0.0, "frais_sortie": 0.0, "comptes": []}
+               "vendu": 0.0, "recu": 0.0, "frais_sortie": 0.0, "comptes": [], "oi": it.get("oi")}
         self.e["positions"][info["paire"]] = pos
         self.e["intention"] = None
         self.sauver()
@@ -840,7 +876,7 @@ class Moteur:
         if self.b.solde_eur() < cout:
             return "pas assez d'euros disponibles sur Kraken (il faut %.2f EUR)" % cout
         self.e["intention"] = {"ref": self.reference(), "quand": int(self.horloge()), "info": info, "volume": volume,
-                               "distance": ATR_MULT * m["atr"], "txid": None}
+                               "distance": ATR_MULT * m["atr"], "txid": None, "oi": getattr(self, "oi_jour", None)}
         self.sauver()
         try:
             self.e["intention"]["txid"] = self.b.acheter(info, volume, limite, self.e["intention"]["ref"])
@@ -896,9 +932,15 @@ class Moteur:
                              complet=acheter and len(self.e["positions"]) < self.r["positions"])
         if not marche["btc_ok"] or not marche["complet"]:
             acheter = False
+        oi = positions_ouvertes_btc(self.k.transport, marche["jour"]) if acheter else None
+        oi_bloque = bool(acheter and self.r["oi"] and oi and not oi["hausse"])
+        if oi_bloque:
+            acheter = False
+        self.oi_jour = round(oi["variation"], 1) if oi else None     # consigne avec chaque trade ouvert ce jour
         btc = marche["btc"]
         resume = {"jour": time.strftime("%Y-%m-%d", time.gmtime(marche["jour"])), "btc": round(btc["cloture"], 1),
-                  "moyenne_btc": round(btc["moyenne"], 1), "btc_ok": marche["btc_ok"], "signaux": [], "ecartes": []}
+                  "moyenne_btc": round(btc["moyenne"], 1), "btc_ok": marche["btc_ok"], "signaux": [], "ecartes": [],
+                  "oi": round(oi["variation"], 1) if oi else None, "oi_bloque": oi_bloque}
         for pos in list(self.e["positions"].values()):
             m = marche["mesures"].get(pos["paire"])
             if signal_sortie(m) and not pos.get("sortie"):
@@ -919,6 +961,9 @@ class Moteur:
             resume["entrees"] = "BTC sous sa moyenne %d jours : aucun achat" % MOYENNE_BTC
         elif self.e.get("intention"):
             resume["entrees"] = "un achat précédent est encore en cours de vérification : aucun achat aujourd'hui"
+        elif oi_bloque:
+            resume["entrees"] = "filtre des contrats BTC : positions ouvertes en baisse sur %d jours (%+.1f %%), aucun achat" % (
+                OI_JOURS, oi["variation"])
         elif not acheter:
             resume["entrees"] = "déjà %d positions ouvertes : aucun achat" % len(self.e["positions"])
         else:
@@ -940,6 +985,7 @@ class Moteur:
                 if self.e.get("intention"):
                     break
             resume["entrees"] = "%d signal(aux) parmi les %d paires les plus échangées" % (len(resume["signaux"]), len(marche["top"]))
+            resume["entrees"] += " ; " + texte_oi(oi) + ("" if oi or not self.r["oi"] else " (filtre ignoré aujourd'hui)")
         self.e["jour_traite"] = marche["jour"]
         self.e["resume"].update(resume)
         self.sauver()
@@ -1077,6 +1123,9 @@ def cmd_etat(ch, horloge=time.time):
     if "btc" in res:
         print("BTC %s EUR, moyenne %d jours %s EUR -> %s" % (res["btc"], MOYENNE_BTC, res["moyenne_btc"],
               "achats permis" if res.get("btc_ok") else "AUCUN ACHAT tant que BTC est sous sa moyenne"))
+    if res.get("oi") is not None:
+        print("Contrats BTC (Kraken Futures) : positions ouvertes %+.1f %% sur %d jours -> %s" % (
+            res["oi"], OI_JOURS, "filtre éteint" if not r["oi"] else "AUCUN ACHAT ce jour-là" if res.get("oi_bloque") else "achats permis"))
     if res.get("entrees"):
         print("Dernière journée : " + res["entrees"] + ((" ; écartés : " + " ; ".join(res["ecartes"])) if res.get("ecartes") else ""))
     print("Positions ouvertes : %d sur %d" % (len(e["positions"]), r["positions"]))
@@ -1104,6 +1153,11 @@ def cmd_signaux(ch, transport=transport_http, dormir=time.sleep, horloge=time.ti
     print("Journée du %s (bougies terminées)." % time.strftime("%d/%m/%Y", time.gmtime(marche["jour"])))
     print("BTC : %.0f EUR ; moyenne %d jours : %.0f EUR -> %s" % (b["cloture"], MOYENNE_BTC, b["moyenne"],
           "achats permis" if marche["btc_ok"] else "AUCUN ACHAT (BTC sous sa moyenne)"))
+    oi, filtre = positions_ouvertes_btc(transport, marche["jour"]), charger_reglages(ch)["oi"]
+    print("Contrats BTC (Kraken Futures) : %s -> %s" % (
+        ("positions ouvertes %+.1f %% sur %d jours" % (oi["variation"], OI_JOURS)) if oi else "mesure indisponible",
+        "filtre éteint" if not filtre else "filtre ignoré" if not oi else "achats permis" if oi["hausse"]
+        else "AUCUN ACHAT (positions ouvertes en baisse)"))
     print("Les %d paires EUR les plus échangées (médiane 30 jours) :" % len(marche["top"]))
     for p in marche["top"]:
         m, info = marche["mesures"][p], marche["infos"][p]
@@ -1285,7 +1339,10 @@ def cmd_regler(ch, nom, valeur):
     if not bas <= v <= haut:
         print("Refusé : %s doit rester entre %g et %g." % (LIBELLES[nom], bas, haut))
         return 1
-    _regler(ch, nom, int(v) if nom == "positions" else v)
+    if nom in ENTIERS and v != int(v):
+        print("Refusé : %s demande un nombre entier." % LIBELLES[nom])
+        return 1
+    _regler(ch, nom, int(v) if nom in ENTIERS else v)
     print("Réglé : %s = %g" % (LIBELLES[nom], v))
     return 0
 

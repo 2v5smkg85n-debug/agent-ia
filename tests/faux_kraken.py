@@ -31,6 +31,8 @@ class FauxKraken:
         self.dernier_nonce = 0
         self.compteur = 0
         self.glissement_stop = 0.002
+        self.oi = None              # Kraken Futures : {debut du jour: positions ouvertes en fin de jour} ; None = pas de donnee
+        self.oi_panne = False       # True : l'API des contrats ne repond pas
 
     # --- reglage du marche ---------------------------------------------------------------------------------------
     def ajouter(self, nom, bougies, alt=None, base=None, ordermin=0.0001, prix_dec=4, lot_dec=8, statut="online"):
@@ -107,6 +109,12 @@ class FauxKraken:
         mais la reponse n'arrive pas), ("erreur", "EOrder:...") (Kraken refuse)."""
         morceaux = urllib.parse.urlsplit(url)
         methode = morceaux.path.rsplit("/", 1)[1]
+        if morceaux.path.endswith("/open-interest"):
+            self.appels.append(("contrats", morceaux.path, dict(urllib.parse.parse_qsl(morceaux.query))))
+            if self.oi_panne:
+                raise Panne("contrats injoignables")
+            jours = sorted(self.oi or {})
+            return {"result": {"timestamp": jours, "data": [[self.oi[j]] * 4 for j in jours], "more": False}}
         if "/public/" not in morceaux.path and "/private/" not in morceaux.path:
             self.appels.append(("autre", url, None))
             return {"ok": True}
