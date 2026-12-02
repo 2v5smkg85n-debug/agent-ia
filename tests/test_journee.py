@@ -60,12 +60,13 @@ class Faux:
         raise AssertionError(methode)
 
 
-def moteur(tmp_path, faux, t, messages=None):
+def moteur(tmp_path, faux, t, messages=None, non_stop=0):
     ch = jn.Chemins(str(tmp_path / "journee"))
     ch.env = str(tmp_path / "absent.env")
     m = jn.construire(ch, transport=faux, dormir=lambda s: None, horloge=lambda: t[0],
                       alerter=(messages.append if messages is not None else (lambda x: None)))
     m.dire = lambda *a: None
+    m.r["non_stop"] = non_stop      # les tests de la regle de depart tournent sans le non stop ; il a ses propres tests
     return m
 
 
@@ -195,10 +196,102 @@ def test_limite_de_perte_et_arret_a_la_main(tmp_path):
     assert not m.e["positions"] and m.e["fini"] is None
 
 
+def chute(cr, nom, m, t):
+    """Le cours de la crypto plonge de 6 % : au passage suivant, elle sort au stop."""
+    p = m.e["positions"][nom + "EUR"]
+    cr[nom]["prix"] = p["prix"] * 0.94
+    cr[nom]["b5"] = [[t[0] - 200, p["prix"], p["prix"], p["prix"] * 0.94, p["prix"] * 0.94, 0, 10, 5]]
+
+
+def test_non_stop_rachete_des_qu_une_place_est_libre(tmp_path):
+    assert jn.REGLAGES_DEFAUT["non_stop"] == 1                    # le reglage par defaut, demande du 2/12 au soir
+    cr = marche(part=("AAA",))
+    faux, t = Faux(cr), [T]
+    m = moteur(tmp_path, faux, t, non_stop=1)
+    m.r["positions"] = 2
+    m.passage()
+    # le depart d'abord, puis une crypto ample qui monte depuis 6 heures ; jamais le bitcoin (2 % d'amplitude)
+    noms = [p["alt"] for p in m.e["positions"].values()]
+    assert noms[0] == "AAAEUR" and noms[1] in ("BBBEUR", "CCCEUR") and len(noms) == 2
+    reste = [c["alt"] for c in m.e["file"]]
+    assert len(reste) == 1 and reste[0] in ("BBBEUR", "CCCEUR") and reste[0] != noms[1]
+    # cinq minutes plus tard, AAA sort au stop : la place est reprise au meme passage par la suivante de la liste
+    t[0] += 300
+    chute(cr, "AAA", m, t)
+    n = len(faux.appels)
+    m.passage()
+    assert sorted(p["alt"] for p in m.e["positions"].values()) == ["BBBEUR", "CCCEUR"] and m.e["motifs"] == {"stop": 1}
+    assert m.e["trades_jour"] == 3 and not m.e["file"]
+    assert not any(a[0] == "OHLC" and a[2] == "60" for a in faux.appels[n:])    # pas de nouveau scan dans l'heure
+    # un autre stop dans la meme heure : la liste est vide, rien n'est rachete (une crypto, une fois par heure)
+    t[0] += 300
+    chute(cr, "BBB", m, t)
+    m.passage()
+    assert [p["alt"] for p in m.e["positions"].values()] == ["CCCEUR"] and m.e["trades_jour"] == 3
+    # l'heure suivante : nouvelle liste, la place est reprise
+    t[0] += HEURE
+    for nom in ("AAA", "BBB"):
+        cr[nom]["b"] = heures(fin=t[0] // HEURE * HEURE, part=False)
+        cr[nom]["prix"], cr[nom]["b5"] = cr[nom]["b"][-1][4], []
+    m.passage()
+    assert len(m.e["positions"]) == 2 and m.e["trades_jour"] == 4
+    assert 200.0 <= m.e["liquidites"]                              # la reserve est toujours la
+
+
+def test_non_stop_ne_prend_pas_une_hausse_retombee_et_respecte_la_limite_du_jour(tmp_path):
+    cr = marche(part=())
+    faux, t, messages = Faux(cr), [T], []
+    m = moteur(tmp_path, faux, t, messages, non_stop=1)
+    for nom in ("AAA", "BBB", "CCC"):                              # depuis le scan, le prix est repasse sous le repere
+        cr[nom]["prix"] = cr[nom]["b"][-7][4] * 0.99
+    m.passage()
+    assert not m.e["positions"] and not m.e["file"]
+    # sans non stop, ces cryptos qui montent sans partir ne sont jamais achetees
+    cr2 = marche(part=())
+    m2 = moteur(tmp_path / "b", Faux(cr2), [T], non_stop=0)
+    m2.passage()
+    assert not m2.e["positions"]
+    # la limite de perte du jour arrete le non stop : plus aucune ouverture jusqu'au lendemain
+    cr3 = marche(part=())
+    t3 = [T]
+    m3 = moteur(tmp_path / "c", Faux(cr3), t3, messages, non_stop=1)
+    m3.r["perte_jour"] = 0.5
+    m3.passage()
+    assert len(m3.e["positions"]) == 3
+    t3[0] += 300
+    for nom in ("AAA", "BBB", "CCC"):
+        chute(cr3, nom, m3, t3)
+    m3.passage()
+    assert not m3.e["positions"] and m3.e["fini"] == "perte" and any("Limite de perte" in x for x in messages)
+    t3[0] += HEURE
+    for nom in ("AAA", "BBB", "CCC"):
+        cr3[nom]["b"] = heures(fin=t3[0] // HEURE * HEURE, part=False)
+        cr3[nom]["prix"], cr3[nom]["b5"] = cr3[nom]["b"][-1][4], []
+    m3.passage()
+    assert not m3.e["positions"] and m3.e["trades_jour"] == 3
+
+
+def test_signal_et_simulation(tmp_path):
+    b = jn.bougies_heures(heures(part=False), T)
+    assert jn.signal(b, 0) is None and jn.signal(b, 1)[0] == "hausse" and jn.signal(b, 1)[1] > 0
+    assert jn.signal(jn.bougies_heures(heures(), T), 1) == ("elan", None)
+    lignes = [f"{x[0]},{x[1]},{x[2]},{x[3]},{x[4]},{x[6]},{x[7]}" for x in heures(n=24 * 260, fin=MINUIT, part=False)]
+    (tmp_path / "AAAEUR_60.csv").write_text("\n".join(lignes) + "\n")
+    series = jn.charger_archive(str(tmp_path))
+    r = dict(jn.REGLAGES_DEFAUT)
+    calme, vif = jn.simuler(series, r, 0), jn.simuler(series, r, 1)
+    assert vif["trades"] > calme["trades"] and vif["jours"] == calme["jours"]
+    assert vif["trades"] == sum(vif["motifs"].values())            # chaque achat a une sortie
+    sortie = []
+    assert jn.cmd_rejeu(str(tmp_path), journal=sortie.append) in (0, 1)
+
+
 def test_reglages_bornes_et_etat(tmp_path, capsys):
     ch = jn.Chemins(str(tmp_path / "journee"))
     assert jn.cmd_regler(ch, "stop", "50") == 1 and jn.cmd_regler(ch, "inconnu", "1") == 1
     assert jn.cmd_regler(ch, "objectif_jour", "3") == 0 and jn.charger_reglages(ch)["objectif_jour"] == 3.0
+    assert jn.charger_reglages(ch)["non_stop"] == 1 and jn.cmd_regler(ch, "non_stop", "2") == 1
+    assert jn.cmd_regler(ch, "non_stop", "0") == 0 and jn.charger_reglages(ch)["non_stop"] == 0
     assert jn.cmd_etat(ch) == 0
     assert "VIRTUEL" in capsys.readouterr().out
 

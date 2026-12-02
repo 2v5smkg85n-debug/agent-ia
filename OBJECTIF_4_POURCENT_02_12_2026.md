@@ -46,6 +46,9 @@ Portefeuille de 1000 €, 4 positions de 200 €, 200 € de réserve, arrêt du
 - 56 % des jours en perte ;
 - −7,4 € par jour en moyenne : les 1000 € sont perdus en 4 à 5 mois.
 
+(Premier calcul, sur trades fermés seulement. La simulation heure par heure ajoutée le soir donne 7 jours à +4 %,
+59 % de jours en perte et −8,84 € par jour : même conclusion.)
+
 Avec une seule grosse position de 800 €, l'objectif du jour est atteint plus souvent (4 à 11 % des jours selon la
 variante), mais les pertes sont plus fortes encore.
 
@@ -54,6 +57,44 @@ l'objectif reste entre 28 et 30 %. L'enlever ne coûte donc rien pour ce type de
 
 Limites du rejeu : bougies d'une heure sans carnet d'ordres ; quand l'objectif et le stop sont dans la même bougie,
 c'est le stop qui est compté ; gains non réinvestis ; cryptos encore cotées aujourd'hui seulement.
+
+## Ajout du soir : le non stop
+
+Demande : « qu'il trade non stop pour atteindre son objectif journalier ». C'est fait, et c'est le réglage par défaut.
+
+Ce que ça change :
+
+- avant, il n'achetait que les cryptos qui « partent » (cassure du plus haut de 24 h), une fois par heure, et restait
+  souvent sans position ;
+- maintenant, à défaut de départ, il prend les cryptos amples qui montent depuis 6 heures, les plus fortes hausses
+  d'abord. Dès qu'une place se libère (stop ou objectif), il rachète au passage suivant, toutes les 5 minutes,
+  jusqu'à l'objectif du jour ou la limite de perte du jour ;
+- une même crypto n'est achetée qu'une fois par heure ; une « hausse » n'est achetée que si le prix du moment est
+  encore au-dessus du cours d'il y a 6 heures ;
+- la limite de perte du jour (−3 %) et la réserve de 200 € restent en place.
+
+Ce que dit le rejeu (portefeuille de 1000 €, 4 positions de 200 €, frais de Kraken, 3 164 jours, simulation heure par
+heure plus fidèle que la première : positions ouvertes comptées dans l'objectif du jour, glissement de 0,2 % au stop) :
+
+| Réglage | Trades par jour | Trades gagnants | Jours à +4 % | Jours où la limite de perte est atteinte | Jours en perte | Moyenne par jour |
+|---|---|---|---|---|---|---|
+| Seulement les départs | 2,7 | 31,5 % | 7 (0,2 %) | 355 (11 %) | 59 % | −8,84 € |
+| Non stop, limite de perte 3 % | 7,2 | 31,1 % | 25 (0,8 %) | 1 703 (54 %) | 85 % | −23,81 € |
+| Non stop, limite de perte 10 % | 10,5 | 31,5 % | 28 (0,9 %) | 219 (7 %) | 84 % | −34,60 € |
+| Non stop, limite de perte 20 % | 11,0 | 31,6 % | 28 (0,9 %) | 12 (0,4 %) | 84 % | −35,87 € |
+| Non stop, objectif du jour 2 % | 6,8 | 31,0 % | 197 (6,2 %) | 1 676 (53 %) | 82 % | −22,70 € |
+| Non stop, une seule position de 800 € | 1,4 | 31,3 % | 246 (7,8 %) | 2 175 (69 %) | 79 % | −18,36 € |
+
+Lecture : trader plus souvent ne rend pas un trade meilleur (toujours 31 % de gagnants). Chaque trade coûte en
+moyenne 1,5 % de sa mise en frais, donc plus il y en a, plus la perte va vite : en non stop, les 1000 € fictifs sont
+perdus en 6 semaines environ dans le rejeu, contre 4 mois avec les seuls départs. Élargir la limite de perte du jour
+n'apporte presque aucun jour à +4 % de plus et creuse la perte.
+
+Essai en direct du 2 décembre à 18 h 30 (heure de Paris) : 4 achats au premier passage, compteur du jour à −13,45 €
+aussitôt (frais d'achat, frais de revente à venir et écart entre prix d'achat et de vente).
+
+Revenir aux seuls départs : `cd ~/agent-ia && python3 journee.py regler non_stop 0; echo fin`
+Remettre le non stop : `cd ~/agent-ia && python3 journee.py regler non_stop 1; echo fin`
 
 ## Ce qui a été construit : le mode journée (virtuel)
 
@@ -80,6 +121,8 @@ Un passage toutes les 5 minutes (xx:01, xx:06, xx:11...), décalé du module ré
 cd ~/agent-ia && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 agent-ia-main/journee.py agent-ia-main/installer_journee.sh agent-ia-main/tests/test_journee.py && bash installer_journee.sh; echo fin
 ```
 
+La même commande sert à mettre à jour (elle peut être relancée sans risque : l'état et les réglages sont conservés).
+
 ## Commandes
 
 | Pour | Commande |
@@ -92,7 +135,8 @@ cd ~/agent-ia && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/r
 | Reprendre | `cd ~/agent-ia && python3 journee.py reprendre; echo fin` |
 | Tout désinstaller | `cd ~/agent-ia && bash installer_journee.sh desinstaller; echo fin` |
 
-Réglages possibles : capital, objectif_jour, perte_jour, cible, stop, positions, reserve, duree, amplitude, volume.
+Réglages possibles : capital, objectif_jour, perte_jour, cible, stop, positions, reserve, duree, amplitude, volume,
+non_stop.
 
 ## Ce qui n'a pas changé
 

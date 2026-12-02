@@ -15,6 +15,10 @@ La regle :
     ecart achat-vente <= 1 %, les 40 plus echangees ; on garde celles dont l'amplitude journaliere moyenne sur 14 jours
     atteint 6 % (elles ont de quoi faire 4 % dans une journee) et qui partent : la derniere heure close au-dessus du
     plus haut des 24 heures precedentes, avec un volume au moins double de la moyenne. Les plus amples d'abord ;
+  - non stop (reglage par defaut depuis la demande du 2/12 au soir) : a defaut de depart, il prend les cryptos amples
+    qui montent depuis 6 heures, les plus fortes hausses d'abord, et des qu'une place se libere (stop, objectif) il
+    rachete au passage suivant, toutes les 5 minutes, jusqu'a l'objectif ou la limite du jour. Une crypto n'est
+    achetee qu'une fois par heure. Revenir aux seuls departs : python3 journee.py regler non_stop 0 ;
   - achat au prix demande ; stop a -2 % ; objectif du trade a +4 % ; vente au bout de 24 h sinon ;
   - mise = (capital - reserve de 200 EUR) / 4 positions ;
   - objectif du jour : des que le gain de la journee (trades fermes + positions ouvertes) atteint 4 % du capital du
@@ -24,7 +28,8 @@ Frais comptes : ceux de Kraken Pro au premier palier, 0,80 % a l'achat et aux ve
 
 Ce que dit le rejeu de cette regle sur les bougies horaires de Kraken (38 cryptos, 2018 a septembre 2026) : environ
 30 % des trades touchent l'objectif, 63 % le stop ; avant frais le resultat moyen est nul, apres frais il est negatif
-(-1,5 % par trade aux frais de Kraken). Le refaire soi-meme : python3 journee.py rejeu
+(-1,5 % par trade aux frais de Kraken). En non stop : 7 trades par jour au lieu de 3, objectif du jour atteint 0,8 % des
+jours, limite de perte atteinte un jour sur deux, -24 EUR par jour en moyenne. Le refaire soi-meme : python3 journee.py rejeu
 Ce module sert a le voir en direct, sans argent. Un bon jour ne prouve rien, un mois commence a parler.
 
 Commandes : passage | etat | scan | regler NOM VALEUR | arreter | reprendre | rejeu [DOSSIER]
@@ -47,6 +52,7 @@ DOSSIER = os.path.dirname(os.path.abspath(__file__))
 AMPLITUDE_JOURS = 14
 CANAL_HEURES = 24
 VOLUME_MULT = 2.0
+HAUSSE_HEURES = 6            # non stop : a defaut de depart, une crypto ample qui monte depuis 6 heures
 PRESELECTION = 40
 ECART_MAX_PCT = 1.0
 FRAIS_MARCHE_PCT = 0.80      # Kraken Pro, premier palier, ordre au marche (achat, stop, vente a la duree)
@@ -56,16 +62,17 @@ SCAN_ATTENTE = 5 * 60        # le scan attend xx:05 : jamais en meme temps que l
 SCAN_RETARD_MAX = 25 * 60    # un signal n'est achete que dans les 25 minutes qui suivent la cloture de l'heure
 
 REGLAGES_DEFAUT = {"capital": 1000.0, "objectif_jour": 4.0, "perte_jour": 3.0, "cible": 4.0, "stop": 2.0,
-                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0}
+                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0, "non_stop": 1}
 BORNES = {"capital": (50.0, 100_000.0), "objectif_jour": (0.5, 20.0), "perte_jour": (0.5, 20.0), "cible": (0.5, 30.0),
           "stop": (0.5, 10.0), "positions": (1, 10), "reserve": (0.0, 50_000.0), "duree": (1, 168),
-          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0)}
+          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0), "non_stop": (0, 1)}
 LIBELLES = {"capital": "capital fictif de depart (EUR)", "objectif_jour": "objectif du jour (% du capital du matin)",
             "perte_jour": "limite de perte du jour (%)", "cible": "objectif d'un trade (%)", "stop": "stop d'un trade (%)",
             "positions": "positions en meme temps", "reserve": "reserve laissee libre (EUR)",
             "duree": "duree maximale d'un trade (heures)", "amplitude": "amplitude journaliere minimale (%)",
-            "volume": "volume 24 h minimal (EUR)"}
-ENTIERS = ("positions", "duree")
+            "volume": "volume 24 h minimal (EUR)",
+            "non_stop": "non stop (1 : toujours en position jusqu'a l'objectif du jour ; 0 : seulement les departs)"}
+ENTIERS = ("positions", "duree", "non_stop")
 
 
 # =====================================================================================================================
@@ -219,7 +226,8 @@ def charger_reglages(ch):
 def etat_vide(r, maintenant):
     return {"version": 1, "cree": int(maintenant), "liquidites": float(r["capital"]), "depart": float(r["capital"]),
             "positions": {}, "jour": int(maintenant) // JOUR, "capital_matin": float(r["capital"]), "realise_jour": 0.0,
-            "trades_jour": 0, "fini": None, "scan_heure": 0, "jours": [], "motifs": {}, "frais": 0.0, "passage": 0}
+            "trades_jour": 0, "fini": None, "scan_heure": 0, "file": [], "jours": [], "motifs": {}, "frais": 0.0,
+            "passage": 0}
 
 
 # =====================================================================================================================
@@ -275,6 +283,24 @@ def elan(b):
     return x[4] > max(y[2] for y in avant) and x[5] >= VOLUME_MULT * moyenne and x[5] > 0
 
 
+def hausse(b):
+    """Rendement (%) des 6 dernieres heures closes ; None s'il manque des bougies."""
+    if len(b) < HAUSSE_HEURES + 1 or b[-HAUSSE_HEURES - 1][4] <= 0:
+        return None
+    return (b[-1][4] / b[-HAUSSE_HEURES - 1][4] - 1) * 100.0
+
+
+def signal(b, non_stop):
+    """("elan", None) si la crypto part ; en non stop, a defaut, ("hausse", rendement 6 h) si elle monte ; sinon None."""
+    if elan(b):
+        return ("elan", None)
+    if non_stop:
+        h = hausse(b)
+        if h is not None and h > 0:
+            return ("hausse", h)
+    return None
+
+
 def juger(b, i, cible, stop, duree):
     """Rejeu : achat a l'ouverture de la bougie i+1. Renvoie (rendement brut en %, indice de sortie, motif).
     Stop et objectif dans la meme bougie = stop, comme dans le laboratoire du bot."""
@@ -300,6 +326,7 @@ class Moteur:
         ch.preparer()
         self.r = charger_reglages(ch)
         self.e = lire_json(ch.etat, None) or etat_vide(self.r, horloge())
+        self.e.setdefault("file", [])
 
     # --- comptes ---
     def valeur(self, p, prix):
@@ -328,7 +355,7 @@ class Moteur:
                 pass
 
     # --- ordres fictifs ---
-    def acheter(self, info, prix, mise, ampl):
+    def acheter(self, info, prix, mise, ampl, raison="elan"):
         frais = mise * FRAIS_MARCHE_PCT / 100.0
         p = {"alt": info["alt"], "qte": (mise - frais) / prix, "prix": prix, "cout": mise, "t": int(self.horloge()),
              "stop": prix * (1 - self.r["stop"] / 100.0), "cible": prix * (1 + self.r["cible"] / 100.0),
@@ -337,8 +364,10 @@ class Moteur:
         self.e["liquidites"] -= mise
         self.e["frais"] += frais
         self.e["trades_jour"] += 1
-        self.noter(action="achat", paire=info["alt"], prix=prix, mise=round(mise, 2), amplitude=p["amplitude"])
-        self.dire(f"  achat {info['alt']} à {prix:g} pour {mise:.2f} EUR (amplitude {ampl:.1f} % par jour), "
+        self.noter(action="achat", paire=info["alt"], prix=prix, mise=round(mise, 2), amplitude=p["amplitude"],
+                   raison=raison)
+        self.dire(f"  achat {info['alt']} à {prix:g} pour {mise:.2f} EUR ({'départ' if raison == 'elan' else 'en hausse'}, "
+                  f"amplitude {ampl:.1f} % par jour), "
                   f"stop {p['stop']:g}, objectif {p['cible']:g}")
 
     def vendre(self, paire, prix, motif):
@@ -415,7 +444,9 @@ class Moteur:
                           "jusqu'à demain (00:00 UTC) ; les positions ouvertes gardent leur stop.")
 
     def candidats(self, cours, maintenant, infos=None, journal=None):
-        """Le scan : [(amplitude, info, cours)] des cryptos qui partent, les plus amples d'abord."""
+        """Le scan : [(amplitude, info, cours, raison, repere)]. D'abord les cryptos qui partent, les plus amples en
+        tete ; en non stop, ensuite celles qui montent depuis 6 heures, les plus fortes hausses en tete. Le repere est
+        le cours d'il y a 6 heures : une « hausse » n'est achetee que si le prix du moment est encore au-dessus."""
         infos = infos or paires_eur(self.k)
         liste = []
         for paire, c in cours.items():
@@ -433,34 +464,47 @@ class Moteur:
                 continue
             b = bougies_heures(next((v for c, v in r.items() if c != "last"), []), maintenant)
             a = amplitude(b, int(maintenant) // JOUR)
-            part = elan(b)
+            sg = signal(b, self.r["non_stop"])
             if journal is not None and a is not None:
-                journal.append((a, infos[paire]["alt"], part))
-            if a is not None and a >= self.r["amplitude"] and part:
-                out.append((a, infos[paire], cours[paire]))
-        out.sort(key=lambda x: -x[0])
-        return out
+                journal.append((a, infos[paire]["alt"], sg[0] if sg else None))
+            if a is not None and a >= self.r["amplitude"] and sg:
+                rang = (0, -a) if sg[0] == "elan" else (1, -sg[1])
+                out.append((rang, a, infos[paire], cours[paire], sg[0], b[-HAUSSE_HEURES - 1][4]))
+        out.sort(key=lambda x: x[0])
+        return [x[1:] for x in out]
 
     def ouvrir(self, cours, maintenant):
+        """En non stop : des qu'une place est libre, a chaque passage, on prend la suivante de la liste de l'heure
+        (liste refaite une fois par heure, une crypto n'est achetee qu'une fois par liste). Sinon : seulement les
+        departs, au scan de l'heure."""
         e, r = self.e, self.r
         heure = int(maintenant) // HEURE
-        if e["fini"] or os.path.exists(self.ch.stop) or heure == e["scan_heure"]:
+        if e["fini"] or os.path.exists(self.ch.stop) or len(e["positions"]) >= r["positions"]:
             return
         retard = maintenant - heure * HEURE
-        if retard < SCAN_ATTENTE or retard > SCAN_RETARD_MAX or len(e["positions"]) >= r["positions"]:
+        if e["scan_heure"] != heure:
+            if retard < SCAN_ATTENTE or (not r["non_stop"] and retard > SCAN_RETARD_MAX):
+                return
+            e["scan_heure"] = heure
+            e["file"] = [{"paire": info["paire"], "alt": info["alt"], "amplitude": round(a, 2), "raison": raison,
+                          "repere": repere} for a, info, _, raison, repere in self.candidats(cours, maintenant)]
+        elif not r["non_stop"]:
             return
-        e["scan_heure"] = heure
+        file = list(e.get("file") or [])
         base = (self.capital(cours) - r["reserve"]) / r["positions"]   # une meme mise pour tous les achats du passage
-        for a, info, c in self.candidats(cours, maintenant):
-            if len(e["positions"]) >= r["positions"]:
-                break
-            if info["paire"] in e["positions"]:
+        while file and len(e["positions"]) < r["positions"]:
+            c = file.pop(0)
+            px = cours.get(c["paire"])
+            if c["paire"] in e["positions"] or not px or px["ask"] <= 0:
                 continue
+            if c["raison"] == "hausse" and px["ask"] <= c["repere"]:
+                continue                                               # elle ne monte plus : on passe a la suivante
             mise = min(base, e["liquidites"] - r["reserve"])
             if mise < 10.0:
                 self.dire("  plus assez de liquidités au-dessus de la réserve : aucune ouverture")
                 break
-            self.acheter(info, c["ask"], mise, a)
+            self.acheter(c, px["ask"], mise, c["amplitude"], c["raison"])
+        e["file"] = file if r["non_stop"] else []
 
     def passage(self):
         maintenant = self.horloge()
@@ -537,6 +581,8 @@ def cmd_etat(ch, horloge=time.time):
     m = e["motifs"]
     if m:
         print("Sorties : " + ", ".join(f"{k} {v}" for k, v in sorted(m.items())))
+    print("Rythme : " + ("non stop — dès qu'une place est libre, il rachète, jusqu'à l'objectif ou la limite du jour"
+                         if r["non_stop"] else "seulement les départs, une fois par heure"))
     if os.path.exists(ch.stop):
         print("ARRÊTÉ à la main (python3 journee.py reprendre pour relancer les ouvertures).")
     age = horloge() - e.get("passage", 0)
@@ -553,9 +599,13 @@ def cmd_scan(ch, **kw):
     retenus = m.candidats(cours_kraken(m.k), maintenant, journal=vus)
     print(f"Scan de {len(vus)} cryptos (les plus échangées en euros sur Kraken), sans regarder le bitcoin.")
     print(f"Amplitude journalière moyenne sur 14 jours (il faut {m.r['amplitude']:g} % pour viser {m.r['cible']:g} %) :")
-    for a, alt, part in sorted(vus, reverse=True)[:15]:
-        print(f"  {alt:10s} {a:5.1f} %" + ("   part maintenant" if part else ""))
-    print(f"Achetables à cette heure : {', '.join(i['alt'] for _, i, _ in retenus) or 'aucune'}")
+    mots = {"elan": "   part maintenant", "hausse": "   monte depuis 6 h"}
+    for a, alt, sg in sorted(vus, key=lambda x: -x[0])[:15]:
+        print(f"  {alt:10s} {a:5.1f} %" + mots.get(sg, ""))
+    print("Rythme : " + ("non stop (les départs d'abord, puis celles qui montent)" if m.r["non_stop"]
+                         else "seulement les départs, une fois par heure"))
+    print("Achetables à cette heure, dans l'ordre : "
+          + (", ".join(f"{i['alt']} ({'départ' if rs == 'elan' else 'hausse'})" for _, i, _, rs, _ in retenus) or "aucune"))
     return 0
 
 
@@ -581,18 +631,10 @@ def cmd_regler(ch, nom, valeur):
     return 0
 
 
-def cmd_rejeu(dossier=None, journal=print):
-    """Rejoue la regle sur les bougies horaires de l'archive Kraken (rejeu_data/brut/*EUR_60.csv, celles que
-    l'outil de rejeu du depot telecharge). Memes fonctions qu'en direct. Portefeuille : la mise et les limites des reglages
-    par defaut, capital non reinvesti ; l'objectif du jour compte les trades fermes."""
-    dossier = dossier or os.path.join(DOSSIER, "rejeu_data", "brut")
-    fichiers = sorted(glob.glob(os.path.join(dossier, "*EUR_60.csv")))
-    if not fichiers:
-        journal(f"Aucune bougie horaire dans {dossier}. Les télécharger : python3 rejeu_" + "historique.py tout")
-        return 1
-    r = dict(REGLAGES_DEFAUT)
-    trades = []
-    for f in fichiers:
+def charger_archive(dossier):
+    """nom -> (bougies d'une heure, amplitude par jour, volume median par jour) pour chaque fichier *EUR_60.csv."""
+    series = {}
+    for f in sorted(glob.glob(os.path.join(dossier, "*EUR_60.csv"))):
         brut = []
         with open(f) as fh:
             for ligne in fh:
@@ -602,13 +644,110 @@ def cmd_rejeu(dossier=None, journal=print):
         if len(brut) < 24 * 200:
             continue
         b = bougies_heures(brut, brut[-1][0] + HEURE)
-        nom = os.path.basename(f)[:-len("EUR_60.csv")]
-        ampl, vol, libre = {}, {}, 0
+        ampl, vol = {}, {}
         j = jours_complets(b, b[-1][0] // JOUR + 1)
         premier = next(x[0] // JOUR for x in b if x[0] % JOUR == 0)
         for k in range(30, len(j)):
             ampl[premier + k] = sum(a for a, _ in j[k - AMPLITUDE_JOURS:k]) / AMPLITUDE_JOURS
             vol[premier + k] = statistics.median(v for _, v in j[k - 30:k])
+        series[os.path.basename(f)[:-len("EUR_60.csv")]] = (b, ampl, vol)
+    return series
+
+
+def simuler(series, r, non_stop):
+    """Le portefeuille heure par heure, comme en direct : mise fixe, places limitees, stop avec glissement, objectif du
+    jour sur trades fermes + positions ouvertes (tout est alors vendu), limite de perte du jour. Achat a l'ouverture de
+    l'heure qui suit le signal ; une place liberee est reprise a l'heure suivante. Capital non reinvesti."""
+    mise = (r["capital"] - r["reserve"]) / r["positions"]
+    objectif, limite = r["capital"] * r["objectif_jour"] / 100.0, r["capital"] * r["perte_jour"] / 100.0
+    fm, fl, gl = FRAIS_MARCHE_PCT / 100.0, FRAIS_LIMITE_PCT / 100.0, GLISSEMENT_STOP_PCT / 100.0
+    depart = 31 * 24
+    debut = min(b[depart][0] for b, _, _ in series.values() if len(b) > depart)
+    fin = max(b[-1][0] for b, _, _ in series.values())
+    pos, jours, motifs = {}, {}, {}
+    etat = {"realise": 0.0, "gagnants": 0, "trades": 0}
+
+    def vendre(nom, prix, motif, taux):
+        g = pos.pop(nom)["qte"] * prix * (1 - taux) - mise
+        etat["realise"] += g
+        etat["gagnants"] += g > 0
+        motifs[motif] = motifs.get(motif, 0) + 1
+
+    jour, fini, achats = None, None, 0
+    for t in range(debut, fin + HEURE, HEURE):
+        if t // JOUR != jour:
+            if jour is not None and (achats or etat["realise"]):
+                jours[jour] = (etat["realise"], fini)
+            jour, fini, achats = t // JOUR, None, 0
+            etat["realise"] = 0.0
+        if not fini and len(pos) < r["positions"]:                 # ouvertures : signaux de l'heure qui vient de finir
+            cands = []
+            for nom, (b, ampl, vol) in series.items():
+                i = (t - b[0][0]) // HEURE
+                if nom in pos or i < depart or i >= len(b) or b[i][1] <= 0:
+                    continue
+                a = ampl.get(jour, 0)
+                if a < r["amplitude"] or vol.get(jour, 0) < r["volume"]:
+                    continue
+                sg = signal(b[i - CANAL_HEURES - 1:i], non_stop)
+                if sg:
+                    cands.append(((0, -a) if sg[0] == "elan" else (1, -sg[1]), nom, b[i][1]))
+            cands.sort()
+            for _, nom, e in cands[:r["positions"] - len(pos)]:
+                pos[nom] = {"qte": mise * (1 - fm) / e, "t": t, "stop": e * (1 - r["stop"] / 100.0),
+                            "cible": e * (1 + r["cible"] / 100.0)}
+                achats += 1
+                etat["trades"] += 1
+        cloture = {}
+        for nom in list(pos):                                      # l'heure qui commence a t
+            b, p = series[nom][0], pos[nom]
+            i = (t - b[0][0]) // HEURE
+            if i >= len(b):
+                vendre(nom, b[-1][4], "duree", fm)
+                continue
+            x = b[i]
+            if x[1] <= p["stop"] and t > p["t"]:
+                vendre(nom, x[1] * (1 - gl), "stop", fm)
+            elif x[3] <= p["stop"]:
+                vendre(nom, p["stop"] * (1 - gl), "stop", fm)
+            elif x[2] >= p["cible"]:
+                vendre(nom, p["cible"], "objectif", fl)
+            elif t + HEURE - p["t"] >= r["duree"] * HEURE:
+                vendre(nom, x[4], "duree", fm)
+            else:
+                cloture[nom] = x[4]
+        if not fini:                                               # fin de l'heure : objectif et limite du jour
+            latent = sum(pos[n]["qte"] * c * (1 - fm) - mise for n, c in cloture.items())
+            if etat["realise"] + latent >= objectif:
+                for nom, c in cloture.items():
+                    vendre(nom, c, "objectif_jour", fm)
+                fini = "objectif"
+            elif etat["realise"] <= -limite:
+                fini = "perte"
+    if jour is not None and (achats or etat["realise"]):
+        jours[jour] = (etat["realise"], fini)
+    duree = (fin - debut) // JOUR + 1
+    return {"jours": duree, "trades": etat["trades"], "gagnants": etat["gagnants"], "motifs": motifs, "mise": mise,
+            "total": sum(g for g, _ in jours.values()),
+            "atteints": sum(1 for _, f in jours.values() if f == "objectif"),
+            "limites": sum(1 for _, f in jours.values() if f == "perte"),
+            "perdants": sum(1 for g, _ in jours.values() if g < 0),
+            "gagnes": sum(1 for g, _ in jours.values() if g > 0)}
+
+
+def cmd_rejeu(dossier=None, journal=print, reglages=None):
+    """Rejoue la regle sur les bougies horaires de l'archive Kraken (rejeu_data/brut/*EUR_60.csv, celles que
+    l'outil de rejeu du depot telecharge). Memes fonctions qu'en direct, reglages par defaut."""
+    dossier = dossier or os.path.join(DOSSIER, "rejeu_data", "brut")
+    series = charger_archive(dossier)
+    if not series:
+        journal(f"Aucune bougie horaire dans {dossier}. Les télécharger : python3 rejeu_" + "historique.py tout")
+        return 1
+    r = dict(REGLAGES_DEFAUT)
+    r.update(reglages or {})
+    trades = []
+    for nom, (b, ampl, vol) in series.items():                     # chaque depart, sans limite de places
+        libre = 0
         for i in range(31 * 24, len(b) - r["duree"] - 2):
             jour = b[i + 1][0] // JOUR
             if i < libre or ampl.get(jour, 0) < r["amplitude"] or vol.get(jour, 0) < r["volume"]:
@@ -625,34 +764,24 @@ def cmd_rejeu(dossier=None, journal=print):
     part = lambda m: 100.0 * sum(1 for t in trades if t[3] == m) / n
     brut = sum(t[2] for t in trades) / n
     net = sum(t[2] - (FRAIS_MARCHE_PCT + (FRAIS_LIMITE_PCT if t[3] == "objectif" else FRAIS_MARCHE_PCT)) for t in trades) / n
-    journal(f"Rejeu du mode journée : {len(fichiers)} cryptos, {time.strftime('%Y-%m', time.gmtime(trades[0][0]))} à "
+    journal(f"Rejeu du mode journée : {len(series)} cryptos, {time.strftime('%Y-%m', time.gmtime(trades[0][0]))} à "
             f"{time.strftime('%Y-%m', time.gmtime(trades[-1][0]))}, objectif +{r['cible']:g} %, stop -{r['stop']:g} %.")
-    journal(f"Trades : {n} — objectif touché {part('objectif'):.1f} %, stop {part('stop'):.1f} %, fin de durée {part('duree'):.1f} %.")
+    journal(f"Chaque départ pris à part : {n} trades — objectif touché {part('objectif'):.1f} %, stop {part('stop'):.1f} %, "
+            f"fin de durée {part('duree'):.1f} %.")
     journal(f"Résultat moyen par trade : {brut:+.3f} % avant frais, {net:+.3f} % après les frais de Kraken.")
-    mise = (r["capital"] - r["reserve"]) / r["positions"]
-    ouverts, jours, pris = [], {}, 0
-    for t, nom, rendement, motif, sortie in trades:
-        for s, g in [o for o in ouverts if o[0] <= t]:
-            jours[s // JOUR] = jours.get(s // JOUR, 0.0) + g
-        ouverts = [o for o in ouverts if o[0] > t]
-        gain = jours.get(t // JOUR, 0.0)
-        if gain >= r["capital"] * r["objectif_jour"] / 100.0 or gain <= -r["capital"] * r["perte_jour"] / 100.0:
-            continue
-        if len(ouverts) >= r["positions"]:
-            continue
-        frais = FRAIS_MARCHE_PCT + (FRAIS_LIMITE_PCT if motif == "objectif" else FRAIS_MARCHE_PCT)
-        ouverts.append((sortie, mise * (rendement - frais) / 100.0))
-        pris += 1
-    for s, g in ouverts:
-        jours[s // JOUR] = jours.get(s // JOUR, 0.0) + g
-    duree = max(jours) - min(jours) + 1
-    total = sum(jours.values())
-    atteints = sum(1 for g in jours.values() if g >= r["capital"] * r["objectif_jour"] / 100.0)
-    journal(f"Portefeuille de {r['capital']:g} EUR, {r['positions']} positions de {mise:g} EUR, sur {duree} jours : {pris} trades, "
-            f"objectif du jour atteint {atteints} fois ({100.0 * atteints / duree:.1f} % des jours), "
-            f"{sum(1 for g in jours.values() if g < 0)} jours en perte ({100.0 * sum(1 for g in jours.values() if g < 0) / duree:.1f} %).")
-    journal(f"Résultat total après frais : {total:+.0f} EUR, soit {total / duree:+.2f} EUR par jour en moyenne.")
-    journal("Limites : bougies d'une heure sans carnet d'ordres ; prix en euros de l'archive Kraken ; gains non réinvestis.")
+    for titre, ns in (("Seulement les départs", 0), ("Non stop", 1)):
+        x = simuler(series, r, ns)
+        m = x["motifs"]
+        journal(f"{titre} — portefeuille de {r['capital']:g} EUR, {r['positions']} positions de {x['mise']:g} EUR, "
+                f"{x['jours']} jours : {x['trades']} trades ({x['trades'] / x['jours']:.1f} par jour), "
+                f"{100.0 * x['gagnants'] / max(1, x['trades']):.1f} % gagnants.")
+        journal(f"  objectif du jour atteint {x['atteints']} fois ({100.0 * x['atteints'] / x['jours']:.1f} % des jours), "
+                f"limite de perte atteinte {x['limites']} fois ({100.0 * x['limites'] / x['jours']:.1f} %), "
+                f"{x['perdants']} jours en perte ({100.0 * x['perdants'] / x['jours']:.1f} %), {x['gagnes']} en gain.")
+        journal("  sorties : " + ", ".join(f"{k} {v}" for k, v in sorted(m.items()))
+                + f". Résultat total après frais : {x['total']:+.0f} EUR, soit {x['total'] / x['jours']:+.2f} EUR par jour.")
+    journal("Limites : bougies d'une heure sans carnet d'ordres ; une place libérée n'est reprise qu'à l'heure suivante "
+            "(en direct : dans les 5 minutes) ; gains non réinvestis.")
     return 0
 
 
