@@ -2,6 +2,7 @@
 paires, les prix et les bougies. On verifie la regle demandee : scan sans bitcoin, stop a 2 %, objectif du jour a 4 %
 puis arret jusqu'au lendemain, reserve de 200 EUR, et surtout qu'il n'y a ni cle ni ordre."""
 import ast
+import json
 import os
 import sys
 import urllib.parse
@@ -293,6 +294,40 @@ def test_tout_de_suite_et_toutes_les_cryptos_capables(tmp_path):
             assert lues == {n + "EUR" for n in ("AAA", "BBB", "CCC", "DDD", "EEE", "XBT")}   # toutes sont regardees
 
 
+def test_voir_en_direct_ecran_et_telegram(tmp_path):
+    cr = marche(part=("AAA", "BBB"))
+    faux, t, messages = Faux(cr), [T], []
+    m = moteur(tmp_path, faux, t, messages)
+    m.passage()
+    # un seul message Telegram pour les achats du passage, avec le compteur du jour
+    assert len(messages) == 1 and "Achat AAA" in messages[0] and "Achat BBB" in messages[0] and "Jour :" in messages[0]
+    avant = json.load(open(m.ch.etat))
+    # l'ecran en direct : prix du moment, sans rien changer au portefeuille
+    cr["AAA"]["prix"] *= 1.03
+    lignes = []
+    assert jn.cmd_direct(m.ch, transport=faux, dormir=lambda s: None, horloge=lambda: t[0] + 60, tours=2,
+                         ecrire=lignes.append) == 0
+    ecran = lignes[-1]
+    assert len(lignes) == 2 and "JOURNÉE VIRTUELLE" in ecran and "AAA" in ecran and "BBB" in ecran
+    assert "objectif à" in ecran and "stop à" in ecran and "achat AAA" in ecran and "Ctrl+C" in ecran
+    assert max(len(x) for x in ecran.replace("\033[2J\033[H", "").split("\n")) <= 46        # tient sur un iPhone
+    assert json.load(open(m.ch.etat)) == avant
+    # une vente : un message ; messages coupes : plus rien
+    t[0] += 300
+    chute(cr, "BBB", m, t)
+    m.passage()
+    assert len(messages) == 2 and "Vente BBB" in messages[1] and "(stop)" in messages[1]
+    m.r["messages"] = 0
+    t[0] += 300
+    chute(cr, "AAA", m, t)
+    m.passage()
+    assert len(messages) == 2 and not m.e["positions"]
+    # sans portefeuille : l'ecran le dit
+    vide = []
+    jn.cmd_direct(jn.Chemins(str(tmp_path / "vide")), transport=faux, dormir=lambda s: None, tours=1, ecrire=vide.append)
+    assert "Aucun passage" in vide[0]
+
+
 def test_signal_et_simulation(tmp_path):
     b = jn.bougies_heures(heures(part=False), T)
     assert jn.signal(b, 0) is None and jn.signal(b, 1)[0] == "hausse" and jn.signal(b, 1)[1] > 0
@@ -330,7 +365,7 @@ def test_jamais_de_cle_ni_d_ordre():
     # autonome : bibliotheque standard seulement, aucun autre module du depot (ni le module reel, ni le bot papier)
     importes = {x.name.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.Import) for x in n.names}
     importes |= {n.module.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom)}
-    assert importes <= {"fcntl", "glob", "json", "os", "statistics", "sys", "time", "urllib"}
+    assert importes <= {"datetime", "fcntl", "glob", "json", "os", "statistics", "sys", "time", "urllib", "zoneinfo"}
     assert "kraken" + "_reel" not in source and "paper_trading" not in source
     for nom in os.listdir(RACINE):                      # et personne dans le depot n'importe le mode journee
         if nom.endswith(".py") and nom != "journee.py":

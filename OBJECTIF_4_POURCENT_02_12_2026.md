@@ -58,6 +58,25 @@ l'objectif reste entre 28 et 30 %. L'enlever ne coûte donc rien pour ce type de
 Limites du rejeu : bougies d'une heure sans carnet d'ordres ; quand l'objectif et le stop sont dans la même bougie,
 c'est le stop qui est compté ; gains non réinvestis ; cryptos encore cotées aujourd'hui seulement.
 
+## Troisième ajout du soir : voir en direct
+
+Demande : « pourquoi je ne peux pas voir en direct ? ». Le mode journée n'avait pas d'écran : il écrivait dans un
+fichier toutes les 5 minutes. Deux ajouts :
+
+- un écran en direct dans Termius : `cd ~/agent-ia && python3 journee.py direct; echo fin`. Il affiche, toutes les
+  10 secondes et aux prix du moment, le gain du jour face à l'objectif, chaque position (variation, gain, distance au
+  stop et à l'objectif) et les derniers achats et ventes, à l'heure de Paris. Quitter : touche ctrl puis C. Il
+  s'arrête seul au bout d'une heure. Il ne fait que lire : les achats et ventes restent faits par le passage du bot,
+  toutes les 5 minutes, que l'écran soit ouvert ou non ;
+- un message Telegram à chaque passage où il y a eu un achat ou une vente, avec le compteur du jour. Le couper :
+  `cd ~/agent-ia && python3 journee.py regler messages 0; echo fin`.
+
+Mise à jour puis ouverture de l'écran, en une ligne :
+
+```
+cd ~/agent-ia && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 agent-ia-main/journee.py agent-ia-main/tests/test_journee.py && python3 journee.py direct; echo fin
+```
+
 ## Second ajout du soir : tout de suite, sur toutes les cryptos capables de faire 4 %
 
 Demande : « qu'il commence directement à trader sans perdre de temps, qu'il cherche toutes les cryptos qui pourraient
@@ -155,6 +174,7 @@ La même commande sert à mettre à jour (elle peut être relancée sans risque 
 | Pour | Commande |
 |---|---|
 | Voir l'état | `cd ~/agent-ia && python3 journee.py etat; echo fin` |
+| Voir en direct (ctrl puis C pour quitter) | `cd ~/agent-ia && python3 journee.py direct; echo fin` |
 | Voir ce que le scan regarde | `cd ~/agent-ia && python3 journee.py scan; echo fin` |
 | Refaire le rejeu (si les bougies sont sur le VPS) | `cd ~/agent-ia && python3 journee.py rejeu; echo fin` |
 | Changer un réglage, par exemple l'objectif du jour à 2 % | `cd ~/agent-ia && python3 journee.py regler objectif_jour 2; echo fin` |

@@ -35,8 +35,12 @@ Ce que dit le rejeu de cette regle sur les bougies horaires de Kraken (38 crypto
 perte atteinte plus d'un jour sur deux, -25 EUR par jour en moyenne. Le refaire soi-meme : python3 journee.py rejeu
 Ce module sert a le voir en direct, sans argent. Un bon jour ne prouve rien, un mois commence a parler.
 
-Commandes : passage | etat | scan | regler NOM VALEUR | arreter | reprendre | rejeu [DOSSIER]
+Voir en direct : python3 journee.py direct (prix du moment toutes les 10 secondes, Ctrl+C pour quitter), et un message
+Telegram a chaque achat et vente (couper : python3 journee.py regler messages 0).
+
+Commandes : passage | etat | direct | scan | regler NOM VALEUR | arreter | reprendre | rejeu [DOSSIER]
 """
+import datetime
 import fcntl
 import glob
 import json
@@ -46,6 +50,11 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:          # Python 3.8 : heures affichees en UTC
+    ZoneInfo = None
 
 
 HEURE, JOUR = 3600, 86400
@@ -66,17 +75,20 @@ SCAN_ATTENTE = 5 * 60        # le scan attend xx:05 : jamais en meme temps que l
 SCAN_RETARD_MAX = 25 * 60    # un signal n'est achete que dans les 25 minutes qui suivent la cloture de l'heure
 
 REGLAGES_DEFAUT = {"capital": 1000.0, "objectif_jour": 4.0, "perte_jour": 3.0, "cible": 4.0, "stop": 2.0,
-                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0, "non_stop": 2}
+                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0, "non_stop": 2,
+                   "messages": 1}
 BORNES = {"capital": (50.0, 100_000.0), "objectif_jour": (0.5, 20.0), "perte_jour": (0.5, 20.0), "cible": (0.5, 30.0),
           "stop": (0.5, 10.0), "positions": (1, 10), "reserve": (0.0, 50_000.0), "duree": (1, 168),
-          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0), "non_stop": (0, 2)}
+          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0), "non_stop": (0, 2), "messages": (0, 1)}
 LIBELLES = {"capital": "capital fictif de depart (EUR)", "objectif_jour": "objectif du jour (% du capital du matin)",
             "perte_jour": "limite de perte du jour (%)", "cible": "objectif d'un trade (%)", "stop": "stop d'un trade (%)",
             "positions": "positions en meme temps", "reserve": "reserve laissee libre (EUR)",
             "duree": "duree maximale d'un trade (heures)", "amplitude": "amplitude journaliere minimale (%)",
             "volume": "volume 24 h minimal (EUR)",
-            "non_stop": "rythme (2 : trade tout de suite et sans arret ; 1 : departs et hausses ; 0 : departs seuls)"}
-ENTIERS = ("positions", "duree", "non_stop")
+            "non_stop": "rythme (2 : trade tout de suite et sans arret ; 1 : departs et hausses ; 0 : departs seuls)",
+            "messages": "message Telegram a chaque achat et vente (1 : oui ; 0 : non)"}
+ENTIERS = ("positions", "duree", "non_stop", "messages")
+MOTS_SORTIE = {"stop": "stop", "objectif": "objectif touché", "duree": "24 h écoulées", "objectif_jour": "objectif du jour"}
 MOTS_RAISON = {"elan": "départ", "hausse": "en hausse", "ample": "mobile"}
 RYTHMES = {0: "seulement les départs, une fois par heure",
            1: "non stop — départs puis cryptos en hausse ; dès qu'une place est libre, il rachète",
@@ -158,6 +170,15 @@ def cours_kraken(k):
         except Exception:
             continue
     return out
+
+
+def heure_paris(t, secondes=True):
+    """L'heure de Paris (ou UTC si le fuseau n'est pas disponible sur la machine)."""
+    forme = "%H:%M:%S" if secondes else "%H:%M"
+    try:
+        return datetime.datetime.fromtimestamp(t, ZoneInfo("Europe/Paris")).strftime(forme)
+    except Exception:
+        return time.strftime(forme, time.gmtime(t)) + " UTC"
 
 
 def lire_json(chemin, defaut):
@@ -338,6 +359,7 @@ class Moteur:
         self.r = charger_reglages(ch)
         self.e = lire_json(ch.etat, None) or etat_vide(self.r, horloge())
         self.e.setdefault("file", [])
+        self.mouvements = []     # achats et ventes du passage, envoyes en un seul message Telegram
 
     # --- comptes ---
     def valeur(self, p, prix):
@@ -377,6 +399,7 @@ class Moteur:
         self.e["trades_jour"] += 1
         self.noter(action="achat", paire=info["alt"], prix=prix, mise=round(mise, 2), amplitude=p["amplitude"],
                    raison=raison)
+        self.mouvements.append(f"Achat {info['alt'][:-3]} à {prix:g} ({mise:.0f} EUR, {MOTS_RAISON.get(raison, raison)})")
         self.dire(f"  achat {info['alt']} à {prix:g} pour {mise:.2f} EUR ({MOTS_RAISON.get(raison, raison)}, "
                   f"amplitude {ampl:.1f} % par jour), "
                   f"stop {p['stop']:g}, objectif {p['cible']:g}")
@@ -392,6 +415,7 @@ class Moteur:
         self.e["realise_jour"] += gain
         self.e["motifs"][motif] = int(self.e["motifs"].get(motif, 0)) + 1
         self.noter(action="vente", paire=p["alt"], prix=prix, motif=motif, gain=round(gain, 2))
+        self.mouvements.append(f"Vente {p['alt'][:-3]} à {prix:g} ({MOTS_SORTIE.get(motif, motif)}) : {gain:+.2f} EUR")
         self.dire(f"  vente {p['alt']} à {prix:g} ({motif}) : {gain:+.2f} EUR")
         return gain
 
@@ -533,6 +557,16 @@ class Moteur:
         self.e["capital"] = round(self.capital(cours), 2)
         self.e["latent"] = round(self.latent(cours), 2)
         ecrire_json(self.ch.etat, self.e)
+        if self.mouvements and self.r["messages"] and self.alerter:
+            e = self.e
+            texte = "\n".join(self.mouvements) + (f"\nJour : {e['realise_jour'] + e['latent']:+.2f} EUR sur un objectif de "
+                                                  f"{e['capital_matin'] * self.r['objectif_jour'] / 100.0:+.2f} EUR, "
+                                                  f"{len(e['positions'])} position(s) ouverte(s).")
+            try:
+                self.alerter("[Journée virtuelle] " + texte)
+            except Exception:
+                pass
+        self.mouvements = []
 
 
 # =====================================================================================================================
@@ -603,6 +637,85 @@ def cmd_etat(ch, horloge=time.time):
     if age > 1800:
         print(f"Attention : dernier passage il y a {age / 3600:.1f} h.")
     print("Réglages : " + ", ".join(f"{n} {r[n]:g}" for n in REGLAGES_DEFAUT))
+    return 0
+
+
+def ecran_direct(ch, cours, maintenant):
+    """Le texte de l'ecran « direct » : positions aux prix du moment. Lecture seule, 46 colonnes au plus (iPhone)."""
+    r, e = charger_reglages(ch), lire_json(ch.etat, None)
+    lignes = [f"JOURNÉE VIRTUELLE   {heure_paris(maintenant)} Paris"]
+    if not e:
+        return "\n".join(lignes + ["Aucun passage pour l'instant.", "Installer : bash installer_journee.sh"])
+    fm = FRAIS_MARCHE_PCT / 100.0
+    latent, detail = 0.0, []
+    for paire, p in e["positions"].items():
+        bid = (cours.get(paire) or {}).get("bid")
+        if not bid:
+            detail.append(f"{p['alt'][:-3]:9s} prix illisible")
+            continue
+        gain = p["qte"] * bid * (1 - fm) - p["cout"]
+        latent += gain
+        detail.append(f"{p['alt'][:-3]:9s} {(bid / p['prix'] - 1) * 100.0:+6.2f} %   {gain:+7.2f} EUR")
+        detail.append(f"  stop à {(p['stop'] / bid - 1) * 100.0:+.1f} %   objectif à {(p['cible'] / bid - 1) * 100.0:+.1f} %")
+    objectif = e["capital_matin"] * r["objectif_jour"] / 100.0
+    limite = e["capital_matin"] * r["perte_jour"] / 100.0
+    jour = e["realise_jour"] + latent
+    lignes.append(f"Jour : {jour:+.2f} EUR  (objectif {objectif:+.0f}, limite {-limite:+.0f})")
+    plein = max(0, min(20, int(round(20 * jour / objectif)))) if objectif > 0 else 0
+    lignes.append("[" + "#" * plein + "." * (20 - plein) + f"] {max(0.0, 100.0 * jour / objectif):.0f} % de l'objectif")
+    lignes.append(f"Fermés : {e['realise_jour']:+.2f}   En cours : {latent:+.2f}")
+    lignes.append(f"Capital : {e['liquidites'] + sum(p['cout'] for p in e['positions'].values()) + latent:.2f} EUR"
+                  f"   Achats : {e['trades_jour']}")
+    if e["fini"]:
+        lignes.append({"objectif": "OBJECTIF DU JOUR ATTEINT : arrêté jusqu'à demain",
+                       "perte": "LIMITE DE PERTE ATTEINTE : arrêté jusqu'à demain"}[e["fini"]])
+    if os.path.exists(ch.stop):
+        lignes.append("ARRÊTÉ à la main (journee.py reprendre)")
+    lignes.append("")
+    lignes += detail or ["aucune position ouverte"]
+    lignes.append("")
+    try:
+        with open(ch.journal, encoding="utf-8") as f:
+            derniers = [json.loads(x) for x in f.readlines()[-6:]]
+    except Exception:
+        derniers = []
+    for x in derniers:
+        if x.get("action") == "achat":
+            lignes.append(f"{heure_paris(x['t'], False)} achat {x['paire'][:-3]} à {x['prix']:g}")
+        elif x.get("action") == "vente":
+            lignes.append(f"{heure_paris(x['t'], False)} vente {x['paire'][:-3]} ({MOTS_SORTIE.get(x.get('motif'), x.get('motif'))}) "
+                          f"{x.get('gain', 0):+.2f}")
+    age = maintenant - e.get("passage", 0)
+    lignes.append(f"Dernier passage du bot : il y a {int(age // 60)} min" if age < 7200 else "Le bot ne passe plus : relancer l'installation")
+    return "\n".join(lignes)
+
+
+def cmd_direct(ch, transport=transport_http, dormir=time.sleep, horloge=time.time, intervalle=10, tours=None,
+               ecrire=print):
+    """L'ecran en direct : les positions aux prix du moment, toutes les 10 secondes. Lecture seule : ne change rien
+    au portefeuille (achats et ventes restent faits par le passage, toutes les 5 minutes). S'arrete seul au bout
+    d'une heure."""
+    k = Kraken(transport=transport, dormir=dormir, pause=0.0)
+    n = 0
+    try:
+        while tours is None or n < tours:
+            e = lire_json(ch.etat, None) or {}
+            cours = {}
+            if e.get("positions"):
+                try:
+                    for paire, t in k.public("Ticker", pair=",".join(sorted(e["positions"]))).items():
+                        cours[paire] = {"ask": float(t["a"][0]), "bid": float(t["b"][0])}
+                except Exception as ex:
+                    ecrire(f"Prix illisibles pour l'instant ({ex}).")
+            ecrire("\033[2J\033[H" + ecran_direct(ch, cours, horloge()) + "\nCtrl+C pour quitter")
+            n += 1
+            if tours is None and n * intervalle >= 3600:
+                ecrire("Arrêt automatique au bout d'une heure. Relancer : python3 journee.py direct")
+                break
+            if tours is None or n < tours:
+                dormir(intervalle)
+    except KeyboardInterrupt:
+        ecrire("")
     return 0
 
 
@@ -808,6 +921,8 @@ def main(argv=None):
         return cmd_passage(ch)
     if commande == "etat":
         return cmd_etat(ch)
+    if commande == "direct":
+        return cmd_direct(ch)
     if commande == "scan":
         return cmd_scan(ch)
     if commande == "regler" and len(a) == 3:
