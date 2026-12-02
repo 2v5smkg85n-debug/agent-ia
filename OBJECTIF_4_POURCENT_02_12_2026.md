@@ -1,0 +1,107 @@
+# Objectif « 4 % par jour » — ce que dit la mesure, et ce qui a été construit — 2 décembre 2026
+
+## La demande
+
+Gagner 4 % par jour sur le capital, arrêter les trades de la journée une fois l'objectif atteint, limiter la perte d'un
+trade à 2 %, ne plus déclencher sur le bitcoin mais sur un scan libre des cryptos capables de faire 4 % dans la journée.
+
+## Réponse courte
+
+- La règle a été rejouée sur 8 ans de bougies horaires de Kraken avant d'être construite. Elle perd, quelle que soit la
+  façon de choisir les cryptos, et le filtre bitcoin n'y change rien.
+- Elle est quand même construite, exactement comme demandée, mais en virtuel et à part : `journee.py`. Capital fictif
+  de 1000 €, vrais prix Kraken, aucune clé, aucun ordre. Le module réel et le bot papier ne sont pas modifiés.
+- Il n'existe pas de commande pour passer ce mode en réel. Au vu des chiffres ci-dessous, ce n'est pas recommandé.
+
+## Pourquoi 4 % par jour ne tient pas
+
+Arithmétique seule : 4 % par jour réinvesti, c'est ×3,2 en un mois et ×1,65 million en un an. Aucun fonds au monde ne
+fait cela ; une règle simple sur un petit compte non plus.
+
+Le point d'équilibre : avec un objectif à +4 % et un stop à −2 %, il faut qu'un trade sur trois gagne pour être à zéro
+avant frais. Aux frais de Kraken Pro au premier palier (0,40 % pour un ordre en attente, 0,80 % pour un ordre au marché,
+voir la [grille Kraken Pro](https://www.kraken.com/fr/pro/fees)), un aller-retour coûte 1,2 % si l'objectif est touché
+et 1,6 % sinon : il faut alors plus de 60 % de trades gagnants. Le rejeu en donne 30 %.
+
+## Les mesures (rejeu maison, à lire comme tel)
+
+Données : bougies d'une heure de 38 cryptos en euros sur Kraken, 2018 à septembre 2026. Règle : objectif +4 %,
+stop −2 %, 24 heures au plus. Scan : cryptos dont l'amplitude journalière moyenne atteint 6 %, volume suffisant.
+
+| Façon de choisir la crypto | Trades | Objectif touché | Stop touché | Résultat moyen avant frais |
+|---|---|---|---|---|
+| Élan (cassure du plus haut de 24 h avec volume) | 10 500 | 29,8 % | 62,6 % | −0,016 % |
+| Meneuse (+3 % en 6 h) | 29 889 | 30,1 % | 65,6 % | −0,083 % |
+| Rebond (RSI sous 25) | 1 738 | 29,2 % | 62,5 % | −0,005 % |
+| Repli dans une tendance | 2 488 | 28,3 % | 63,3 % | −0,055 % |
+| Au hasard (témoin) | 30 099 | 27,8 % | 61,8 % | −0,048 % |
+
+Aucune façon de choisir ne fait nettement mieux que le hasard. Après frais : environ −0,2 à −0,3 % par trade avec les
+frais du bot papier (0,2 % l'aller-retour), environ −1,5 % par trade aux frais de Kraken.
+
+Portefeuille de 1000 €, 4 positions de 200 €, 200 € de réserve, arrêt du jour à +4 % ou −3 %, sur 3 162 jours
+(règle « élan », frais de Kraken) :
+
+- objectif du jour atteint 6 fois, soit 0,2 % des jours ;
+- 56 % des jours en perte ;
+- −7,4 € par jour en moyenne : les 1000 € sont perdus en 4 à 5 mois.
+
+Avec une seule grosse position de 800 €, l'objectif du jour est atteint plus souvent (4 à 11 % des jours selon la
+variante), mais les pertes sont plus fortes encore.
+
+Filtre bitcoin : que le bitcoin soit au-dessus ou au-dessous de sa moyenne de 100 jours, la part de trades qui touchent
+l'objectif reste entre 28 et 30 %. L'enlever ne coûte donc rien pour ce type de trade, mais ne rapporte rien non plus.
+
+Limites du rejeu : bougies d'une heure sans carnet d'ordres ; quand l'objectif et le stop sont dans la même bougie,
+c'est le stop qui est compté ; gains non réinvestis ; cryptos encore cotées aujourd'hui seulement.
+
+## Ce qui a été construit : le mode journée (virtuel)
+
+Fichier `journee.py`, autonome (bibliothèque standard seulement, aucun autre fichier du bot importé).
+
+- Scan une fois par heure, vers xx:06, de toutes les paires en euros de Kraken, sans regarder le bitcoin : volume 24 h
+  d'au moins 100 000 €, écart achat-vente d'au plus 1 %, les 40 plus échangées. Sont retenues celles dont l'amplitude
+  journalière moyenne sur 14 jours atteint 6 % et qui partent (dernière heure au-dessus du plus haut des 24 h
+  précédentes, volume au moins doublé).
+- Achat au prix demandé ; stop à −2 % ; objectif du trade à +4 % ; vente au bout de 24 h sinon.
+- Mise : (capital − 200 € de réserve) / 4 positions.
+- Objectif du jour : dès que le gain de la journée (trades fermés et positions ouvertes) atteint 4 % du capital du
+  matin, tout est vendu et plus rien n'est ouvert jusqu'au lendemain.
+- Limite du jour : à −3 % du capital du matin, plus aucune ouverture jusqu'au lendemain.
+- Frais comptés : ceux de Kraken (0,80 % à l'achat et aux ventes au marché, 0,40 % à l'objectif).
+- Les jours sont comptés en temps universel : la journée change à 1 h du matin, heure de Paris (2 h en été).
+- Telegram : « Objectif du jour atteint », « Limite de perte du jour atteinte », « Bilan d'hier ».
+
+Un passage toutes les 5 minutes (xx:01, xx:06, xx:11...), décalé du module réel (xx:03) et du témoin (xx:10).
+
+## Installation sur le VPS (une ligne)
+
+```
+cd ~/agent-ia && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 agent-ia-main/journee.py agent-ia-main/installer_journee.sh agent-ia-main/tests/test_journee.py && bash installer_journee.sh; echo fin
+```
+
+## Commandes
+
+| Pour | Commande |
+|---|---|
+| Voir l'état | `cd ~/agent-ia && python3 journee.py etat; echo fin` |
+| Voir ce que le scan regarde | `cd ~/agent-ia && python3 journee.py scan; echo fin` |
+| Refaire le rejeu (si les bougies sont sur le VPS) | `cd ~/agent-ia && python3 journee.py rejeu; echo fin` |
+| Changer un réglage, par exemple l'objectif du jour à 2 % | `cd ~/agent-ia && python3 journee.py regler objectif_jour 2; echo fin` |
+| Arrêter les ouvertures | `cd ~/agent-ia && python3 journee.py arreter; echo fin` |
+| Reprendre | `cd ~/agent-ia && python3 journee.py reprendre; echo fin` |
+| Tout désinstaller | `cd ~/agent-ia && bash installer_journee.sh desinstaller; echo fin` |
+
+Réglages possibles : capital, objectif_jour, perte_jour, cible, stop, positions, reserve, duree, amplitude, volume.
+
+## Ce qui n'a pas changé
+
+- Le module réel (`kraken_reel.py`), son minuteur, sa clé, la tirelire bitcoin.
+- Le bot papier de 1000 € et ses sécurités.
+- Le témoin et la veille.
+
+## Comment lire les résultats
+
+Un bon jour ne prouve rien. Un mois complet commence à parler. Si, après un mois, le mode journée est en perte comme
+le rejeu l'annonce, la piste à suivre reste celle qui a tenu sur 8 ans : le suivi de tendance du module réel, avec
+moins de trades et des gains qu'on laisse courir.
