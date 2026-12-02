@@ -365,11 +365,90 @@ def test_jamais_de_cle_ni_d_ordre():
     # autonome : bibliotheque standard seulement, aucun autre module du depot (ni le module reel, ni le bot papier)
     importes = {x.name.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.Import) for x in n.names}
     importes |= {n.module.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom)}
-    assert importes <= {"datetime", "fcntl", "glob", "json", "os", "statistics", "sys", "time", "urllib", "zoneinfo"}
+    assert importes <= {"datetime", "fcntl", "glob", "json", "os", "socket", "statistics", "sys", "time", "urllib", "zoneinfo"}
     assert "kraken" + "_reel" not in source and "paper_trading" not in source
-    for nom in os.listdir(RACINE):                      # et personne dans le depot n'importe le mode journee
-        if nom.endswith(".py") and nom != "journee.py":
+    # personne dans le depot n'importe le mode journee, sauf sa page d'affichage (lecture seule, verifiee plus bas)
+    for nom in os.listdir(RACINE):
+        if nom.endswith(".py") and nom not in ("journee.py", "page_journee.py"):
             assert "import journee" not in open(os.path.join(RACINE, nom), encoding="utf-8", errors="replace").read(), nom
+    page = open(os.path.join(RACINE, "page_journee.py"), encoding="utf-8").read()
+    arbre = ast.parse(page)
+    appels = {n.func.attr for n in ast.walk(arbre) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not appels & {"passage", "ouvrir", "vendre", "acheter", "ecrire_json", "noter", "construire", "cmd_passage",
+                         "cmd_regler", "write", "prive"}, "la page ne fait que lire"
+    assert "open(" not in page and "kraken" + "_reel" not in page and "paper_trading" not in page
+
+
+def test_point_regulier_sur_telegram(tmp_path):
+    cr = marche(part=("AAA", "BBB"))
+    faux, t, messages = Faux(cr), [T], []
+    m = moteur(tmp_path, faux, t, messages)
+    m.passage()
+    assert len(messages) == 1 and "Achat AAA" in messages[0]
+    for _ in range(11):                                  # 55 minutes : pas encore de point
+        t[0] += 300
+        m.passage()
+    assert len(messages) == 1
+    t[0] += 300
+    m.passage()                                          # une heure : le point, avec les positions aux prix du passage
+    assert len(messages) == 2 and messages[1].startswith("JOURNÉE VIRTUELLE") and "Jour :" in messages[1]
+    assert "AAA" in messages[1] and "stop à" in messages[1] and "% de l'objectif" in messages[1]
+    t[0] += 300
+    m.passage()
+    assert len(messages) == 2                            # pas deux points de suite
+    m.r["point"] = 0                                     # coupe : plus jamais
+    for _ in range(14):
+        t[0] += 300
+        m.passage()
+    assert len(messages) == 2
+    assert jn.BORNES["point"] == (0, 720) and jn.REGLAGES_DEFAUT["point"] == 60
+
+
+def test_page_du_tableau_de_bord_et_lien(tmp_path, monkeypatch):
+    import page_journee
+    cr = marche(part=("AAA", "BBB"))
+    faux, t = Faux(cr), [T]
+    monkeypatch.setenv("JOURNEE_DOSSIER", str(tmp_path / "journee"))
+    monkeypatch.setenv("JOURNEE_ENV", str(tmp_path / "absent.env"))
+    page_journee._cache.update(t=0.0, essai=0.0, cours={})
+    assert "Aucun passage" in page_journee.build_page(transport=faux, horloge=lambda: t[0])       # rien d'installe
+    m = moteur(tmp_path, faux, t)
+    m.passage()
+    avant = json.load(open(m.ch.etat))
+    cr["AAA"]["prix"] *= 1.03
+    appels = len(faux.appels)
+    page = page_journee.build_page(transport=faux, horloge=lambda: t[0] + 30)
+    assert "http-equiv='refresh'" in page and "AAA" in page and "BBB" in page and "Virtuel" in page
+    assert "objectif à" in page and "stop à" in page and "achat AAA" in page and "% de l'objectif" in page
+    assert len(faux.appels) == appels + 1 and faux.appels[-1][0] == "Ticker"          # un seul appel public
+    page_journee.build_page(transport=faux, horloge=lambda: t[0] + 33)
+    assert len(faux.appels) == appels + 1                                               # prix gardes 8 secondes
+    v = json.loads(page_journee.json_etat(transport=faux, horloge=lambda: t[0] + 45))
+    assert len(faux.appels) == appels + 2 and len(v["positions"]) == 2 and v["achats"] == 2 and v["objectif"] == 40.0
+    aaa = [x for x in v["positions"] if x["nom"] == "AAA"][0]
+    assert aaa["variation"] > 2.5 and aaa["gain"] > 0 and 0 < aaa["place"] < 1
+    assert json.load(open(m.ch.etat)) == avant                                          # la page ne change rien
+
+    def panne(url, donnees=None, entetes=None, delai=20):
+        raise OSError("Kraken ne répond pas")
+    v = json.loads(page_journee.json_etat(transport=panne, horloge=lambda: t[0] + 100))
+    assert v["positions"][0]["prix"] and v["prix_age"] == 55                            # derniers prix lus gardes
+    # le lien : envoye sur Telegram, jamais ecrit dans le terminal
+    env = tmp_path / "env"
+    env.write_text("DASHBOARD_TOKEN=secret-abc\nDASHBOARD_PORT=9999\nTELEGRAM_BOT_TOKEN=x\nTELEGRAM_CHAT_ID=1\n")
+    m.ch.env = str(env)
+    vus, recus, lignes = [], [], []
+
+    def tableau(url, donnees=None, entetes=None, delai=20):
+        vus.append(url)
+        return {}
+    assert jn.cmd_lien(m.ch, transport=tableau, alerter=lambda x: recus.append(x) or True, ecrire=lignes.append,
+                       adresse="1.2.3.4") == 0
+    assert vus == ["http://127.0.0.1:9999/api/journee?token=secret-abc"]
+    assert "http://1.2.3.4:9999/journee?token=secret-abc" in recus[0] and "secret-abc" not in " ".join(lignes)
+    assert jn.cmd_lien(m.ch, transport=panne, alerter=lambda x: recus.append(x) or True, ecrire=lignes.append,
+                       dormir=lambda s: None) == 1
+    assert len(recus) == 1 and "dashboard.service" in " ".join(lignes) and "secret-abc" not in " ".join(lignes)
 
 
 def test_rejeu_sur_une_petite_archive(tmp_path):

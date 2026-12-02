@@ -885,7 +885,7 @@ document.querySelectorAll('#trades .tr').forEach(function(t){{t.addEventListener
 </div>
 
 <div class="footer">
-  <a href="/maitres?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🏆 Maitres</a> · <a href="/learning?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🧠 Apprentissage</a> · <a href="/positions?token={TOKEN}" style="color:#58a6ff;text-decoration:none">📊 Positions Live</a> · <a href="/kraken?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🐙 Kraken virtuel</a> · <a href="/cerveau?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🧠 Cerveau</a> · <a href="/porte?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🚪 Porte &amp; IA</a> · <a href="/rapport?token={TOKEN}" style="color:#58a6ff;text-decoration:none">📄 Rapport</a>
+  <a href="/maitres?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🏆 Maitres</a> · <a href="/learning?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🧠 Apprentissage</a> · <a href="/positions?token={TOKEN}" style="color:#58a6ff;text-decoration:none">📊 Positions Live</a> · <a href="/kraken?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🐙 Kraken virtuel</a> · <a href="/journee?token={TOKEN}" style="color:#58a6ff;text-decoration:none">Journée 4 %</a> · <a href="/cerveau?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🧠 Cerveau</a> · <a href="/porte?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🚪 Porte &amp; IA</a> · <a href="/rapport?token={TOKEN}" style="color:#58a6ff;text-decoration:none">📄 Rapport</a>
   <br>Agent IA Trading v2 · Auto-refresh 30s · Donnees Revolut X temps reel
 </div>
 </body></html>"""
@@ -1687,6 +1687,19 @@ class Handler(BaseHTTPRequestHandler):
                 out = f"<html><body style='background:#0d1117;color:#e6edf3;font-family:sans-serif;padding:20px'><h2>Erreur</h2><pre>{html.escape(str(e))}</pre></body></html>"
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8' if parsed.path == '/api/porte' else 'text/html; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(out.encode())
+            return
+        # Route /journee : le mode journee (virtuel) en direct, pour le telephone (page generee par page_journee.py)
+        if parsed.path in ('/journee', '/api/journee'):
+            try:
+                import page_journee
+                out = page_journee.json_etat() if parsed.path == '/api/journee' else page_journee.build_page()
+            except Exception as e:
+                out = f"<html><body style='background:#0d1117;color:#e6edf3;font-family:sans-serif;padding:20px'><h2>Erreur</h2><pre>{html.escape(str(e))}</pre></body></html>"
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8' if parsed.path == '/api/journee' else 'text/html; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(out.encode())
             return

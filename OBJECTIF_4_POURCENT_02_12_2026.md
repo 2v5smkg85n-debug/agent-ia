@@ -58,6 +58,33 @@ l'objectif reste entre 28 et 30 %. L'enlever ne coûte donc rien pour ce type de
 Limites du rejeu : bougies d'une heure sans carnet d'ordres ; quand l'objectif et le stop sont dans la même bougie,
 c'est le stop qui est compté ; gains non réinvestis ; cryptos encore cotées aujourd'hui seulement.
 
+## Quatrième ajout du soir : suivre hors du VPS
+
+Demande : « je veux suivre en dehors du VPS ». Deux moyens, sans ouvrir Termius :
+
+- une page « Journée » dans le tableau de bord du bot, à ouvrir dans Safari. Elle montre le gain du jour face à
+  l'objectif, chaque position aux prix du moment (variation, gain, distance au stop et à l'objectif), les derniers
+  achats et ventes et les jours précédents, à l'heure de Paris. Elle se recharge seule toutes les 10 secondes et ne
+  fait que lire. Elle est protégée par le jeton du tableau de bord, comme les autres pages. Dans Safari : bouton de
+  partage, puis « Sur l'écran d'accueil » pour l'avoir comme une application ;
+- un point sur Telegram toutes les 60 minutes (les positions aux prix du passage), en plus du message déjà envoyé à
+  chaque achat et vente. Le rapprocher : `cd ~/agent-ia && python3 journee.py regler point 30; echo fin` ; le couper :
+  `cd ~/agent-ia && python3 journee.py regler point 0; echo fin`.
+
+Mise en place en une ligne (met à jour, relance le tableau de bord, puis envoie l'adresse de la page sur Telegram) :
+
+```
+cd ~/agent-ia && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 agent-ia-main/journee.py agent-ia-main/page_journee.py agent-ia-main/dashboard_premium.py agent-ia-main/tests/test_journee.py && sudo systemctl restart dashboard.service && python3 journee.py lien; echo fin
+```
+
+L'adresse contient le jeton du tableau de bord : elle est envoyée sur Telegram et n'est jamais affichée dans le
+terminal. Pour la recevoir à nouveau : `cd ~/agent-ia && python3 journee.py lien; echo fin`.
+
+Limites : la page passe en http simple (non chiffré), comme le reste du tableau de bord ; elle n'affiche que du
+virtuel et ne permet aucune action. Si le tableau de bord est arrêté, la page ne répond plus, mais le bot continue et
+les messages Telegram aussi. Vérifié d'ici : le tableau de bord du VPS répond bien depuis l'extérieur sur le port 8765
+(il refuse l'accès sans jeton). Non vérifiable d'ici : la bonne réception des messages Telegram.
+
 ## Troisième ajout du soir : voir en direct
 
 Demande : « pourquoi je ne peux pas voir en direct ? ». Le mode journée n'avait pas d'écran : il écrivait dans un
@@ -175,6 +202,7 @@ La même commande sert à mettre à jour (elle peut être relancée sans risque 
 |---|---|
 | Voir l'état | `cd ~/agent-ia && python3 journee.py etat; echo fin` |
 | Voir en direct (ctrl puis C pour quitter) | `cd ~/agent-ia && python3 journee.py direct; echo fin` |
+| Recevoir sur Telegram l'adresse de la page de suivi | `cd ~/agent-ia && python3 journee.py lien; echo fin` |
 | Voir ce que le scan regarde | `cd ~/agent-ia && python3 journee.py scan; echo fin` |
 | Refaire le rejeu (si les bougies sont sur le VPS) | `cd ~/agent-ia && python3 journee.py rejeu; echo fin` |
 | Changer un réglage, par exemple l'objectif du jour à 2 % | `cd ~/agent-ia && python3 journee.py regler objectif_jour 2; echo fin` |
@@ -183,7 +211,7 @@ La même commande sert à mettre à jour (elle peut être relancée sans risque 
 | Tout désinstaller | `cd ~/agent-ia && bash installer_journee.sh desinstaller; echo fin` |
 
 Réglages possibles : capital, objectif_jour, perte_jour, cible, stop, positions, reserve, duree, amplitude, volume,
-non_stop.
+non_stop, messages, point.
 
 ## Ce qui n'a pas changé
 
