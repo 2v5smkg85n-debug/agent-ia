@@ -904,14 +904,18 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
         return
     photos._BANQUES.clear()
     bq = photos.banque("ligne13")
-    assert [round(d) for _, d in bq.clips("photo:femme")] == [8] and bq.clips("photo:horloge") == []
-    assert all(bq.clips("photo:" + nom) for nom in ("cabine", "tunnel", "micro", "visage", "quai"))
+    assert [round(d) for _, d in bq.clips("photo:femme")] == [8] and bq.clips("photo:rame") == []
+    assert all(bq.clips("photo:" + nom) for nom in ("cabine", "tunnel", "micro", "visage", "quai", "radio", "lanterne", "carnet", "horloge"))
     duree = len(court.split()) / 2.25
     plans = scenes.decouper_plans(studio.minuter(court, 0.4, duree), s, 17, duree + 4)
     avec = [p for p in plans if p.get("clip")]
     assert plans[0]["scene"] == "photo:femme" and plans[0].get("clip") and plans[0]["texte"].endswith("rame.")
     assert [p["clip"]["debut"] for p in avec if p["scene"] == "photo:femme"][0] == 0.0 and plans[-1]["suspens"]
-    assert len({p["scene"] for p in avec}) == 6 and sum(p["clip"]["duree"] for p in avec) > 24.0  # plus de la moitié en vraie vidéo
+    assert len({p["scene"] for p in avec}) >= 8 and sum(p["clip"]["duree"] for p in avec) > 28.0  # plus de la moitié en vraie vidéo
+    # un plan en clip n'avale pas le plan suivant quand celui-ci a son propre clip : l'horloge, puis le tunnel
+    k = next(i for i, p in enumerate(plans) if p["scene"] == "photo:horloge")
+    assert plans[k].get("clip") and plans[k]["texte"].endswith("Sainte-Blaise,") and plans[k + 1]["scene"] == "photo:tunnel" and plans[k + 1].get("clip")
+    assert max(p["t1"] - p["t0"] for p in plans[:-1]) < 5.0 and len(avec) >= 13
     for fichier in {p["clip"]["fichier"] for p in avec}:  # aucun passage montré deux fois
         pris = sorted((p["clip"]["debut"], p["clip"]["debut"] + p["clip"]["duree"]) for p in avec if p["clip"]["fichier"] == fichier)
         assert all(a[1] <= b_[0] + 1e-6 for a, b_ in zip(pris, pris[1:]))

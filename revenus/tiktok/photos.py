@@ -64,7 +64,7 @@ RE_CLIP = re.compile(r"^(.+)_(\d+)\.mp4$")
 CLIP_MINI = 1.5  # en dessous (en secondes de clip restant), le plan garde la photo animée
 CLIP_RALENTI = 0.8  # un clip un peu court est ralenti, jamais plus que cela : au-delà, la dernière image tient
 CLIP_DECALAGE = 2.9  # secondes de décalage du départ d'un clip par numéro d'épisode
-CLIP_PLAN_MAXI = 5.5  # durée maximale d'un plan tenu par un clip, en secondes
+CLIP_PLAN_MAXI = 4.95  # durée maximale d'un plan tenu par un clip, en secondes (aucun plan ne traîne 5 s)
 CLIP_L, CLIP_H = 720, 1280  # taille de lecture des clips, agrandie ensuite comme une photo
 
 
@@ -88,12 +88,21 @@ def _net(texte):
     return re.findall(r"[a-z0-9]+", "".join(c for c in t if unicodedata.category(c) != "Mn"))
 
 
+def _a_un_clip(b, scene):
+    try:
+        return bool(b.clips(str(scene)))
+    except Exception:
+        return False
+
+
 def attribuer_clips(plans, b, numero=0):
     """Donne aux plans qui le peuvent un passage de vrai clip vidéo : plan["clip"] = {fichier, debut, vitesse, duree}.
     Chaque apparition d'une image prend la suite de son clip (jamais deux fois le même passage) ; un passage un peu
     court est légèrement ralenti ; quand il ne reste plus assez de clip, le plan garde sa photo animée.
     Un clip n'a pas besoin d'être haché comme une photo : le plan qui en reçoit un absorbe les plans suivants tant
     que la phrase n'est pas finie, ou tant qu'ils parlent de la même image (dans la limite de CLIP_PLAN_MAXI).
+    Il n'absorbe pas un plan qui a son propre clip à montrer (sauf l'accroche, qui reste entière sur son image) :
+    plus il y a de clips, plus le montage est vif.
     D'un épisode à l'autre, un clip ne commence pas au même endroit (décalage selon le numéro), sauf celui de
     l'image d'ouverture, qui part toujours de son début : celui qui suit la série ne revoit pas chaque soir les mêmes secondes."""
     if not b or not clips_actifs():
@@ -140,6 +149,9 @@ def attribuer_clips(plans, b, numero=0):
                 w == c or (len(c) >= 5 and w.startswith(c)) for w in _net(q.get("texte", "")) for c in cles)
             if finie and not appelle:
                 break
+            if (plan is not plans[0] and not appelle and float(q["t1"]) - float(q["t0"]) >= CLIP_MINI
+                    and _a_un_clip(b, q.get("scene"))):
+                break  # le plan suivant a son propre clip : on le laisse le montrer (sauf l'accroche, qui reste entière)
             if float(q["t1"]) - float(plan["t0"]) > min(CLIP_PLAN_MAXI, reste / CLIP_RALENTI):
                 break
             plan["t1"] = q["t1"]

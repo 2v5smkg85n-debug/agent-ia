@@ -128,13 +128,17 @@ n'importe quelle série qui a ses images. Le VPS ne fabrique pas de clip, il les
 
 - **Pas les mêmes secondes chaque soir** : d'un épisode à l'autre, un clip ne part pas du même endroit (décalage selon le numéro de
   l'épisode, propre à chaque clip) ; arrivé au bout, il reprend à son début. Seul le clip de l'image d'ouverture part toujours de son début.
+- **Montage vif** : un plan en clip dure moins de 5 s et n'avale pas le plan suivant quand celui-ci a son propre clip à montrer
+  (sauf l'accroche, qui reste entière sur son image).
 
-En place pour la ligne 13 (six clips, 46 s de vraie vidéo, les images qui reviennent dans tous les épisodes) :
+En place pour la ligne 13 (dix clips, 78 s de vraie vidéo, les images qui reviennent le plus souvent) :
 `femme_01` (la femme du quai marche le long de la rame, lève la main, sourit), `visage_01` (Malik en gros plan, les lumières du tunnel
 passent, il tourne la tête), `cabine_01` (Malik conduit, le tunnel défile, il se retourne), `micro_01` (Malik parle à la radio),
 `tunnel_01` (vue du conducteur, la rame ralentit, des lampes chaudes approchent ; 6 s), `quai_01` (le quai de Sainte-Blaise, la poussière
-dans les phares). Mesuré sur le rendu de l'épisode 17 (42 s) : 11 plans sur 15 en vraie vidéo. Les autres images de la ligne 13 restent des photos
-animées ; `lettres2043` et `sept_b` n'ont encore ni images ni clips.
+dans les phares), `radio_01` (le pupitre radio, le voyant qui bat, le tunnel qui défile), `lanterne_01` (la femme tend la lanterne, la
+flamme tremble), `carnet_01` (la main de Malik écrit dans le carnet), `horloge_01` (l'horloge reste sur 02:14, les lampes défilent).
+Mesuré sur le rendu de l'épisode 17 (42 s) : 13 plans sur 15 en vraie vidéo. Quatorze images de la ligne 13 restent des photos
+animées (les moins fréquentes) ; `lettres2043` et `sept_b` n'ont encore ni images ni clips.
 
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 
