@@ -798,3 +798,112 @@ def test_studio_tiktok_format_court(monkeypatch):
     assert studio.duree_cible() == 40
     monkeypatch.setenv("STUDIO_DUREE", "5")
     assert studio.duree_cible() == 20
+
+
+def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
+    """Les vrais clips vidéo (medias/<série>/clips/<image>_01.mp4) remplacent la photo animée, passage après passage."""
+    sys.path.insert(0, os.path.join(RACINE, "revenus", "tiktok"))
+    import json
+    import re
+    import shutil
+    import photos  # noqa: E402
+    import scenes  # noqa: E402
+    import studio  # noqa: E402
+    monkeypatch.delenv("STUDIO_CLIPS", raising=False)
+    monkeypatch.delenv("STUDIO_PHOTOS", raising=False)
+    monkeypatch.delenv("STUDIO_MEDIAS", raising=False)
+    monkeypatch.delenv("STUDIO_DUREE", raising=False)
+    monkeypatch.setenv("REVENUS_OLLAMA", "0")
+    fiches = [{"nom": "femme", "fichier": "femme.jpg", "mots": "femme lucienne main sourit"},
+              {"nom": "cabine", "fichier": "cabine.jpg", "mots": "cabine rame"},
+              {"nom": "tunnel", "fichier": "tunnel.jpg", "mots": "tunnel"}]
+    bq = photos.Banque(str(tmp_path), fiches)
+    bq._clips = {"femme": [(str(tmp_path / "clips" / "femme_01.mp4"), 8.0)]}
+
+    def plans_de(*lignes):
+        res, t = [], 0.0
+        for scene, d, texte in lignes:
+            res.append({"scene": "photo:" + scene, "t0": t, "t1": t + d, "texte": texte, "suspens": False})
+            t += d
+        return res
+
+    # la phrase d'ouverture, hachée en trois plans pour des photos, devient un seul plan tenu par le clip ;
+    # « Elle sourit. » parle de la même image : le clip continue ; la photo revient quand le clip est épuisé
+    pl = plans_de(("femme", 1.3, "Cette nuit,"), ("cabine", 2.0, "la femme du quai a marché"), ("cabine", 1.6, "à côté de ma rame."),
+                  ("tunnel", 2.5, "Je conduis la ligne 13."), ("femme", 1.6, "Elle lève la main."), ("cabine", 1.2, "Elle sourit."),
+                  ("tunnel", 2.0, "Le tunnel."), ("femme", 3.0, "Lucienne attend."), ("cabine", 2.0, "Ma cabine."))
+    assert photos.attribuer_clips(pl, bq) == 2
+    assert [(p["scene"], round(p["t1"] - p["t0"], 1), bool(p.get("clip"))) for p in pl] == [
+        ("photo:femme", 4.9, True), ("photo:tunnel", 2.5, False), ("photo:femme", 2.8, True), ("photo:tunnel", 2.0, False),
+        ("photo:femme", 3.0, False), ("photo:cabine", 2.0, False)]
+    assert pl[0]["texte"] == "Cette nuit, la femme du quai a marché à côté de ma rame." and pl[0]["clip"]["debut"] == 0.0
+    assert pl[2]["clip"]["debut"] == pytest.approx(4.9) and pl[2]["clip"]["vitesse"] == 1.0  # la suite du clip, jamais le même passage
+    assert all(p["clip"]["debut"] + p["clip"]["duree"] <= 8.0 for p in pl if p.get("clip"))
+    assert [a["t1"] for a in pl[:-1]] == [b_["t0"] for b_ in pl[1:]]  # le montage reste continu
+    # un passage un peu court est ralenti, sans jamais descendre sous CLIP_RALENTI ; le suspens n'est pas absorbé
+    pl = plans_de(("femme", 5.0, "Elle marche."), ("femme", 3.4, "Lucienne sourit."), ("femme", 2.0, "Sa main."))
+    pl[2]["suspens"] = True
+    assert photos.attribuer_clips(pl, bq) == 2 and len(pl) == 3 and not pl[2].get("clip")
+    assert pl[1]["clip"]["vitesse"] == pytest.approx(2.95 / 3.4, abs=0.01) and pl[1]["clip"]["vitesse"] >= photos.CLIP_RALENTI
+    # STUDIO_CLIPS=0 : les photos animées partout, rien n'est fusionné
+    monkeypatch.setenv("STUDIO_CLIPS", "0")
+    pl = plans_de(("femme", 1.3, "Cette nuit,"), ("cabine", 2.0, "la femme marche."))
+    assert photos.attribuer_clips(pl, bq) == 0 and len(pl) == 2 and not any(p.get("clip") for p in pl)
+    monkeypatch.delenv("STUDIO_CLIPS")
+    # les clips se reconnaissent à leur nom : <image>_<numéro>.mp4, et seulement pour une image de la série
+    assert photos.RE_CLIP.match("roland_jeune_02.mp4").group(1) == "roland_jeune" and not photos.RE_CLIP.match("femme.mp4")
+
+    # --- épisode repris à la main (bible.json, « reecrits ») : il remplace la graine d'Ollama au même numéro
+    monkeypatch.setattr(studio, "SAISONS", str(tmp_path / "absent.json"))
+    s = next(x for x in studio.bible()["series"] if x["id"] == "ligne13")
+    assert len(s["episodes"]) == 12  # sans saison 2, l'épisode 17 n'existe pas : rien n'est ajouté au milieu
+    graine = {"accroche": "x", "beats": ["a", "b", "c"], "suspens": "y"}
+    with open(tmp_path / "saisons.json", "w", encoding="utf-8") as f:
+        json.dump({"ligne13": [graine] * 12}, f)
+    monkeypatch.setattr(studio, "SAISONS", str(tmp_path / "saisons.json"))
+    b = studio.bible()
+    s = next(x for x in b["series"] if x["id"] == "ligne13")
+    ep = s["episodes"][16]
+    assert len(s["episodes"]) == 24 and s["episodes"][15] == graine and ep["ouverture"] == "femme"
+    assert 8 <= len(ep["question"]) <= 36 and ep["question"].endswith("?")
+    choc = studio.phrase_choc(ep["choc"])
+    assert 4 <= len(choc) <= 10 and any(fort for _, fort in choc)
+    court, secours = studio.ecrire_episode(b, s, 17)
+    assert not secours and court.startswith(ep["accroche"]) and 70 <= len(court.split()) <= 100
+    monkeypatch.setenv("STUDIO_DUREE", "70")
+    long_ = studio.texte_ecrit(s, 17)
+    monkeypatch.delenv("STUDIO_DUREE")
+    assert 140 <= len(long_.split()) <= 185 and long_.startswith(ep["accroche"])
+    for texte in (court, long_):
+        ph = re.split(r"(?<=[.!?]) ", texte)
+        assert max(len(p.split()) for p in ph) <= 19 and ph[-1] == ep["suspens"]
+        debut = " ".join(texte.split()[:45]).lower()
+        assert "ligne 13" in debut and "fantôme" in debut
+    assert ep["accroche"] in studio.legende_tiktok(s, 17, ep, False)
+
+    # --- avec le vrai clip de la série : l'épisode 17 s'ouvre sur lui, et le plan rend une image pleine résolution
+    vrai = os.path.join(RACINE, "revenus", "tiktok", "medias", "ligne13", "clips", "femme_01.mp4")
+    if not (os.path.exists(vrai) and shutil.which("ffmpeg")):
+        return
+    photos._BANQUES.clear()
+    bq = photos.banque("ligne13")
+    assert [round(d) for _, d in bq.clips("photo:femme")] == [8] and bq.clips("photo:cabine") == []
+    duree = len(court.split()) / 2.25
+    plans = scenes.decouper_plans(studio.minuter(court, 0.4, duree), s, 17, duree + 4)
+    avec = [p for p in plans if p.get("clip")]
+    assert plans[0]["scene"] == "photo:femme" and plans[0].get("clip") and plans[0]["texte"].endswith("rame.")
+    assert len(avec) == 2 and all(p["scene"] == "photo:femme" for p in avec) and plans[-1]["suspens"]
+    assert sum(p["clip"]["duree"] for p in avec) > 6.0  # le clip est presque entièrement montré
+    dessine = scenes.fabriquer(plans[0], tuple(studio.hexa(c) for c in s["palette"]))
+    assert getattr(dessine, "clip", False) and dessine.photo
+    im0 = dessine.plein(0.0, 0.0, 0.0, 0, 1.08)
+    im1 = dessine.plein(1.0, 0.3, 0.0, 24, 1.10)
+    assert im0.size == (1080, 1920) and im0.tobytes() != im1.tobytes()
+    fin = dessine.plein(60.0, 1.0, 0.0, 99, 1.10)  # au-delà du passage : la dernière image tient, sans erreur
+    assert fin.size == (1080, 1920)
+    dessine.lecteur.fermer()
+    # clip illisible : la photo animée reprend sa place, sans erreur
+    plan = dict(plans[0], clip=dict(plans[0]["clip"], fichier=str(tmp_path / "absent.mp4")))
+    dessine = scenes.fabriquer(plan, tuple(studio.hexa(c) for c in s["palette"]))
+    assert dessine.photo and not getattr(dessine, "clip", False) and "clip" not in plan
+    photos._BANQUES.clear()

@@ -12,12 +12,20 @@ avec elles plutôt qu'avec les décors dessinés de scenes.py. Chaque image vit 
   les lumières du tunnel passent sur la cabine, la poussière flotte dans les faisceaux ;
 - pellicule : vignettage et grain refaits à chaque image.
 
-Rien n'est téléchargé ni généré au rendu : pillow + numpy suffisent, comme pour les décors dessinés.
-STUDIO_PHOTOS=0 force les décors dessinés ; STUDIO_DEFILE=0 fige le tunnel ; STUDIO_VIBRATION=0 coupe les vibrations.
+Clips : quand une image possède un vrai clip vidéo (medias/<serie>/clips/<nom>_01.mp4, tourné à partir d'elle),
+le plan montre le clip à la place de la photo animée : les personnages bougent vraiment. Chaque apparition
+prend le passage suivant du clip ; quand il est épuisé, ou s'il est illisible, la photo animée revient.
+
+Rien n'est téléchargé ni généré au rendu : pillow + numpy suffisent, comme pour les décors dessinés (ffmpeg lit les clips).
+STUDIO_PHOTOS=0 force les décors dessinés ; STUDIO_CLIPS=0 garde les photos animées partout ;
+STUDIO_DEFILE=0 fige le tunnel ; STUDIO_VIBRATION=0 coupe les vibrations.
 """
 import json
 import math
 import os
+import re
+import subprocess
+import unicodedata
 
 import numpy as np
 from PIL import Image, ImageChops, ImageFilter
@@ -52,6 +60,166 @@ def _doux(x):
     return x * x * (3 - 2 * x)
 
 
+RE_CLIP = re.compile(r"^(.+)_(\d+)\.mp4$")
+CLIP_MINI = 1.5  # en dessous (en secondes de clip restant), le plan garde la photo animée
+CLIP_RALENTI = 0.8  # un clip un peu court est ralenti, jamais plus que cela : au-delà, la dernière image tient
+CLIP_PLAN_MAXI = 5.5  # durée maximale d'un plan tenu par un clip, en secondes
+CLIP_L, CLIP_H = 720, 1280  # taille de lecture des clips, agrandie ensuite comme une photo
+
+
+def clips_actifs():
+    return os.environ.get("STUDIO_CLIPS", "1") != "0"
+
+
+def duree_clip(chemin):
+    """Durée d'un clip en secondes (lue par ffmpeg), 0 s'il est illisible."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", chemin], capture_output=True, text=True, timeout=20)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr or "")
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+    except Exception:
+        return 0.0
+
+
+def _net(texte):
+    """Les mots d'un texte, en minuscules et sans accent."""
+    t = unicodedata.normalize("NFD", str(texte).lower())
+    return re.findall(r"[a-z0-9]+", "".join(c for c in t if unicodedata.category(c) != "Mn"))
+
+
+def attribuer_clips(plans, b):
+    """Donne aux plans qui le peuvent un passage de vrai clip vidéo : plan["clip"] = {fichier, debut, vitesse, duree}.
+    Chaque apparition d'une image prend la suite de son clip (jamais deux fois le même passage) ; un passage un peu
+    court est légèrement ralenti ; quand il ne reste plus assez de clip, le plan garde sa photo animée.
+    Un clip n'a pas besoin d'être haché comme une photo : le plan qui en reçoit un absorbe les plans suivants tant
+    que la phrase n'est pas finie, ou tant qu'ils parlent de la même image (dans la limite de CLIP_PLAN_MAXI)."""
+    if not b or not clips_actifs():
+        return 0
+    restes, n, i = {}, 0, 0
+    while i < len(plans):
+        plan = plans[i]
+        i += 1
+        scene = str(plan.get("scene"))
+        if not scene.startswith(PREFIXE):
+            continue
+        try:
+            dispo = b.clips(scene)
+        except Exception:
+            dispo = []
+        if not dispo:
+            continue
+        # le clip qui a le plus de réserve ; à égalité, le premier
+        chemin, total = max(dispo, key=lambda c: c[1] - restes.get(c[0], 0.0))
+        debut = restes.get(chemin, 0.0)
+        reste = total - debut - 0.05
+        d = max(0.5, float(plan["t1"]) - float(plan["t0"]))
+        if reste < min(CLIP_MINI, d):
+            continue
+        cles = b.mots(scene)
+        while i < len(plans):  # le plan s'allonge : la suite de la phrase, puis les phrases qui montrent la même image
+            q = plans[i]
+            if bool(q.get("suspens")) != bool(plan.get("suspens")):
+                break
+            finie = str(plan.get("texte", "")).rstrip().endswith((".", "!", "?", "…", "»"))
+            appelle = str(q.get("scene")) == scene or any(
+                w == c or (len(c) >= 5 and w.startswith(c)) for w in _net(q.get("texte", "")) for c in cles)
+            if finie and not appelle:
+                break
+            if float(q["t1"]) - float(plan["t0"]) > min(CLIP_PLAN_MAXI, reste / CLIP_RALENTI):
+                break
+            plan["t1"] = q["t1"]
+            plan["texte"] = (str(plan.get("texte", "")) + " " + str(q.get("texte", ""))).strip()
+            del plans[i]
+        d = max(0.5, float(plan["t1"]) - float(plan["t0"]))
+        vitesse = max(CLIP_RALENTI, min(1.0, reste / d))
+        pris = min(reste, d * vitesse)
+        plan["clip"] = {"fichier": chemin, "debut": round(debut, 3), "vitesse": round(vitesse, 3), "duree": round(pris, 3)}
+        restes[chemin] = debut + pris
+        n += 1
+    return n
+
+
+class LecteurClip:
+    """Lit un passage de clip image par image, à la cadence du montage, par un tube ffmpeg (rien n'est gardé en mémoire)."""
+
+    def __init__(self, fichier, debut, duree, vitesse, fps):
+        self.taille = CLIP_L * CLIP_H * 3
+        filtre = (f"setpts=PTS/{max(0.25, float(vitesse)):.4f},fps={int(fps)},"
+                  f"scale={CLIP_L}:{CLIP_H}:force_original_aspect_ratio=increase,crop={CLIP_L}:{CLIP_H}")
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-loglevel", "error", "-ss", f"{max(0.0, float(debut)):.3f}", "-t", f"{max(0.2, float(duree)):.3f}",
+             "-i", fichier, "-an", "-vf", filtre, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.k = -1
+        self.image = None
+        if self.lire(0) is None:
+            self.fermer()
+            raise OSError(f"clip illisible : {fichier}")
+
+    def lire(self, k):
+        """L'image numéro k du passage ; après la fin du passage, la dernière image tient."""
+        while self.k < k and self.proc is not None:
+            brut = self.proc.stdout.read(self.taille)
+            if len(brut) < self.taille:
+                self.fermer()
+                break
+            self.image = Image.frombuffer("RGB", (CLIP_L, CLIP_H), brut, "raw", "RGB", 0, 1)
+            self.k += 1
+        return self.image
+
+    def fermer(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.stdout.close()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+    def __del__(self):
+        self.fermer()
+
+
+def _fabriquer_clip(plan, fiche, nom):
+    """Le plan en vrai clip vidéo : même interface que le plan photographique (.plein → image 1080×1920 finie)."""
+    c = plan["clip"]
+    try:
+        fps = max(12, min(30, int(os.environ.get("STUDIO_FPS", "24"))))
+    except ValueError:
+        fps = 24
+    lecteur = LecteurClip(c["fichier"], c.get("debut", 0.0), c.get("duree", 8.0), c.get("vitesse", 1.0), fps)
+    o = _outils()
+    cadrages = fiche.get("cadrages") or [[0.5, 0.4, 1.0]]
+    fx, fy = (list(cadrages[0][:2]) + [0.4])[:2]
+
+    def plein(tl, p, v, i, zoom, glisse=0.0, tremble=(0.0, 0.0), noirceur=0.0):
+        """L'image du clip à l'instant tl : le clip a déjà sa caméra, le montage n'ajoute qu'un léger zoom,
+        les secousses, puis la même pellicule que les photos (vignettage, grain)."""
+        im = lecteur.lire(int(tl * fps + 0.5))
+        z = 1.0 + max(0.0, zoom - 1.0) * 0.45  # zoom du montage adouci : le mouvement vient du clip
+        w, h = CLIP_L / z, CLIP_H / z
+        bx, by = tremble
+        x0 = min(max(fx * CLIP_L - w / 2 + bx * CLIP_L / 540, 0.0), CLIP_L - w)
+        y0 = min(max(fy * CLIP_H - h * 0.41 + by * CLIP_H / 960, 0.0), CLIP_H - h)
+        vue = im.resize((LARGEUR, HAUTEUR), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
+        vue = ImageChops.multiply(vue, o["vign"])
+        if noirceur > 0.02:
+            vue.paste(o["noir"], (0, 0), o["serre"].point(_lut(noirceur, 1)))
+        return ImageChops.add(vue, o["grains"][i % 4], 1, -9)
+
+    def dessine(t, p, v):
+        return plein(t, p, v, 0, 1.08).resize((540, 960), Image.BILINEAR)
+
+    dessine.photo = True
+    dessine.clip = True
+    dessine.plein = plein
+    dessine.foyer = (fx * 540, fy * 960)
+    dessine.nom = nom
+    dessine.lecteur = lecteur
+    return dessine
+
+
 class Banque:
     """Les images d'une série : nom → fiche (fichier, mots, cadrages, effets…)."""
 
@@ -59,6 +227,7 @@ class Banque:
         self.dossier = dossier
         self.fiches = {f["nom"]: f for f in fiches}
         self.noms = [f["nom"] for f in fiches]
+        self._clips = None  # nom → [(chemin, durée)], lu au premier besoin
 
     def scenes(self, numero=None):
         """Les plans utilisables ; « depuis » réserve une image aux épisodes qui ont le droit de la montrer
@@ -96,6 +265,23 @@ class Banque:
 
     def chemin(self, nom):
         return os.path.join(self.dossier, self.fiches[nom]["fichier"])
+
+    def clips(self, scene):
+        """Les clips vidéo de cette image : [(chemin, durée en s)], dans l'ordre des noms (clips/<nom>_01.mp4, _02…)."""
+        if self._clips is None:
+            self._clips = {}
+            try:
+                fichiers = sorted(os.listdir(os.path.join(self.dossier, "clips")))
+            except OSError:
+                fichiers = []
+            for f in fichiers:
+                m = RE_CLIP.match(f)
+                if m and m.group(1) in self.fiches:
+                    chemin = os.path.join(self.dossier, "clips", f)
+                    d = duree_clip(chemin)
+                    if d >= CLIP_MINI:
+                        self._clips.setdefault(m.group(1), []).append((chemin, d))
+        return self._clips.get(scene[len(PREFIXE):], [])
 
 
 def banque(serie_id):
@@ -191,6 +377,11 @@ def fabriquer(plan):
     b = banque(plan.get("serie"))
     nom = plan["scene"][len(PREFIXE):]
     fiche = b.fiches[nom]
+    if plan.get("clip") and clips_actifs():
+        try:
+            return _fabriquer_clip(plan, fiche, nom)
+        except Exception:
+            plan.pop("clip", None)  # clip absent ou illisible : la photo animée reprend sa place
     im = Image.open(b.chemin(nom)).convert("RGB")
     if abs(im.width / im.height - LARGEUR / HAUTEUR) > 0.01:  # image d'un autre format : on recadre au centre en 9:16
         w = min(im.width, int(im.height * LARGEUR / HAUTEUR))

@@ -65,6 +65,14 @@ def bible():
     extra = lire_json(SAISONS, {})  # saisons générées automatiquement : {id_serie: [episodes...]}
     for s in b["series"]:
         s["episodes"] = list(s["episodes"]) + list(extra.get(s["id"], []))
+        # épisodes repris à la main (bible.json, « reecrits » : {"17": {...}}) : ils remplacent la graine écrite par Ollama
+        # au même numéro, ou s'ajoutent juste après le dernier épisode connu
+        for num, ep in sorted((s.get("reecrits") or {}).items(), key=lambda x: int(x[0])):
+            k = int(num) - 1
+            if 0 <= k < len(s["episodes"]):
+                s["episodes"][k] = ep
+            elif k == len(s["episodes"]):
+                s["episodes"].append(ep)
     return b
 
 
@@ -697,7 +705,9 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     fin_voix = mots[-1][2] if mots else debut_voix + duree_voix
     plans = scenes.decouper_plans(mots, serie, numero, duree_totale)
     BILAN.clear()
-    BILAN.update({"plans": len(plans), "photos": sum(1 for p in plans if str(p["scene"]).startswith("photo:")), "panne": False})
+    BILAN.update({"plans": len(plans), "photos": sum(1 for p in plans if str(p["scene"]).startswith("photo:")),
+                  "clips": sum(1 for p in plans if p.get("clip")), "panne": False})
+    sous_titres = env("STUDIO_SOUS_TITRES", "1") != "0"
     t_suspens = next((p["t0"] for p in plans if p.get("suspens")), fin_voix)
     chocs = []
     for m, t0, _ in mots:  # petites secousses de caméra sur les mots forts
@@ -791,6 +801,7 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
         # --- le plan en cours (un plan par phrase)
         while k_plan < len(plans) - 1 and (k_plan < 0 or t >= plans[k_plan]["t1"]):
             k_plan += 1
+            prevu_clip = bool(plans[k_plan].get("clip"))
             try:
                 dessine = scenes.fabriquer(plans[k_plan], palette)
             except Exception as ex:
@@ -799,6 +810,9 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                 _log(f"Scène {plans[k_plan]['scene']} indisponible : {ex}")
             if str(plans[k_plan]["scene"]).startswith("photo:") and not getattr(dessine, "photo", False):
                 BILAN["panne"] = True  # l'image réaliste n'a pas pu être chargée : un décor dessiné la remplace
+            if prevu_clip and not getattr(dessine, "clip", False):
+                BILAN["clips"] = max(0, BILAN.get("clips", 0) - 1)  # clip illisible : la photo animée a pris sa place
+                _log(f"Clip du plan {plans[k_plan]['scene']} illisible : photo animée à la place.")
         plan = plans[k_plan]
         tl = t - plan["t0"]
         p = min(1.0, tl / max(0.5, plan["t1"] - plan["t0"]))
@@ -931,7 +945,7 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                                     fill=accent + (int(255 * ae),))
                 d.text((LARGEUR / 2, ye), txt_ep, font=f_ep, fill=sombre + (int(255 * ae),), anchor="mm")
 
-        if t < t_noir and not (e_choc and t < t_choc):
+        if t < t_noir and not (e_choc and t < t_choc) and sous_titres:
             # --- sous-titres : chaque mot arrive quand il est dit, le mot en cours est surligné
             while i_grp < len(grp) - 1 and t >= grp[i_grp + 1][0][1]:
                 i_grp += 1
@@ -959,7 +973,7 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                     else:
                         d.text((x, y), m, font=f, fill=(accent if fort else (255, 255, 255)) + (255,), anchor="mm",
                                stroke_width=7, stroke_fill=(0, 0, 0, 235))
-        elif carte >= 0:
+        if carte >= 0:
             # --- carte de fin : « LA SUITE / DEMAIN À 20 H », puis l'épisode suivant dans un cercle qui se remplit
             yc = HAUTEUR * 0.37
             _poser(plein, e_l1, LARGEUR / 2, yc, 1.0 + min(0.9, (LARGEUR - 30) / e_l1.width - 1.0) * (1 - _rebond(carte / 0.30)),
@@ -1155,7 +1169,8 @@ def cmd_episode(force=None):
         nouvelle_saison(b, s)
     menage(int(env("STUDIO_GARDER", "7")))
     _log(f"{s['id']} ép.{n} : {len(texte.split())} mots, {total:.0f} s, {taille:.1f} Mo, {time.time() - debut:.0f} s de calcul, "
-         f"secours={secours}, plans photo {BILAN.get('photos', 0)}/{BILAN.get('plans', 0)}, alertes={len(alertes)}")
+         f"secours={secours}, plans photo {BILAN.get('photos', 0)}/{BILAN.get('plans', 0)}, dont {BILAN.get('clips', 0)} en clip vidéo, "
+         f"alertes={len(alertes)}")
     print(f"OK {mp4} ({total:.0f} s, {taille:.1f} Mo)")
     for a in alertes:
         print("ATTENTION : " + a)
@@ -1272,6 +1287,9 @@ def cmd_test():
             bq = photos.banque(s["id"])
             if bq:
                 rapport.append((f"plans photographiques de « {s['titre']} » : {len(bq.noms)} images", True))
+                clips = [c for n in bq.noms for c in bq.clips(photos.PREFIXE + n)]
+                if clips and photos.clips_actifs():
+                    rapport.append((f"clips vidéo de « {s['titre']} » : {len(clips)} ({sum(d for _, d in clips):.0f} s)", True))
     except Exception as ex:
         print(f"INFO plans photographiques indisponibles ({ex}) : décors dessinés pour toutes les séries")
     for nom, ok in rapport:

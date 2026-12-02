@@ -109,8 +109,27 @@ elle l'image reste plane mais garde caméra, lumières et grain. Celles de la li
 Depth Anything V2 Small (https://huggingface.co/onnx-community/depth-anything-v2-small).
 
 Limite à connaître : ces plans restent des photographies animées, pas des vidéos tournées. Les personnages ne clignent pas des yeux et ne
-bougent pas les lèvres. L'étape suivante, si tu la veux, est de remplacer certains plans par de courts clips vidéo générés à partir des
-mêmes images.
+bougent pas les lèvres. Les clips vidéo ci-dessous lèvent cette limite, image par image.
+
+### Clips vidéo (les personnages bougent vraiment)
+
+Depuis le 2 décembre 2026, une image peut avoir un vrai clip vidéo, tourné à partir d'elle par un générateur de vidéo (hors VPS, payant) :
+`medias/<série>/clips/<nom de l'image>_01.mp4` (puis `_02`, `_03`…). Aucun autre réglage : le studio reconnaît le clip à son nom, pour
+n'importe quelle série qui a ses images. Le VPS ne fabrique pas de clip, il les monte.
+
+- Quand le montage appelle l'image, il montre le clip à la place de la photo animée, avec la même pellicule (vignettage, grain), les mêmes
+  coupes, les mêmes sous-titres.
+- **Jamais deux fois le même passage** : chaque apparition prend la suite du clip (un clip de 8 s tient deux ou trois plans). Quand il est
+  épuisé, la photo animée revient. Un passage un peu court est ralenti (jamais sous 0,8), puis sa dernière image tient.
+- **Un clip n'est pas haché** : le plan qui en reçoit un garde toute la phrase, et la phrase suivante si elle parle de la même image
+  (5,5 s au plus), au lieu d'être coupé toutes les deux secondes comme une photo.
+- Clip absent ou illisible : la photo animée reprend sa place, l'épisode sort quand même, et le journal le dit.
+- `STUDIO_CLIPS=0` revient aux photos animées partout. `python3 revenus/tiktok/studio.py test` affiche les clips reconnus.
+
+En place : `ligne13/clips/femme_01.mp4` (8 s : la femme du quai marche le long de la rame, lève la main, sourit). Les autres images de la
+ligne 13 et les deux autres séries n'ont pas encore de clip ; `lettres2043` et `sept_b` n'ont pas encore d'images non plus.
+
+`STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 
 ## La voix (ce qui fait rester)
 
@@ -207,6 +226,9 @@ l'`accroche` de `bible.json`. `python3 -m pytest tests/test_revenus.py -q` dit c
 
 `bible.json` : chaque série a `titre`, `palette` (3 couleurs), `ambiance`, `narrateur`, `univers`, `hashtags`, `episodes` (liste de `accroche`, `beats`, `suspens`, `question` si tu veux une question sur la carte de fin, `choc` et `ouverture` pour la phrase et l'image de la première seconde).
 Quand les 12 épisodes d'une série sont épuisés, Ollama écrit une saison suivante dans `revenus/donnees/tiktok/saisons.json` (2 épisodes avant la fin, puis à la demande).
+Un épisode de cette saison écrite par Ollama peut être repris à la main : `"reecrits": {"17": {...}}` dans la série (mêmes champs qu'un
+épisode) remplace la graine d'Ollama au même numéro, et `textes/<série>/ep17.txt` (long) et `court/ep17.txt` (40 s) donnent le texte dit.
+L'épisode 17 de la ligne 13 est repris ainsi (il ouvre sur le clip de la femme du quai).
 ## Si un épisode sort avec la mauvaise voix ou sans les images
 
 Le timer fabrique l'épisode avec le code présent sur le serveur à 17:30 UTC. Si le serveur n'a pas reçu la dernière version,

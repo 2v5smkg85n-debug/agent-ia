@@ -1339,6 +1339,11 @@ def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8):
     for a, b in zip(plans, plans[1:]):
         a["t1"] = b["t0"]
     plans[-1]["t1"] = duree_totale
+    if banque:  # les images qui ont un vrai clip vidéo (medias/<serie>/clips/) le montrent à la place de la photo animée
+        try:
+            photos.attribuer_clips(plans, banque)
+        except Exception:
+            pass
     return plans
 
 
