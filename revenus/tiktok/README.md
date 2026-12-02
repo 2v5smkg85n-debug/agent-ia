@@ -126,8 +126,15 @@ n'importe quelle série qui a ses images. Le VPS ne fabrique pas de clip, il les
 - Clip absent ou illisible : la photo animée reprend sa place, l'épisode sort quand même, et le journal le dit.
 - `STUDIO_CLIPS=0` revient aux photos animées partout. `python3 revenus/tiktok/studio.py test` affiche les clips reconnus.
 
-En place : `ligne13/clips/femme_01.mp4` (8 s : la femme du quai marche le long de la rame, lève la main, sourit). Les autres images de la
-ligne 13 et les deux autres séries n'ont pas encore de clip ; `lettres2043` et `sept_b` n'ont pas encore d'images non plus.
+- **Pas les mêmes secondes chaque soir** : d'un épisode à l'autre, un clip ne part pas du même endroit (décalage selon le numéro de
+  l'épisode, propre à chaque clip) ; arrivé au bout, il reprend à son début. Seul le clip de l'image d'ouverture part toujours de son début.
+
+En place pour la ligne 13 (six clips, 46 s de vraie vidéo, les images qui reviennent dans tous les épisodes) :
+`femme_01` (la femme du quai marche le long de la rame, lève la main, sourit), `visage_01` (Malik en gros plan, les lumières du tunnel
+passent, il tourne la tête), `cabine_01` (Malik conduit, le tunnel défile, il se retourne), `micro_01` (Malik parle à la radio),
+`tunnel_01` (vue du conducteur, la rame ralentit, des lampes chaudes approchent ; 6 s), `quai_01` (le quai de Sainte-Blaise, la poussière
+dans les phares). Mesuré sur le rendu de l'épisode 17 (42 s) : 11 plans sur 15 en vraie vidéo. Les autres images de la ligne 13 restent des photos
+animées ; `lettres2043` et `sept_b` n'ont encore ni images ni clips.
 
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 

@@ -63,6 +63,7 @@ def _doux(x):
 RE_CLIP = re.compile(r"^(.+)_(\d+)\.mp4$")
 CLIP_MINI = 1.5  # en dessous (en secondes de clip restant), le plan garde la photo animée
 CLIP_RALENTI = 0.8  # un clip un peu court est ralenti, jamais plus que cela : au-delà, la dernière image tient
+CLIP_DECALAGE = 2.9  # secondes de décalage du départ d'un clip par numéro d'épisode
 CLIP_PLAN_MAXI = 5.5  # durée maximale d'un plan tenu par un clip, en secondes
 CLIP_L, CLIP_H = 720, 1280  # taille de lecture des clips, agrandie ensuite comme une photo
 
@@ -87,15 +88,18 @@ def _net(texte):
     return re.findall(r"[a-z0-9]+", "".join(c for c in t if unicodedata.category(c) != "Mn"))
 
 
-def attribuer_clips(plans, b):
+def attribuer_clips(plans, b, numero=0):
     """Donne aux plans qui le peuvent un passage de vrai clip vidéo : plan["clip"] = {fichier, debut, vitesse, duree}.
     Chaque apparition d'une image prend la suite de son clip (jamais deux fois le même passage) ; un passage un peu
     court est légèrement ralenti ; quand il ne reste plus assez de clip, le plan garde sa photo animée.
     Un clip n'a pas besoin d'être haché comme une photo : le plan qui en reçoit un absorbe les plans suivants tant
-    que la phrase n'est pas finie, ou tant qu'ils parlent de la même image (dans la limite de CLIP_PLAN_MAXI)."""
+    que la phrase n'est pas finie, ou tant qu'ils parlent de la même image (dans la limite de CLIP_PLAN_MAXI).
+    D'un épisode à l'autre, un clip ne commence pas au même endroit (décalage selon le numéro), sauf celui de
+    l'image d'ouverture, qui part toujours de son début : celui qui suit la série ne revoit pas chaque soir les mêmes secondes."""
     if not b or not clips_actifs():
         return 0
-    restes, n, i = {}, 0, 0
+    etats, n, i = {}, 0, 0  # chemin → [position, départ, tour bouclé, secondes déjà prises]
+    ouverture = str(plans[0].get("scene")) if plans else ""
     while i < len(plans):
         plan = plans[i]
         i += 1
@@ -108,13 +112,24 @@ def attribuer_clips(plans, b):
             dispo = []
         if not dispo:
             continue
+        for chemin, total in dispo:
+            if chemin not in etats:
+                propre = (sum(ord(c) for c in os.path.basename(chemin)) % 7) * 0.9  # chaque clip a son propre décalage
+                depart = 0.0 if scene == ouverture or not numero else round(
+                    (int(numero) * CLIP_DECALAGE + propre) % max(1.0, total - CLIP_MINI), 2)
+                etats[chemin] = [depart, depart, False, 0.0]
         # le clip qui a le plus de réserve ; à égalité, le premier
-        chemin, total = max(dispo, key=lambda c: c[1] - restes.get(c[0], 0.0))
-        debut = restes.get(chemin, 0.0)
-        reste = total - debut - 0.05
+        chemin, total = max(dispo, key=lambda c: c[1] - etats[c[0]][3])
+        e = etats[chemin]
         d = max(0.5, float(plan["t1"]) - float(plan["t0"]))
+        reste = (e[1] if e[2] else total) - e[0] - 0.05
+        if reste < min(CLIP_MINI, d) and not e[2] and e[1] > 0:  # fin du clip : on reprend à son début, jusqu'au départ
+            e[3] += max(0.0, total - e[0])
+            e[0], e[2] = 0.0, True
+            reste = e[1] - 0.05
         if reste < min(CLIP_MINI, d):
             continue
+        debut = e[0]
         cles = b.mots(scene)
         while i < len(plans):  # le plan s'allonge : la suite de la phrase, puis les phrases qui montrent la même image
             q = plans[i]
@@ -134,7 +149,8 @@ def attribuer_clips(plans, b):
         vitesse = max(CLIP_RALENTI, min(1.0, reste / d))
         pris = min(reste, d * vitesse)
         plan["clip"] = {"fichier": chemin, "debut": round(debut, 3), "vitesse": round(vitesse, 3), "duree": round(pris, 3)}
-        restes[chemin] = debut + pris
+        e[0] = debut + pris
+        e[3] += pris
         n += 1
     return n
 

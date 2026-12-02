@@ -850,6 +850,23 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
     pl = plans_de(("femme", 1.3, "Cette nuit,"), ("cabine", 2.0, "la femme marche."))
     assert photos.attribuer_clips(pl, bq) == 0 and len(pl) == 2 and not any(p.get("clip") for p in pl)
     monkeypatch.delenv("STUDIO_CLIPS")
+    # d'un épisode à l'autre, un clip ne part pas du même endroit (sauf celui de l'image d'ouverture) ; arrivé au bout,
+    # il reprend à son début, sans jamais remontrer un passage
+    def passages(pl):
+        return sorted((p["clip"]["debut"], p["clip"]["debut"] + p["clip"]["duree"]) for p in pl if p.get("clip"))
+
+    lignes = [("tunnel", 2.0, "Le tunnel.")] + [x for k in range(5) for x in (("femme", 2.5, "Lucienne attend."), ("tunnel", 2.0, "Le tunnel."))]
+    departs = set()
+    for numero in (3, 4, 17):
+        pl = plans_de(*lignes)
+        assert photos.attribuer_clips(pl, bq, numero) >= 2
+        pris = passages(pl)
+        departs.add(next(p["clip"]["debut"] for p in pl if p.get("clip")))
+        assert pris[0][0] >= 0.0 and pris[-1][1] <= 8.0 and all(a[1] <= b_[0] + 1e-6 for a, b_ in zip(pris, pris[1:])), numero
+    assert len(departs) == 3 and 0.0 not in departs
+    pl = plans_de(*lignes[1:])  # la femme ouvre l'épisode : son clip part de son début
+    photos.attribuer_clips(pl, bq, 17)
+    assert pl[0]["clip"]["debut"] == 0.0
     # les clips se reconnaissent à leur nom : <image>_<numéro>.mp4, et seulement pour une image de la série
     assert photos.RE_CLIP.match("roland_jeune_02.mp4").group(1) == "roland_jeune" and not photos.RE_CLIP.match("femme.mp4")
 
@@ -887,13 +904,17 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
         return
     photos._BANQUES.clear()
     bq = photos.banque("ligne13")
-    assert [round(d) for _, d in bq.clips("photo:femme")] == [8] and bq.clips("photo:cabine") == []
+    assert [round(d) for _, d in bq.clips("photo:femme")] == [8] and bq.clips("photo:horloge") == []
+    assert all(bq.clips("photo:" + nom) for nom in ("cabine", "tunnel", "micro", "visage", "quai"))
     duree = len(court.split()) / 2.25
     plans = scenes.decouper_plans(studio.minuter(court, 0.4, duree), s, 17, duree + 4)
     avec = [p for p in plans if p.get("clip")]
     assert plans[0]["scene"] == "photo:femme" and plans[0].get("clip") and plans[0]["texte"].endswith("rame.")
-    assert len(avec) == 2 and all(p["scene"] == "photo:femme" for p in avec) and plans[-1]["suspens"]
-    assert sum(p["clip"]["duree"] for p in avec) > 6.0  # le clip est presque entièrement montré
+    assert [p["clip"]["debut"] for p in avec if p["scene"] == "photo:femme"][0] == 0.0 and plans[-1]["suspens"]
+    assert len({p["scene"] for p in avec}) == 6 and sum(p["clip"]["duree"] for p in avec) > 24.0  # plus de la moitié en vraie vidéo
+    for fichier in {p["clip"]["fichier"] for p in avec}:  # aucun passage montré deux fois
+        pris = sorted((p["clip"]["debut"], p["clip"]["debut"] + p["clip"]["duree"]) for p in avec if p["clip"]["fichier"] == fichier)
+        assert all(a[1] <= b_[0] + 1e-6 for a, b_ in zip(pris, pris[1:]))
     dessine = scenes.fabriquer(plans[0], tuple(studio.hexa(c) for c in s["palette"]))
     assert getattr(dessine, "clip", False) and dessine.photo
     im0 = dessine.plein(0.0, 0.0, 0.0, 0, 1.08)
