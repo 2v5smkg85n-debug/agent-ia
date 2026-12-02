@@ -11,14 +11,17 @@ ordre, ne touche ni au bot papier ni au module reel, qu'il n'importe pas, et ecr
 Il n'existe pas de commande pour le passer en reel : ce serait une autre decision, a prendre sur ses resultats.
 
 La regle :
-  - scan, une fois par heure (vers xx:06), de toutes les paires EUR de Kraken (aucun filtre bitcoin) : volume 24 h >= 100 000 EUR,
-    ecart achat-vente <= 1 %, les 40 plus echangees ; on garde celles dont l'amplitude journaliere moyenne sur 14 jours
-    atteint 6 % (elles ont de quoi faire 4 % dans une journee) et qui partent : la derniere heure close au-dessus du
-    plus haut des 24 heures precedentes, avec un volume au moins double de la moyenne. Les plus amples d'abord ;
-  - non stop (reglage par defaut depuis la demande du 2/12 au soir) : a defaut de depart, il prend les cryptos amples
-    qui montent depuis 6 heures, les plus fortes hausses d'abord, et des qu'une place se libere (stop, objectif) il
-    rachete au passage suivant, toutes les 5 minutes, jusqu'a l'objectif ou la limite du jour. Une crypto n'est
-    achetee qu'une fois par heure. Revenir aux seuls departs : python3 journee.py regler non_stop 0 ;
+  - scan de toutes les paires EUR de Kraken assez echangees (aucun filtre bitcoin) : volume 24 h >= 100 000 EUR, ecart
+    achat-vente <= 1 % (51 cryptos le 2/12/2026). Sont « capables de faire l'objectif » celles dont l'amplitude
+    journaliere moyenne sur 14 jours atteint 6 % ;
+  - ordre d'achat : d'abord celles qui partent (derniere heure close au-dessus du plus haut des 24 heures precedentes,
+    volume au moins double), les plus amples en tete ; ensuite toutes les autres, de la plus forte hausse sur 6 heures
+    a la plus faible ;
+  - rythme 2 (reglage par defaut depuis les demandes du 2/12 au soir) : il trade tout de suite, des le premier
+    passage, sans attendre un depart ni une hausse, et des qu'une place se libere (stop, objectif) il rachete au
+    passage suivant, toutes les 5 minutes, jusqu'a l'objectif ou la limite du jour. Une crypto n'est achetee qu'une
+    fois par heure. Rythme 1 : seulement les departs et les cryptos en hausse. Rythme 0 : seulement les departs, une
+    fois par heure. Changer : python3 journee.py regler non_stop 0 (ou 1, ou 2) ;
   - achat au prix demande ; stop a -2 % ; objectif du trade a +4 % ; vente au bout de 24 h sinon ;
   - mise = (capital - reserve de 200 EUR) / 4 positions ;
   - objectif du jour : des que le gain de la journee (trades fermes + positions ouvertes) atteint 4 % du capital du
@@ -27,9 +30,9 @@ La regle :
 Frais comptes : ceux de Kraken Pro au premier palier, 0,80 % a l'achat et aux ventes au marche, 0,40 % a l'objectif.
 
 Ce que dit le rejeu de cette regle sur les bougies horaires de Kraken (38 cryptos, 2018 a septembre 2026) : environ
-30 % des trades touchent l'objectif, 63 % le stop ; avant frais le resultat moyen est nul, apres frais il est negatif
-(-1,5 % par trade aux frais de Kraken). En non stop : 7 trades par jour au lieu de 3, objectif du jour atteint 0,8 % des
-jours, limite de perte atteinte un jour sur deux, -24 EUR par jour en moyenne. Le refaire soi-meme : python3 journee.py rejeu
+31 % des trades gagnent, quel que soit le rythme ; chaque trade coute en moyenne 1,5 % de sa mise en frais. Rythme 0 :
+3 trades par jour, -9 EUR par jour. Rythme 2 : 8 trades par jour, objectif du jour atteint 0,9 % des jours, limite de
+perte atteinte plus d'un jour sur deux, -25 EUR par jour en moyenne. Le refaire soi-meme : python3 journee.py rejeu
 Ce module sert a le voir en direct, sans argent. Un bon jour ne prouve rien, un mois commence a parler.
 
 Commandes : passage | etat | scan | regler NOM VALEUR | arreter | reprendre | rejeu [DOSSIER]
@@ -53,7 +56,8 @@ AMPLITUDE_JOURS = 14
 CANAL_HEURES = 24
 VOLUME_MULT = 2.0
 HAUSSE_HEURES = 6            # non stop : a defaut de depart, une crypto ample qui monte depuis 6 heures
-PRESELECTION = 40
+PRESELECTION = 80            # garde-fou de duree : au plus 80 cryptos lues par scan (51 passent les seuils le 2/12/2026)
+SCAN_BUDGET = 100            # secondes : un scan ne deborde jamais sur le passage du module reel
 ECART_MAX_PCT = 1.0
 FRAIS_MARCHE_PCT = 0.80      # Kraken Pro, premier palier, ordre au marche (achat, stop, vente a la duree)
 FRAIS_LIMITE_PCT = 0.40      # Kraken Pro, premier palier, ordre limite en attente (vente a l'objectif)
@@ -62,17 +66,21 @@ SCAN_ATTENTE = 5 * 60        # le scan attend xx:05 : jamais en meme temps que l
 SCAN_RETARD_MAX = 25 * 60    # un signal n'est achete que dans les 25 minutes qui suivent la cloture de l'heure
 
 REGLAGES_DEFAUT = {"capital": 1000.0, "objectif_jour": 4.0, "perte_jour": 3.0, "cible": 4.0, "stop": 2.0,
-                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0, "non_stop": 1}
+                   "positions": 4, "reserve": 200.0, "duree": 24, "amplitude": 6.0, "volume": 100_000.0, "non_stop": 2}
 BORNES = {"capital": (50.0, 100_000.0), "objectif_jour": (0.5, 20.0), "perte_jour": (0.5, 20.0), "cible": (0.5, 30.0),
           "stop": (0.5, 10.0), "positions": (1, 10), "reserve": (0.0, 50_000.0), "duree": (1, 168),
-          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0), "non_stop": (0, 1)}
+          "amplitude": (1.0, 50.0), "volume": (10_000.0, 100_000_000.0), "non_stop": (0, 2)}
 LIBELLES = {"capital": "capital fictif de depart (EUR)", "objectif_jour": "objectif du jour (% du capital du matin)",
             "perte_jour": "limite de perte du jour (%)", "cible": "objectif d'un trade (%)", "stop": "stop d'un trade (%)",
             "positions": "positions en meme temps", "reserve": "reserve laissee libre (EUR)",
             "duree": "duree maximale d'un trade (heures)", "amplitude": "amplitude journaliere minimale (%)",
             "volume": "volume 24 h minimal (EUR)",
-            "non_stop": "non stop (1 : toujours en position jusqu'a l'objectif du jour ; 0 : seulement les departs)"}
+            "non_stop": "rythme (2 : trade tout de suite et sans arret ; 1 : departs et hausses ; 0 : departs seuls)"}
 ENTIERS = ("positions", "duree", "non_stop")
+MOTS_RAISON = {"elan": "départ", "hausse": "en hausse", "ample": "mobile"}
+RYTHMES = {0: "seulement les départs, une fois par heure",
+           1: "non stop — départs puis cryptos en hausse ; dès qu'une place est libre, il rachète",
+           2: "non stop, tout de suite — toujours en position, jusqu'à l'objectif ou la limite du jour"}
 
 
 # =====================================================================================================================
@@ -291,13 +299,16 @@ def hausse(b):
 
 
 def signal(b, non_stop):
-    """("elan", None) si la crypto part ; en non stop, a defaut, ("hausse", rendement 6 h) si elle monte ; sinon None."""
+    """("elan", None) si la crypto part. Sinon, selon le rythme : 1 -> ("hausse", rendement 6 h) si elle monte ;
+    2 -> en plus ("ample", rendement 6 h) meme si elle ne monte pas (toujours quelque chose a acheter). Sinon None."""
     if elan(b):
         return ("elan", None)
     if non_stop:
         h = hausse(b)
         if h is not None and h > 0:
             return ("hausse", h)
+        if h is not None and non_stop >= 2:
+            return ("ample", h)
     return None
 
 
@@ -366,7 +377,7 @@ class Moteur:
         self.e["trades_jour"] += 1
         self.noter(action="achat", paire=info["alt"], prix=prix, mise=round(mise, 2), amplitude=p["amplitude"],
                    raison=raison)
-        self.dire(f"  achat {info['alt']} à {prix:g} pour {mise:.2f} EUR ({'départ' if raison == 'elan' else 'en hausse'}, "
+        self.dire(f"  achat {info['alt']} à {prix:g} pour {mise:.2f} EUR ({MOTS_RAISON.get(raison, raison)}, "
                   f"amplitude {ampl:.1f} % par jour), "
                   f"stop {p['stop']:g}, objectif {p['cible']:g}")
 
@@ -444,9 +455,10 @@ class Moteur:
                           "jusqu'à demain (00:00 UTC) ; les positions ouvertes gardent leur stop.")
 
     def candidats(self, cours, maintenant, infos=None, journal=None):
-        """Le scan : [(amplitude, info, cours, raison, repere)]. D'abord les cryptos qui partent, les plus amples en
-        tete ; en non stop, ensuite celles qui montent depuis 6 heures, les plus fortes hausses en tete. Le repere est
-        le cours d'il y a 6 heures : une « hausse » n'est achetee que si le prix du moment est encore au-dessus."""
+        """Le scan : [(amplitude, info, cours, raison, repere)] de toutes les cryptos capables de faire l'objectif
+        (amplitude journaliere suffisante). D'abord celles qui partent, les plus amples en tete ; en non stop, ensuite
+        les autres, de la plus forte hausse sur 6 heures a la plus faible. Le repere est le cours d'il y a 6 heures."""
+        debut = time.monotonic()
         infos = infos or paires_eur(self.k)
         liste = []
         for paire, c in cours.items():
@@ -458,6 +470,9 @@ class Moteur:
             liste.append((c["vol24"], paire))
         out = []
         for _, paire in sorted(liste, reverse=True)[:PRESELECTION]:
+            if time.monotonic() - debut > SCAN_BUDGET:
+                self.dire("  scan arrêté au bout de 100 secondes : les cryptos les moins échangées attendront l'heure suivante")
+                break
             try:
                 r = self.k.public("OHLC", pair=paire, interval=60)
             except Exception:
@@ -474,16 +489,16 @@ class Moteur:
         return [x[1:] for x in out]
 
     def ouvrir(self, cours, maintenant):
-        """En non stop : des qu'une place est libre, a chaque passage, on prend la suivante de la liste de l'heure
-        (liste refaite une fois par heure, une crypto n'est achetee qu'une fois par liste). Sinon : seulement les
-        departs, au scan de l'heure."""
+        """En non stop : des qu'une place est libre, a chaque passage et sans attendre, on prend la suivante de la
+        liste de l'heure (liste refaite une fois par heure, une crypto n'est achetee qu'une fois par liste).
+        Rythme 0 : seulement les departs, au scan de l'heure (vers xx:06)."""
         e, r = self.e, self.r
         heure = int(maintenant) // HEURE
         if e["fini"] or os.path.exists(self.ch.stop) or len(e["positions"]) >= r["positions"]:
             return
         retard = maintenant - heure * HEURE
         if e["scan_heure"] != heure:
-            if retard < SCAN_ATTENTE or (not r["non_stop"] and retard > SCAN_RETARD_MAX):
+            if not r["non_stop"] and (retard < SCAN_ATTENTE or retard > SCAN_RETARD_MAX):
                 return
             e["scan_heure"] = heure
             e["file"] = [{"paire": info["paire"], "alt": info["alt"], "amplitude": round(a, 2), "raison": raison,
@@ -497,8 +512,8 @@ class Moteur:
             px = cours.get(c["paire"])
             if c["paire"] in e["positions"] or not px or px["ask"] <= 0:
                 continue
-            if c["raison"] == "hausse" and px["ask"] <= c["repere"]:
-                continue                                               # elle ne monte plus : on passe a la suivante
+            if c["raison"] == "hausse" and r["non_stop"] == 1 and px["ask"] <= c["repere"]:
+                continue                                               # rythme 1 : elle ne monte plus, a la suivante
             mise = min(base, e["liquidites"] - r["reserve"])
             if mise < 10.0:
                 self.dire("  plus assez de liquidités au-dessus de la réserve : aucune ouverture")
@@ -581,8 +596,7 @@ def cmd_etat(ch, horloge=time.time):
     m = e["motifs"]
     if m:
         print("Sorties : " + ", ".join(f"{k} {v}" for k, v in sorted(m.items())))
-    print("Rythme : " + ("non stop — dès qu'une place est libre, il rachète, jusqu'à l'objectif ou la limite du jour"
-                         if r["non_stop"] else "seulement les départs, une fois par heure"))
+    print("Rythme : " + RYTHMES[r["non_stop"]])
     if os.path.exists(ch.stop):
         print("ARRÊTÉ à la main (python3 journee.py reprendre pour relancer les ouvertures).")
     age = horloge() - e.get("passage", 0)
@@ -597,15 +611,15 @@ def cmd_scan(ch, **kw):
     maintenant = m.horloge()
     vus = []
     retenus = m.candidats(cours_kraken(m.k), maintenant, journal=vus)
-    print(f"Scan de {len(vus)} cryptos (les plus échangées en euros sur Kraken), sans regarder le bitcoin.")
+    print(f"Scan de {len(vus)} cryptos : toutes celles de Kraken en euros assez échangées, sans regarder le bitcoin.")
     print(f"Amplitude journalière moyenne sur 14 jours (il faut {m.r['amplitude']:g} % pour viser {m.r['cible']:g} %) :")
-    mots = {"elan": "   part maintenant", "hausse": "   monte depuis 6 h"}
-    for a, alt, sg in sorted(vus, key=lambda x: -x[0])[:15]:
+    mots = {"elan": "   part maintenant", "hausse": "   monte depuis 6 h", "ample": ""}
+    for a, alt, sg in sorted(vus, key=lambda x: -x[0])[:20]:
         print(f"  {alt:10s} {a:5.1f} %" + mots.get(sg, ""))
-    print("Rythme : " + ("non stop (les départs d'abord, puis celles qui montent)" if m.r["non_stop"]
-                         else "seulement les départs, une fois par heure"))
-    print("Achetables à cette heure, dans l'ordre : "
-          + (", ".join(f"{i['alt']} ({'départ' if rs == 'elan' else 'hausse'})" for _, i, _, rs, _ in retenus) or "aucune"))
+    print("Rythme : " + RYTHMES[m.r["non_stop"]])
+    print(f"Capables de faire l'objectif : {len(retenus)}. Dans l'ordre d'achat : "
+          + (", ".join(f"{i['alt']} ({MOTS_RAISON[rs]})" for _, i, _, rs, _ in retenus[:12]) or "aucune")
+          + (" ..." if len(retenus) > 12 else ""))
     return 0
 
 
@@ -769,7 +783,8 @@ def cmd_rejeu(dossier=None, journal=print, reglages=None):
     journal(f"Chaque départ pris à part : {n} trades — objectif touché {part('objectif'):.1f} %, stop {part('stop'):.1f} %, "
             f"fin de durée {part('duree'):.1f} %.")
     journal(f"Résultat moyen par trade : {brut:+.3f} % avant frais, {net:+.3f} % après les frais de Kraken.")
-    for titre, ns in (("Seulement les départs", 0), ("Non stop", 1)):
+    for titre, ns in (("Rythme 0, seulement les départs", 0), ("Rythme 1, départs et hausses", 1),
+                      ("Rythme 2, toujours en position", 2)):
         x = simuler(series, r, ns)
         m = x["motifs"]
         journal(f"{titre} — portefeuille de {r['capital']:g} EUR, {r['positions']} positions de {x['mise']:g} EUR, "

@@ -58,9 +58,36 @@ l'objectif reste entre 28 et 30 %. L'enlever ne coûte donc rien pour ce type de
 Limites du rejeu : bougies d'une heure sans carnet d'ordres ; quand l'objectif et le stop sont dans la même bougie,
 c'est le stop qui est compté ; gains non réinvestis ; cryptos encore cotées aujourd'hui seulement.
 
-## Ajout du soir : le non stop
+## Second ajout du soir : tout de suite, sur toutes les cryptos capables de faire 4 %
 
-Demande : « qu'il trade non stop pour atteindre son objectif journalier ». C'est fait, et c'est le réglage par défaut.
+Demande : « qu'il commence directement à trader sans perdre de temps, qu'il cherche toutes les cryptos qui pourraient
+faire 4 % et trade ». C'est fait, c'est le nouveau réglage par défaut (rythme 2).
+
+- Plus d'attente : il scanne et achète dès le premier passage, à n'importe quelle minute. Il n'attend plus ni un
+  départ, ni une hausse.
+- Toutes les cryptos : il lit toutes les paires en euros de Kraken assez échangées (51 le 2 décembre), plus seulement
+  les 40 premières. Sont « capables de faire 4 % » celles qui bougent d'au moins 6 % par jour en moyenne (34 ce soir).
+- Ordre d'achat : d'abord celles qui partent, puis les autres, de la plus forte hausse sur 6 heures à la plus faible.
+- Les quatre places sont donc toujours remplies ; une place libérée est reprise dans les 5 minutes.
+- Garde-fous conservés : stop à −2 %, réserve de 200 €, limite de perte du jour à −3 %, une crypto une fois par heure.
+
+Essai en direct à 18 h 38 (heure de Paris) : 51 cryptos lues en 70 secondes, 4 achats aussitôt (BILL, SPACE, USELESS,
+KNTQ), compteur du jour à −13,82 € dès l'achat (frais et écart entre prix d'achat et de vente).
+
+Rejeu des trois rythmes (mêmes conditions que le tableau plus bas ; l'archive ne contient que 38 cryptos) :
+
+| Rythme | Trades par jour | Trades gagnants | Jours à +4 % | Jours où la limite de perte est atteinte | Jours en perte | Moyenne par jour |
+|---|---|---|---|---|---|---|
+| 0 — seulement les départs | 2,7 | 31,5 % | 7 (0,2 %) | 355 (11 %) | 59 % | −8,84 € |
+| 1 — départs et hausses | 7,2 | 31,1 % | 25 (0,8 %) | 1 703 (54 %) | 85 % | −23,81 € |
+| 2 — tout de suite, toujours en position | 7,6 | 31,1 % | 29 (0,9 %) | 1 812 (57 %) | 84 % | −25,13 € |
+
+Changer de rythme : `cd ~/agent-ia && python3 journee.py regler non_stop 0; echo fin` (ou 1, ou 2).
+
+## Premier ajout du soir : le non stop
+
+Demande : « qu'il trade non stop pour atteindre son objectif journalier ». C'est fait (rythme 1, devenu rythme 2
+avec le second ajout ci-dessus).
 
 Ce que ça change :
 
@@ -94,16 +121,15 @@ Essai en direct du 2 décembre à 18 h 30 (heure de Paris) : 4 achats au premier
 aussitôt (frais d'achat, frais de revente à venir et écart entre prix d'achat et de vente).
 
 Revenir aux seuls départs : `cd ~/agent-ia && python3 journee.py regler non_stop 0; echo fin`
-Remettre le non stop : `cd ~/agent-ia && python3 journee.py regler non_stop 1; echo fin`
 
 ## Ce qui a été construit : le mode journée (virtuel)
 
 Fichier `journee.py`, autonome (bibliothèque standard seulement, aucun autre fichier du bot importé).
 
-- Scan une fois par heure, vers xx:06, de toutes les paires en euros de Kraken, sans regarder le bitcoin : volume 24 h
-  d'au moins 100 000 €, écart achat-vente d'au plus 1 %, les 40 plus échangées. Sont retenues celles dont l'amplitude
-  journalière moyenne sur 14 jours atteint 6 % et qui partent (dernière heure au-dessus du plus haut des 24 h
-  précédentes, volume au moins doublé).
+- Scan de toutes les paires en euros de Kraken, sans regarder le bitcoin : volume 24 h d'au moins 100 000 €, écart
+  achat-vente d'au plus 1 %. Sont retenues celles dont l'amplitude journalière moyenne sur 14 jours atteint 6 %.
+  Passent en premier celles qui partent (dernière heure au-dessus du plus haut des 24 h précédentes, volume au
+  moins doublé) ; au rythme 0, ce sont les seules achetées, une fois par heure.
 - Achat au prix demandé ; stop à −2 % ; objectif du trade à +4 % ; vente au bout de 24 h sinon.
 - Mise : (capital − 200 € de réserve) / 4 positions.
 - Objectif du jour : dès que le gain de la journée (trades fermés et positions ouvertes) atteint 4 % du capital du
@@ -113,7 +139,8 @@ Fichier `journee.py`, autonome (bibliothèque standard seulement, aucun autre fi
 - Les jours sont comptés en temps universel : la journée change à 1 h du matin, heure de Paris (2 h en été).
 - Telegram : « Objectif du jour atteint », « Limite de perte du jour atteinte », « Bilan d'hier ».
 
-Un passage toutes les 5 minutes (xx:01, xx:06, xx:11...), décalé du module réel (xx:03) et du témoin (xx:10).
+Un passage toutes les 5 minutes (xx:01, xx:06, xx:11...). Un scan dure environ 70 secondes, 100 au plus : il est
+fini avant le passage du module réel (xx:03).
 
 ## Installation sur le VPS (une ligne)
 

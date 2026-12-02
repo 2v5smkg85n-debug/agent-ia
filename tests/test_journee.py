@@ -204,7 +204,7 @@ def chute(cr, nom, m, t):
 
 
 def test_non_stop_rachete_des_qu_une_place_est_libre(tmp_path):
-    assert jn.REGLAGES_DEFAUT["non_stop"] == 1                    # le reglage par defaut, demande du 2/12 au soir
+    assert jn.REGLAGES_DEFAUT["non_stop"] == 2                    # le reglage par defaut, demandes du 2/12 au soir
     cr = marche(part=("AAA",))
     faux, t = Faux(cr), [T]
     m = moteur(tmp_path, faux, t, non_stop=1)
@@ -271,16 +271,40 @@ def test_non_stop_ne_prend_pas_une_hausse_retombee_et_respecte_la_limite_du_jour
     assert not m3.e["positions"] and m3.e["trades_jour"] == 3
 
 
+def test_tout_de_suite_et_toutes_les_cryptos_capables(tmp_path):
+    """Rythme 2 : il n'attend ni xx:05 ni un depart ni une hausse. Toute crypto assez ample est achetable."""
+    soir = MINUIT + 20 * HEURE + 90                                # 20:01:30 UTC : les cours baissent depuis 6 heures
+    cr = {}
+    for n in ("AAA", "BBB", "CCC", "DDD", "EEE", "XBT"):
+        b = heures(fin=MINUIT + 20 * HEURE, part=False, ampl=0.02 if n == "XBT" else 0.08)
+        cr[n] = {"b": b, "prix": b[-1][4], "vol24": 500_000.0}
+    cr["PETIT"] = {"b": heures(fin=MINUIT + 20 * HEURE, part=False), "prix": 10.0, "vol24": 20_000.0}
+    assert jn.hausse(jn.bougies_heures(cr["AAA"]["b"], soir)) < 0
+    for rythme, attendu in ((0, 0), (1, 0), (2, 4)):
+        faux = Faux(cr)
+        m = moteur(tmp_path / str(rythme), faux, [soir], non_stop=rythme)
+        m.passage()
+        assert len(m.e["positions"]) == attendu, rythme
+        achetees = {p["alt"] for p in m.e["positions"].values()}
+        assert "XBTEUR" not in achetees and "PETITEUR" not in achetees     # pas assez ample, pas assez echangee
+        if rythme == 2:
+            assert abs(m.e["liquidites"] - 200.0) < 1e-6 and len(m.e["file"]) == 1   # la cinquieme attend une place
+            lues = {a[1] for a in faux.appels if a[0] == "OHLC" and a[2] == "60"}
+            assert lues == {n + "EUR" for n in ("AAA", "BBB", "CCC", "DDD", "EEE", "XBT")}   # toutes sont regardees
+
+
 def test_signal_et_simulation(tmp_path):
     b = jn.bougies_heures(heures(part=False), T)
     assert jn.signal(b, 0) is None and jn.signal(b, 1)[0] == "hausse" and jn.signal(b, 1)[1] > 0
+    tombe = jn.bougies_heures(heures(fin=MINUIT + 20 * HEURE, part=False), MINUIT + 20 * HEURE + 90)
+    assert jn.signal(tombe, 1) is None and jn.signal(tombe, 2)[0] == "ample" and jn.signal(tombe, 2)[1] < 0
     assert jn.signal(jn.bougies_heures(heures(), T), 1) == ("elan", None)
     lignes = [f"{x[0]},{x[1]},{x[2]},{x[3]},{x[4]},{x[6]},{x[7]}" for x in heures(n=24 * 260, fin=MINUIT, part=False)]
     (tmp_path / "AAAEUR_60.csv").write_text("\n".join(lignes) + "\n")
     series = jn.charger_archive(str(tmp_path))
     r = dict(jn.REGLAGES_DEFAUT)
-    calme, vif = jn.simuler(series, r, 0), jn.simuler(series, r, 1)
-    assert vif["trades"] > calme["trades"] and vif["jours"] == calme["jours"]
+    calme, vif, tout = jn.simuler(series, r, 0), jn.simuler(series, r, 1), jn.simuler(series, r, 2)
+    assert tout["trades"] >= vif["trades"] > calme["trades"] and vif["jours"] == calme["jours"]
     assert vif["trades"] == sum(vif["motifs"].values())            # chaque achat a une sortie
     sortie = []
     assert jn.cmd_rejeu(str(tmp_path), journal=sortie.append) in (0, 1)
@@ -290,7 +314,7 @@ def test_reglages_bornes_et_etat(tmp_path, capsys):
     ch = jn.Chemins(str(tmp_path / "journee"))
     assert jn.cmd_regler(ch, "stop", "50") == 1 and jn.cmd_regler(ch, "inconnu", "1") == 1
     assert jn.cmd_regler(ch, "objectif_jour", "3") == 0 and jn.charger_reglages(ch)["objectif_jour"] == 3.0
-    assert jn.charger_reglages(ch)["non_stop"] == 1 and jn.cmd_regler(ch, "non_stop", "2") == 1
+    assert jn.charger_reglages(ch)["non_stop"] == 2 and jn.cmd_regler(ch, "non_stop", "3") == 1
     assert jn.cmd_regler(ch, "non_stop", "0") == 0 and jn.charger_reglages(ch)["non_stop"] == 0
     assert jn.cmd_etat(ch) == 0
     assert "VIRTUEL" in capsys.readouterr().out

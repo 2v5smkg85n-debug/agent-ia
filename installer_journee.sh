@@ -4,8 +4,8 @@
 # Reversible : bash installer_journee.sh desinstaller
 #
 # Ce que fait ce script, et rien d'autre :
-#   1. journee.service + journee.timer : un passage toutes les 5 minutes (xx:01, xx:06, xx:11...). Le scan de l'heure a
-#      lieu au passage de xx:06 : jamais en meme temps que le module reel (xx:03) ni que le temoin (xx:10).
+#   1. journee.service + journee.timer : un passage toutes les 5 minutes (xx:01, xx:06, xx:11...). Le scan dure au plus
+#      100 secondes : il est fini avant le passage du module reel (xx:03, xx:18, xx:33, xx:48).
 #      Capital fictif, vrais prix Kraken : aucune cle lue, aucun ordre ; journee.py est autonome. Ses fichiers sont dans ~/agent-ia/journee/.
 #   2. lance un premier passage et affiche l'etat.
 # Le module reel, son minuteur, sa cle, le temoin, la veille et le bot de trading papier ne sont ni modifies ni redemarres.
