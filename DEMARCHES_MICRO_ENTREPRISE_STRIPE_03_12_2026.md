@@ -26,29 +26,29 @@ Ce document n'est pas un conseil juridique ou fiscal. Les règles citées vienne
 - [ ] **Description de l'activité.** Proposition : « Service en ligne d'horodatage de documents numériques ». Décris exactement ce qui est vendu ; la même description servira chez Stripe.
 - [ ] **Nature de l'activité.** C'est elle qui fixe le taux de cotisations : 21,2 % pour une prestation de services commerciale, 25,6 % pour une activité libérale non réglementée ([Service Public, régime micro-social](https://entreprendre.service-public.gouv.fr/vosdroits/F37353)). Le classement de ton service n'est pas vérifié : c'est le guichet qui le détermine d'après ta description.
 - [ ] **Date de début d'activité.** Le dépôt se fait au plus tôt un mois avant, au plus tard quinze jours après ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F36746)).
-- [ ] **Rythme des déclarations** : mensuel par défaut, trimestriel sur demande ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23257?lang=en)).
+- [ ] **Rythme des déclarations** : mensuel par défaut, trimestriel sur demande, à choisir dans le mois qui suit le début de l'activité ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23257)).
 - [ ] **Adresse** : ton domicile peut servir d'adresse à l'entreprise (c'est le justificatif de domiciliation demandé à l'étape 1).
 
 Le formulaire propose aussi une option fiscale (versement libératoire de l'impôt). Elle dépend de tes revenus ; je ne l'ai pas étudiée.
 
 ### Étape 3 : déposer
 
-- [ ] Créer un compte sur le [guichet des formalités des entreprises](https://formalites.entreprises.gouv.fr/), puis « Déposer une formalité d'entreprise » et « Créer une entreprise » ([guide Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/files/Guides/Urssaf-creation-activite-Guichet-unique.pdf)).
+- [ ] Créer un compte sur le [guichet des formalités des entreprises](https://formalites.entreprises.gouv.fr/), puis « Déposer une formalité d'entreprise » et « Créer une entreprise » ([guide Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/files/Guides/Urssaf-creation-activite-Guichet-unique.pdf), daté de mars 2023 : les intitulés des boutons ont pu changer).
 - [ ] Remplir, joindre les pièces, signer.
 
-L'immatriculation d'une micro-entreprise est gratuite, sauf pour les agents commerciaux ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23961)). Le numéro Siret arrive en 8 à 15 jours selon l'[Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/accueil/toutes-les-actualites/archives/creer-mon-auto-entreprise--les-e.html), deux semaines en moyenne selon l'[INPI](https://www.inpi.fr/faq/97). Si le dossier est incomplet, tu as 15 jours ouvrables pour envoyer ce qui manque ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F35934)).
+L'immatriculation d'une micro-entreprise est gratuite, sauf pour les agents commerciaux ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23961)). Le numéro Siret arrive en 8 à 15 jours selon l'[Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/accueil/toutes-les-actualites/archives/creer-mon-auto-entreprise--les-e.html), deux semaines en moyenne selon l'[INPI](https://www.inpi.fr/faq/97). Si le dossier est incomplet, le guichet te signale ce qui manque ; le délai pour compléter n'est pas vérifié pour une micro-entreprise.
 
 ### Étape 4 : dans les 60 jours
 
 - [ ] **Aide Acre, si tu y as droit.** Elle réduit les cotisations de 25 % pour les micro-entreprises créées depuis le 1er juillet 2026, et se demande au plus tard le 60e jour après l'ouverture de l'activité ([Service Public](https://entreprendre.service-public.gouv.fr/actualites/A18795)). Elle est réservée à certaines situations : demandeur d'emploi indemnisé, bénéficiaire du RSA, 18 à 25 ans, entre autres ([Service Public, Acre](https://entreprendre.service-public.gouv.fr/vosdroits/F11677)).
 - [ ] **Adresse personnelle.** Tu peux demander que ton adresse ne soit pas diffusée publiquement : seule la commune restera visible ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F2160)). La démarche se fait avec ton numéro Siren sur le [service de l'Insee](https://statut-diffusion-sirene.insee.fr/).
 - [ ] **Compte bancaire dédié.** Pour une activité commerciale, un compte dédié à l'activité est obligatoire dès le départ ; sinon il ne le devient qu'au-delà de 10 000 € de chiffre d'affaires deux années de suite. Ce peut être un simple compte courant distinct de ton compte personnel, pas forcément un compte professionnel ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F35991)). C'est ici qu'une banque en ligne est utile : c'est ce compte que tu donneras à Stripe.
-- [ ] **Espace Urssaf.** Créer ton espace sur autoentrepreneur.urssaf.fr quand tu reçois ton attestation, qui arrive sous quatre à dix semaines ([Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/accueil/une-question/toutes-les-fiches-pratiques/demander-lacre.html?lang=en)).
+- [ ] **Espace Urssaf.** Créer ton espace sur autoentrepreneur.urssaf.fr quand tu reçois ton attestation, qui arrive sous quatre à dix semaines ([Urssaf](https://www.autoentrepreneur.urssaf.fr/portail/accueil/une-question/toutes-les-fiches-pratiques/demander-lacre.html)).
 
 ### Étape 5 : ensuite, chaque mois
 
 - [ ] Déclarer le chiffre d'affaires encaissé sur autoentrepreneur.urssaf.fr. La première déclaration se fait au moins 90 jours après le début d'activité ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/R19133)).
-- [ ] Tenir un livre des recettes, jour par jour ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23266?lang=en)). Le registre du guichet et l'export de Stripe donnent ces lignes.
+- [ ] Tenir un livre des recettes, jour par jour ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F23266)). Le registre du guichet et l'export de Stripe donnent ces lignes.
 - [ ] TVA : tu n'en factures pas tant que ton chiffre d'affaires de services reste sous 37 500 € par an, et tes factures portent la mention « TVA non applicable - article 293 B du CGI » ([impots.gouv.fr](https://www.impots.gouv.fr/professionnel/questions/pour-rester-micro-entrepreneur-quel-montant-de-chiffre-daffaires-ou-de), [ministère de l'Économie](https://www.economie.gouv.fr/entreprises/gerer-sa-micro-entreprise/micro-entreprise-peut-exercer-plusieurs-activites)). À 2 000 € par mois, soit 24 000 € par an, tu restes dessous.
 - [ ] Cotisation foncière : rien l'année de création, et exonération tant que le chiffre d'affaires annuel ne dépasse pas 5 000 € ([impots.gouv.fr](https://www.impots.gouv.fr/professionnel/questions/je-suis-micro-entrepreneur-dois-je-payer-une-cotisation-fonciere-des)).
 - [ ] Plafond du régime : 83 600 € par an pour les services ([Service Public](https://entreprendre.service-public.gouv.fr/actualites/A18813)).
