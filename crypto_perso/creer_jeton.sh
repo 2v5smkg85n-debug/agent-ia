@@ -6,6 +6,9 @@
 #   bash crypto_perso/creer_jeton.sh etat                                    rappelle les jetons deja crees
 #   bash crypto_perso/creer_jeton.sh lien essai|reel SYMBOLE LIEN            inscrit dans le jeton le lien vers sa fiche (logo, description)
 #   bash crypto_perso/creer_jeton.sh envoyer essai|reel SYMBOLE ADRESSE QUANTITE|tout   envoie des jetons vers un autre portefeuille
+#   bash crypto_perso/creer_jeton.sh tamponner essai|reel SYMBOLE FICHIER_OU_LIEN ["Titre"]   tampon de date : depense 1 jeton pour prouver qu'un fichier existait
+#   bash crypto_perso/creer_jeton.sh verifier essai|reel FICHIER_OU_LIEN [REFERENCE]   reverifie un tampon (lecture seule, sans portefeuille)
+#   bash crypto_perso/creer_jeton.sh tampons                                 liste les tampons poses
 #
 # essai = reseau de test de Solana (devnet) : gratuit, sans valeur. reel = reseau principal : coute quelques centimes de SOL.
 # Le jeton est au standard Token-2022 : nom et symbole inscrits dans le jeton, 6 decimales, quantite FIXE (la creation
@@ -150,6 +153,30 @@ envoyer)
     dire "Chez le destinataire : ${RECU:-illisible} $SYMBOLE"
     dire "Reste sur ce portefeuille : ${RESTE:-0} $SYMBOLE et $(solde) SOL"
     ;;
+tamponner)
+    reseau_url
+    SYMBOLE="${3:-}"; SOURCE="${4:-}"; TITRE="${5:-}"
+    JETON=$(jeton_de "$SYMBOLE")
+    [ -n "$JETON" ] || echec "aucun jeton $SYMBOLE cree sur le reseau $reseau (bash crypto_perso/creer_jeton.sh etat)"
+    case "$SOURCE" in
+        https://*) ;;
+        *) [ -f "$SOURCE" ] || echec "fichier introuvable : indiquer un fichier du VPS ou un lien https://" ;;
+    esac
+    preparer
+    exec python3 "$ICI/tampon.py" tamponner --donnees "$DONNEES" --reseau "$reseau" --url "$URL" --config "$CONFIG" --adresse "$ADRESSE" --jeton "$JETON" --symbole "$SYMBOLE" --source "$SOURCE" --titre "$TITRE" --telegram
+    ;;
+verifier)
+    reseau_url
+    SOURCE="${3:-}"; REFERENCE="${4:-}"
+    case "$SOURCE" in
+        https://*) ;;
+        *) [ -f "$SOURCE" ] || echec "fichier introuvable : indiquer un fichier du VPS ou un lien https://" ;;
+    esac
+    exec python3 "$ICI/tampon.py" verifier --donnees "$DONNEES" --reseau "$reseau" --url "$URL" --source "$SOURCE" --signature "$REFERENCE"
+    ;;
+tampons)
+    exec python3 "$ICI/tampon.py" tampons --donnees "$DONNEES"
+    ;;
 etat)
     if [ -s "$REGISTRE" ]; then cat "$REGISTRE"; else dire "Aucun jeton cree pour l'instant."; fi
     ;;
@@ -158,6 +185,9 @@ etat)
     dire "        bash crypto_perso/creer_jeton.sh creer essai|reel \"Nom\" SYMBOLE QUANTITE"
     dire "        bash crypto_perso/creer_jeton.sh lien essai|reel SYMBOLE LIEN"
     dire "        bash crypto_perso/creer_jeton.sh envoyer essai|reel SYMBOLE ADRESSE QUANTITE|tout"
+    dire "        bash crypto_perso/creer_jeton.sh tamponner essai|reel SYMBOLE FICHIER_OU_LIEN [\"Titre\"]"
+    dire "        bash crypto_perso/creer_jeton.sh verifier essai|reel FICHIER_OU_LIEN [REFERENCE]"
+    dire "        bash crypto_perso/creer_jeton.sh tampons"
     dire "        bash crypto_perso/creer_jeton.sh etat"
     exit 1
     ;;
