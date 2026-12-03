@@ -125,10 +125,20 @@ Sur le réseau principal, en lecture seule : la recherche sur le réseau retrouv
 
 Suite de tests du dépôt : 282 réussis (13 nouveaux pour Telegram et la recherche sur le réseau).
 
+## Premier tampon posé depuis Telegram
+
+Le 3 décembre 2026 à 07:07:52 (heure de Paris), sur un fichier de test de 193 octets envoyé au bot depuis l'iPhone, avec le titre « Fichier de test ».
+
+- Le bot a affiché à la réception l'empreinte attendue : le fichier est arrivé intact au VPS, et rien n'a été dépensé avant le mot `tampon`.
+- Empreinte : `5ebf433c622ae2b1704ec26f0c05eedebc2e635df967a350a40181314ba38257`
+- Opération : [voir sur l'explorateur Solana](https://explorer.solana.com/tx/3sH1bGfLjXNeGmi1Vv7TsPs8cW5UY5dP6oet7CvEWgP1bJcjarerBSDfKixNRFgKKkVpcBMJGYCnEGX9fxS2dirX)
+- Relu de façon indépendante sur le réseau principal avec une autre copie du fichier : `TAMPON_VALIDE`, 1 ELI7 détruit, frais de 5 000 lamports. La recherche sur le réseau retrouve aussi ce tampon.
+- Quantité totale du jeton après ce tampon : 20 999 998 ELI7.
+
 ## Ce qui n'est pas vérifié pour Telegram
 
-- Aucun vrai message Telegram n'a traversé le module : le téléchargement réel d'un fichier depuis Telegram et le chat en service sur le VPS n'ont pas pu être testés d'ici. Le premier fichier envoyé au bot sera le vrai test.
-- Le fichier `chat_naturel.py` du VPS est supposé identique à celui du dépôt. La commande d'installation en garde une copie.
+- Les cas de refus (photo normale, fichier trop gros, limite du jour) et la commande `verifier` n'ont été testés que sur le réseau local, pas avec de vrais messages.
+- Un seul type de fichier (texte) a traversé Telegram pour de vrai.
 
 ## Ce qui n'est pas vérifié
 
