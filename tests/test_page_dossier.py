@@ -143,7 +143,7 @@ def test_exemple_embarque_est_le_fichier_deja_tamponne():
 def test_paiement_reel_eteint_par_defaut_et_lien_sur():
     """Sans lien regle, la page reste en paiement simule. Le lien de paiement n'accepte qu'une adresse https simple."""
     noyau, app = _lire("noyau.js"), _lire("app.js")
-    assert "var PAIEMENT = { lien: '', vendeur: '' };" in noyau                      # eteint dans le depot
+    assert "var PAIEMENT = { lien: '', vendeur: '', contact: '' };" in noyau                      # eteint dans le depot
     assert "client_reference_id=" in noyau and "D.lienPaiement(etat.empreinte)" in app
     if not NODE:
         pytest.skip("Node absent")

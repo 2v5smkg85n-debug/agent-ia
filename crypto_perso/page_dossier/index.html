@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Dossier daté — dater un dossier de photos (mode essai)</title>
-  <meta name="description" content="Rassemblez vos photos dans un dossier, obtenez une empreinte, faites-la dater publiquement. Les photos ne quittent pas votre appareil. Page en mode essai : aucun paiement réel.">
+  <title>Dossier daté — dater un dossier de photos</title>
+  <meta name="description" content="Rassemblez vos photos dans un dossier, obtenez son empreinte, faites-la dater publiquement pour 3 €. Les photos ne quittent pas votre appareil. Essai gratuit : aucun paiement n’est encaissé pour l’instant.">
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#f4f1e8">
   <link rel="icon" type="image/png" href="favicon.png">
@@ -26,7 +26,7 @@
         <img src="logo.png" width="40" height="40" alt="">
         <span class="marque__nom">Dossier daté</span>
       </div>
-      <p class="essai" id="bandeau-essai">Mode essai · aucun paiement réel</p>
+      <p class="essai" id="bandeau-essai">Essai gratuit · aucun paiement encaissé</p>
     </div>
   </header>
 
@@ -75,13 +75,13 @@
             <div class="etape__contenu">
               <div class="prix">
                 <p class="prix__ligne"><span>Un dossier daté</span><strong>3 €</strong></p>
-                <p class="prix__note" id="note-prix">Paiement simulé : aucune carte n’est demandée, rien n’est débité.</p>
+                <p class="prix__note" id="note-prix">Le paiement par carte n’est pas encore ouvert. Vous pouvez essayer toute la page : aucune carte n’est demandée, rien n’est débité.</p>
               </div>
               <label class="accord" for="accord">
                 <input type="checkbox" id="accord">
                 <span>Je demande que le service commence tout de suite et j’accepte de perdre mon droit de rétractation une fois le dossier remis.</span>
               </label>
-              <button type="button" class="bouton bouton--plein bouton--fort" id="bouton-payer" disabled>Simuler le paiement de 3 €</button>
+              <button type="button" class="bouton bouton--plein bouton--fort" id="bouton-payer" disabled>Essayer sans payer</button>
               <p class="aide" id="secours-paiement" hidden></p>
             </div>
           </div>
@@ -111,7 +111,7 @@
           <div class="etape__corps">
             <h2 class="etape__titre">Le tampon de date</h2>
             <div class="etape__contenu">
-              <p id="texte-tampon">En mode essai, le tampon n’est pas posé automatiquement. Envoyez le fichier <span class="mono">dossier_eli7.txt</span> à votre bot Telegram avec le mot <span class="mono">tampon</span> en légende, puis revenez ici.</p>
+              <p id="texte-tampon">Tant que le paiement n’est pas ouvert, le tampon de date n’est pas posé automatiquement. Votre dossier et son empreinte sont prêts : gardez-les. Le bouton ci-dessous lit le réseau pour voir si cette empreinte porte déjà un tampon.</p>
               <button type="button" class="bouton bouton--plein" id="bouton-chercher">Chercher le tampon</button>
               <p class="aide" id="suivi-tampon" hidden></p>
               <div class="resultat" id="resultat-creer" aria-live="polite"></div>
@@ -165,11 +165,33 @@
       </div>
       <p class="portee__note">Ce dossier complète l’état des lieux signé par les deux parties. Il ne le remplace pas.</p>
     </section>
+    <section class="portee service" id="service" aria-labelledby="titre-service">
+      <h2 id="titre-service" class="portee__titre">Le service et son prix</h2>
+      <div class="portee__colonnes">
+        <div>
+          <h3 class="sous-titre">Le prix</h3>
+          <p>3 € par dossier daté, jusqu’à 300 fichiers et 2 Go. Paiement unique par carte, sans abonnement. Préparer et contrôler un dossier reste gratuit.</p>
+        </div>
+        <div>
+          <h3 class="sous-titre">Ce que vous recevez</h3>
+          <p>Votre dossier .zip avec la liste de ses fichiers, et un tampon de date public que chacun peut relire sur le réseau Solana. Vous ne recevez ni jeton ni cryptomonnaie.</p>
+        </div>
+        <div>
+          <h3 class="sous-titre">Remboursement</h3>
+          <p>Si le tampon n’a pas pu être posé dans les 24 heures qui suivent le paiement, vous êtes remboursé en totalité sur simple demande par e-mail. Une fois le tampon posé, le service est entièrement exécuté et n’est plus remboursable, sauf erreur de notre part, par exemple un paiement en double.</p>
+        </div>
+        <div>
+          <h3 class="sous-titre">Contact et réclamations</h3>
+          <p>Service proposé par <span class="nom-vendeur">vendeur non renseigné</span>. Une question, une réclamation ou une demande de remboursement : <a id="contact-vendeur">contact non renseigné</a>.</p>
+        </div>
+      </div>
+      <p class="portee__note" id="etat-paiement">Le paiement par carte n’est pas encore ouvert : aucun paiement n’est encaissé pour l’instant.</p>
+    </section>
   </main>
 
   <footer class="pied">
     <div class="pied__dedans">
-      <p id="pied-vendeur">Page d’essai. Aucun service n’est vendu ici et aucun paiement n’est encaissé.</p>
+      <p id="pied-vendeur">Dossier daté, un service proposé par <span class="nom-vendeur">vendeur non renseigné</span>. Aucun paiement n’est encaissé sur cette page pour l’instant.</p>
       <p>Jeton utilisé pour le tampon : Eli (ELI7), réseau Solana. Les fichiers choisis ne sont ni envoyés ni conservés.</p>
     </div>
   </footer>

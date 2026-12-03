@@ -139,7 +139,7 @@
 
   // ------------------------------------------------------------ creer : paiement (simule tant qu'aucun lien n'est regle)
   var REEL = !!D.lienPaiement(new Array(65).join('0')), CLE_ATTENTE = 'dossier-date-attente';
-  var TEXTE_PAYER = REEL ? 'Payer 3 € par carte' : 'Simuler le paiement de 3 €';
+  var TEXTE_PAYER = REEL ? 'Payer 3 € par carte' : 'Essayer sans payer';
   function garder(valeur) {                                  // la liste d'un dossier paye survit a un rechargement de l'onglet
     try { if (valeur) localStorage.setItem(CLE_ATTENTE, JSON.stringify(valeur)); else localStorage.removeItem(CLE_ATTENTE); } catch (e) { /* stockage refuse : on s'en passe */ }
   }
@@ -166,7 +166,13 @@
     fin('Après le paiement, la page cherche le tampon toute seule, toutes les 15 secondes pendant 5 minutes.');
     setTimeout(regard, 15000);
   }
+  (function () {                                           // l'identite du vendeur et son contact, regles dans noyau.js
+    var v = D.PAIEMENT.vendeur, c = D.PAIEMENT.contact, a = $('contact-vendeur');
+    if (v) Array.prototype.forEach.call(document.querySelectorAll('.nom-vendeur'), function (n) { n.textContent = v; });
+    if (c && /^[^\s@<>"']+@[^\s@<>"']+\.[A-Za-z]{2,}$/.test(c)) { a.textContent = c; a.href = 'mailto:' + c; }
+  })();
   if (REEL) {
+    $('etat-paiement').textContent = 'Paiement par carte sur la page sécurisée de Stripe. Le tampon est posé automatiquement après le paiement, en général en moins de deux minutes.';
     $('note-prix').textContent = 'Paiement par carte sur la page sécurisée de Stripe, qui s’ouvre dans un nouvel onglet. Gardez celui-ci ouvert.';
     $('bouton-payer').textContent = TEXTE_PAYER;
     $('bandeau-essai').hidden = true;
@@ -216,7 +222,7 @@
       try { window.open(adresse, '_blank', 'noopener'); } catch (e) { /* le lien de secours reste affiche */ }
       $('bouton-payer').textContent = 'Paiement ouvert dans un nouvel onglet';
       surveiller();
-    } else $('bouton-payer').textContent = 'Paiement simulé — rien n’a été débité';
+    } else $('bouton-payer').textContent = 'Essai fait — rien n’a été débité';
     $('etape-paiement').classList.add('etape--faite');
     $('etape-remise').classList.remove('etape--fermee');
     $('etape-tampon').classList.remove('etape--fermee');
@@ -266,7 +272,7 @@
   });
   $('bouton-partager').addEventListener('click', function () {
     navigator.share({ files: [fichierListe()], title: NOM_LISTE, text: 'tampon' }).then(function () {
-      montrer($('message-remise'), 'Liste partagée. Dans Telegram, la légende doit commencer par le mot tampon.');
+      montrer($('message-remise'), 'Liste partagée. C’est ce fichier qui reçoit le tampon.');
     }).catch(function (e) {
       if (e && e.name === 'AbortError') return;
       montrer($('message-remise'), 'Le partage n’est pas possible ici. Téléchargez la liste, puis envoyez-la depuis l’application Fichiers.');

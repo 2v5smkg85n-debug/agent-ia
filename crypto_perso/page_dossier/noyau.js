@@ -14,7 +14,8 @@
   };
   // lien : l'adresse du lien de paiement par carte. Vide = paiement simule, rien n'est debite.
   // vendeur : la ligne d'identite obligatoire du vendeur (nom, numero SIRET, contact, mediateur), affichee en pied de page.
-  var PAIEMENT = { lien: '', vendeur: '' };
+  // contact : l'adresse e-mail affichee aux clients (questions, reclamations, remboursements).
+  var PAIEMENT = { lien: '', vendeur: '', contact: '' };
   var LIMITES = { fichiers: 300, total: 2 * 1024 * 1024 * 1024, morceau: 4 * 1024 * 1024, pages: 5 };
   var ENTETE = 'ELI7-DOSSIER:1';
 
