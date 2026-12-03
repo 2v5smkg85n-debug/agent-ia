@@ -102,7 +102,7 @@ Ensuite l'allumage tient en trois réglages : la clé Stripe et `GUICHET_ACTIF=o
 
 Vérifié ici :
 
-- 309 tests automatiques passent, dont 19 pour le guichet (faux Stripe, faux tampon) : un paiement = un tampon, jamais deux ; refus, essai, plafond, pannes, double paiement.
+- 309 tests automatiques passent, dont 18 pour le guichet (faux Stripe, faux tampon) : un paiement = un tampon, jamais deux ; refus, essai, plafond, pannes, double paiement.
 - La page a été essayée dans un navigateur de test, en mode simulé et en mode réel avec un faux lien : onglet de paiement ouvert avec la bonne empreinte, tampon trouvé automatiquement, liste rendue après rechargement.
 
 Non vérifié :
