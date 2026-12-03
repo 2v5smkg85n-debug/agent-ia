@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dossier daté — dater un dossier de photos (mode essai)</title>
+  <meta name="description" content="Rassemblez vos photos dans un dossier, obtenez une empreinte, faites-la dater publiquement. Les photos ne quittent pas votre appareil. Page en mode essai : aucun paiement réel.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f4f1e8">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="preconnect" href="https://api.fontshare.com">
+  <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=zodiak@700&display=swap">
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="noyau.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="evitement" href="#contenu">Aller au contenu</a>
+
+  <header class="tete">
+    <div class="tete__dedans">
+      <div class="marque">
+        <img src="logo.png" width="40" height="40" alt="">
+        <span class="marque__nom">Dossier daté</span>
+      </div>
+      <p class="essai">Mode essai · aucun paiement réel</p>
+    </div>
+  </header>
+
+  <main id="contenu" class="page">
+    <section class="accueil" aria-labelledby="titre-page">
+      <h1 id="titre-page">Dater un dossier de photos</h1>
+      <p class="accueil__texte">Vos photos restent sur votre appareil. La page calcule leur empreinte, les rassemble dans un dossier, et c’est l’empreinte du dossier qui reçoit un tampon de date public.</p>
+    </section>
+
+    <div class="onglets" role="tablist" aria-label="Que voulez-vous faire ?">
+      <button type="button" class="onglet" role="tab" id="onglet-creer" aria-controls="volet-creer" aria-selected="true">Créer un dossier</button>
+      <button type="button" class="onglet" role="tab" id="onglet-verifier" aria-controls="volet-verifier" aria-selected="false" tabindex="-1">Vérifier un dossier</button>
+    </div>
+    <section id="volet-creer" class="volet" role="tabpanel" aria-labelledby="onglet-creer" tabindex="0">
+      <ol class="etapes" role="list">
+
+        <li class="etape" id="etape-fichiers">
+          <span class="etape__numero" aria-hidden="true">1</span>
+          <div class="etape__corps">
+            <h2 class="etape__titre">Les fichiers</h2>
+            <div class="champ">
+              <label for="titre-dossier">Titre du dossier</label>
+              <input type="text" id="titre-dossier" maxlength="120" autocomplete="off" placeholder="État des lieux, 12 rue des Lilas">
+            </div>
+            <div class="champ">
+              <label class="bouton bouton--plein depot" for="choix-fichiers">
+                <span id="libelle-choix">Choisir les photos</span>
+              </label>
+              <input class="sr-only" type="file" id="choix-fichiers" multiple aria-describedby="aide-choix">
+              <p class="aide" id="aide-choix">Photos, PDF ou tout autre fichier. 300 fichiers et 2 Go au plus. Rien n’est envoyé : le calcul se fait sur votre appareil.</p>
+            </div>
+            <div class="progression" id="progression-creer" hidden>
+              <div class="progression__barre"><span id="barre-creer"></span></div>
+              <p class="progression__texte" id="texte-progression-creer" role="status" aria-live="polite"></p>
+            </div>
+            <p class="message" id="message-creer" role="alert" hidden></p>
+            <ul class="fichiers" id="liste-fichiers" role="list" aria-label="Fichiers du dossier"></ul>
+            <p class="bilan" id="bilan-fichiers" hidden></p>
+          </div>
+        </li>
+
+        <li class="etape etape--fermee" id="etape-paiement">
+          <span class="etape__numero" aria-hidden="true">2</span>
+          <div class="etape__corps">
+            <h2 class="etape__titre">Le paiement</h2>
+            <div class="etape__contenu">
+              <div class="prix">
+                <p class="prix__ligne"><span>Un dossier daté</span><strong>3 €</strong></p>
+                <p class="prix__note">Paiement simulé : aucune carte n’est demandée, rien n’est débité.</p>
+              </div>
+              <label class="accord" for="accord">
+                <input type="checkbox" id="accord">
+                <span>Je demande que le service commence tout de suite et j’accepte de perdre mon droit de rétractation une fois le dossier remis.</span>
+              </label>
+              <button type="button" class="bouton bouton--plein bouton--fort" id="bouton-payer" disabled>Simuler le paiement de 3 €</button>
+            </div>
+          </div>
+        </li>
+
+        <li class="etape etape--fermee" id="etape-remise">
+          <span class="etape__numero" aria-hidden="true">3</span>
+          <div class="etape__corps">
+            <h2 class="etape__titre">Votre dossier</h2>
+            <div class="etape__contenu">
+              <p class="libelle">Empreinte du dossier</p>
+              <p class="empreinte" id="empreinte-dossier" tabindex="0"></p>
+              <p class="aide" id="resume-dossier"></p>
+              <div class="actions">
+                <button type="button" class="bouton bouton--plein bouton--fort" id="bouton-archive">Télécharger le dossier (.zip)</button>
+                <button type="button" class="bouton bouton--plein" id="bouton-liste">Télécharger la liste seule (.txt)</button>
+                <button type="button" class="bouton bouton--plein" id="bouton-partager" hidden>Partager la liste</button>
+              </div>
+              <p class="message message--info" id="message-remise" role="status" hidden></p>
+              <p class="aide">Le dossier .zip contient vos fichiers tels qu’ils ont été choisis, plus la liste <span class="mono">dossier_eli7.txt</span>. Gardez-le sans rien modifier : ce sont ces copies-là qui correspondent à l’empreinte.</p>
+            </div>
+          </div>
+        </li>
+
+        <li class="etape etape--fermee" id="etape-tampon">
+          <span class="etape__numero" aria-hidden="true">4</span>
+          <div class="etape__corps">
+            <h2 class="etape__titre">Le tampon de date</h2>
+            <div class="etape__contenu">
+              <p>En mode essai, le tampon n’est pas posé automatiquement. Envoyez le fichier <span class="mono">dossier_eli7.txt</span> à votre bot Telegram avec le mot <span class="mono">tampon</span> en légende, puis revenez ici.</p>
+              <button type="button" class="bouton bouton--plein" id="bouton-chercher">Chercher le tampon</button>
+              <div class="resultat" id="resultat-creer" aria-live="polite"></div>
+              <button type="button" class="lien-bouton" id="bouton-recommencer">Préparer un autre dossier</button>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </section>
+    <section id="volet-verifier" class="volet" role="tabpanel" aria-labelledby="onglet-verifier" tabindex="0" hidden>
+      <div class="verifier">
+        <h2 class="etape__titre">Contrôler un dossier</h2>
+        <p>Choisissez le dossier .zip. Ou bien la liste <span class="mono">dossier_eli7.txt</span> avec les fichiers. La page recalcule chaque empreinte, puis lit la date du tampon sur le réseau.</p>
+        <div class="champ">
+          <label class="bouton bouton--plein bouton--fort depot" for="choix-verifier">Choisir le dossier à contrôler</label>
+          <input class="sr-only" type="file" id="choix-verifier" multiple>
+        </div>
+        <button type="button" class="lien-bouton" id="bouton-exemple">Essayer avec un fichier déjà tamponné</button>
+        <div class="progression" id="progression-verifier" hidden>
+          <div class="progression__barre"><span id="barre-verifier"></span></div>
+          <p class="progression__texte" id="texte-progression-verifier" role="status" aria-live="polite"></p>
+        </div>
+        <p class="message" id="message-verifier" role="alert" hidden></p>
+        <div class="resultat" id="resultat-verifier" aria-live="polite"></div>
+        <div id="detail-verifier" hidden>
+          <h3 class="sous-titre" id="titre-detail"></h3>
+          <p class="bilan" id="bilan-verifier"></p>
+          <ul class="fichiers" id="liste-verifier" role="list" aria-label="Résultat fichier par fichier"></ul>
+        </div>
+      </div>
+    </section>
+    <section class="portee" aria-labelledby="titre-portee">
+      <h2 id="titre-portee" class="portee__titre">Ce que vaut ce tampon</h2>
+      <div class="portee__colonnes">
+        <div>
+          <h3 class="sous-titre">Ce qu’il établit</h3>
+          <ul class="points">
+            <li>Le dossier, avec exactement ces fichiers, existait au plus tard à la date du tampon.</li>
+            <li>Aucun fichier n’a changé depuis : un seul octet modifié et l’empreinte ne correspond plus.</li>
+            <li>La date vient du réseau Solana, pas de l’horloge de votre téléphone. Chacun peut la relire sans passer par ce service.</li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="sous-titre">Ce qu’il n’établit pas</h3>
+          <ul class="points points--non">
+            <li>Qui a pris les photos, ni à quel endroit.</li>
+            <li>Que les photos n’ont pas été retouchées avant le tampon.</li>
+            <li>Ce n’est ni un horodatage qualifié au sens du règlement européen eIDAS, ni un constat de commissaire de justice. Un juge reste libre de son appréciation.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="portee__note">Ce dossier complète l’état des lieux signé par les deux parties. Il ne le remplace pas.</p>
+    </section>
+  </main>
+
+  <footer class="pied">
+    <div class="pied__dedans">
+      <p>Page d’essai. Aucun service n’est vendu ici et aucun paiement n’est encaissé.</p>
+      <p>Jeton utilisé pour le tampon : Eli (ELI7), réseau Solana. Les fichiers choisis ne sont ni envoyés ni conservés.</p>
+    </div>
+  </footer>
+</body>
+</html>
