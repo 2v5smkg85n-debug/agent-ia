@@ -4,6 +4,8 @@
 #   bash crypto_perso/creer_jeton.sh adresse essai|reel                      prepare les outils et le portefeuille, donne l'adresse a alimenter
 #   bash crypto_perso/creer_jeton.sh creer essai|reel "Nom" SYMBOLE QUANTITE [LIEN]   cree le jeton
 #   bash crypto_perso/creer_jeton.sh etat                                    rappelle les jetons deja crees
+#   bash crypto_perso/creer_jeton.sh lien essai|reel SYMBOLE LIEN            inscrit dans le jeton le lien vers sa fiche (logo, description)
+#   bash crypto_perso/creer_jeton.sh envoyer essai|reel SYMBOLE ADRESSE QUANTITE|tout   envoie des jetons vers un autre portefeuille
 #
 # essai = reseau de test de Solana (devnet) : gratuit, sans valeur. reel = reseau principal : coute quelques centimes de SOL.
 # Le jeton est au standard Token-2022 : nom et symbole inscrits dans le jeton, 6 decimales, quantite FIXE (la creation
@@ -50,6 +52,8 @@ preparer() {
     solana config set --config "$CONFIG" --url "$URL" --keypair "$CLE" >/dev/null 2>&1 || echec "reglage du reseau impossible"
     ADRESSE=$(solana address --config "$CONFIG") || echec "adresse illisible"
 }
+
+jeton_de() { grep "\"reseau\": \"$reseau\", \"symbole\": \"$1\"" "$REGISTRE" 2>/dev/null | tail -1 | sed -n 's/.*"jeton": "\([^"]*\)".*/\1/p'; }
 
 solde() { solana balance --config "$CONFIG" 2>/dev/null | awk '{print $1}'; }
 
@@ -108,12 +112,52 @@ creer)
     dire "Le voir : https://explorer.solana.com/address/$JETON$GRAPPE"
     dire "Solde restant : $(solde) SOL"
     ;;
+lien)
+    reseau_url
+    SYMBOLE="${3:-}"; LIEN="${4:-}"
+    JETON=$(jeton_de "$SYMBOLE")
+    [ -n "$JETON" ] || echec "aucun jeton $SYMBOLE cree sur le reseau $reseau (bash crypto_perso/creer_jeton.sh etat)"
+    printf '%s' "$LIEN" | grep -Eq '^https://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{4,190}$' || echec "le lien doit commencer par https:// et faire moins de 200 caracteres"
+    preparer
+    spl-token --config "$CONFIG" --program-2022 update-metadata "$JETON" uri "$LIEN" >/dev/null 2>"$DONNEES/erreur.log" || echec "lien refuse : $(tail -1 "$DONNEES/erreur.log")"
+    dire "LIEN_INSCRIT  $SYMBOLE  reseau $reseau"
+    dire "Fiche : $LIEN"
+    dire "Le voir : https://explorer.solana.com/address/$JETON$GRAPPE"
+    dire "Solde restant : $(solde) SOL"
+    ;;
+envoyer)
+    reseau_url
+    SYMBOLE="${3:-}"; DEST="${4:-}"; QUANTITE="${5:-}"
+    JETON=$(jeton_de "$SYMBOLE")
+    [ -n "$JETON" ] || echec "aucun jeton $SYMBOLE cree sur le reseau $reseau (bash crypto_perso/creer_jeton.sh etat)"
+    printf '%s' "$DEST" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$' || echec "l'adresse du destinataire n'a pas la forme d'une adresse Solana"
+    [ "$DEST" != "$JETON" ] || echec "c'est l'adresse du jeton, pas celle d'un portefeuille"
+    if [ "$QUANTITE" = "tout" ]; then MONTANT="ALL"; else
+        printf '%s' "$QUANTITE" | grep -Eq '^[1-9][0-9]{0,12}$' || echec "la quantite doit etre un nombre entier, ou le mot tout"
+        MONTANT="$QUANTITE"
+    fi
+    preparer
+    [ "$DEST" != "$ADRESSE" ] || echec "c'est deja l'adresse de ce portefeuille"
+    S=$(solde)
+    awk -v s="${S:-0}" 'BEGIN {exit !(s + 0 >= 0.004)}' || echec "il faut au moins 0,004 SOL sur ce portefeuille pour ouvrir le compte du destinataire (solde : ${S:-?})"
+    AVOIR=$(spl-token --config "$CONFIG" --program-2022 balance "$JETON" 2>/dev/null)
+    awk -v a="${AVOIR:-0}" 'BEGIN {exit !(a + 0 > 0)}' || echec "ce portefeuille n'a plus de $SYMBOLE a envoyer"
+    dire "Envoi de $QUANTITE $SYMBOLE vers $DEST"
+    spl-token --config "$CONFIG" --program-2022 transfer "$JETON" "$MONTANT" "$DEST" --fund-recipient --allow-unfunded-recipient >/dev/null 2>"$DONNEES/erreur.log" || echec "envoi refuse : $(tail -1 "$DONNEES/erreur.log")"
+    RESTE=$(spl-token --config "$CONFIG" --program-2022 balance "$JETON" 2>/dev/null)
+    RECU=$(spl-token --config "$CONFIG" --program-2022 balance "$JETON" --owner "$DEST" 2>/dev/null)
+    dire "ENVOI_FAIT  $SYMBOLE  reseau $reseau"
+    dire "Chez le destinataire : ${RECU:-illisible} $SYMBOLE"
+    dire "Reste sur ce portefeuille : ${RESTE:-0} $SYMBOLE et $(solde) SOL"
+    ;;
 etat)
     if [ -s "$REGISTRE" ]; then cat "$REGISTRE"; else dire "Aucun jeton cree pour l'instant."; fi
     ;;
 *)
     dire "Usage : bash crypto_perso/creer_jeton.sh adresse essai|reel"
     dire "        bash crypto_perso/creer_jeton.sh creer essai|reel \"Nom\" SYMBOLE QUANTITE"
+    dire "        bash crypto_perso/creer_jeton.sh lien essai|reel SYMBOLE LIEN"
+    dire "        bash crypto_perso/creer_jeton.sh envoyer essai|reel SYMBOLE ADRESSE QUANTITE|tout"
     dire "        bash crypto_perso/creer_jeton.sh etat"
     exit 1
     ;;

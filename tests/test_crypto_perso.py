@@ -21,6 +21,8 @@ def test_syntaxe_et_refus_avant_toute_installation(tmp_path):
                       (("creer", "reel", "Nom", "abc", "10"), "symbole"),
                       (("creer", "reel", "Nom", "ABC", "1.5"), "quantite"),
                       (("creer", "reel", "Nom", "ABC", "0"), "quantite"),
+                      (("lien", "reel", "ABC", "https://exemple.fr/a.json"), "aucun jeton"),
+                      (("envoyer", "reel", "ABC", "x", "10"), "aucun jeton"),
                       (("adresse",), "reseau"), ((), "Usage")):
         code, sortie = lancer(tmp_path, *args)
         assert code == 1 and mot in sortie, (args, sortie)
@@ -35,3 +37,12 @@ def test_la_cle_n_est_jamais_affichee_ni_publiee():
         assert interdit not in source
     assert "authorize \"$JETON\" mint --disable" in source and "--enable-freeze" not in source
     assert "crypto_perso/donnees/" in open(os.path.join(RACINE, ".gitignore"), encoding="utf-8").read()
+
+
+def test_fiche_du_jeton_eli7():
+    import json
+    fiche = json.load(open(os.path.join(RACINE, "crypto_perso", "jetons", "ELI7.json"), encoding="utf-8"))
+    assert fiche["name"] == "Eli" and fiche["symbol"] == "ELI7" and fiche["image"].endswith("/crypto_perso/jetons/ELI7.png")
+    assert os.path.getsize(os.path.join(RACINE, "crypto_perso", "jetons", "ELI7.png")) < 200_000
+    source = open(SCRIPT, encoding="utf-8").read()
+    assert "--fund-recipient" in source and "update-metadata" in source
