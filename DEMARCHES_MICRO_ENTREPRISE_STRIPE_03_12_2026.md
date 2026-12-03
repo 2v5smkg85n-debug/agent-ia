@@ -68,10 +68,12 @@ Ces éléments sont exigés à la fois par la loi et par Stripe. Je les intègre
 
 ### Étape 1 : créer le compte et essayer sans argent
 
-- [ ] Créer le compte. Tu arrives d'abord dans un environnement de test, où seuls des paiements simulés par carte de test sont possibles ([Stripe](https://docs.stripe.com/testing-use-cases?locale=fr-FR)). Tu peux donc essayer toute la chaîne avant même d'avoir ton Siret.
-- [ ] Créer le lien de paiement : page « Liens de paiement », « Nouveau », ajouter le produit « Dossier daté » à 3 €, « Créer un lien » ([Stripe](https://docs.stripe.com/payment-links/create?locale=fr-FR)).
-- [ ] Créer une clé restreinte : droit de lecture sur les sessions de paiement (Checkout Sessions), aucun autre droit ([Stripe, clés limitées](https://docs.stripe.com/keys/restricted-api-keys?locale=fr-FR), [référence des autorisations](https://docs.stripe.com/keys/permissions-reference?locale=fr-FR)). Avec cette clé, le guichet peut lire les paiements mais ne peut ni en créer ni déplacer d'argent.
-- [ ] Faire un paiement d'essai avec la carte de test 4242 4242 4242 4242 ([Stripe](https://docs.stripe.com/testing?locale=fr-FR)). Le guichet doit t'écrire sur Telegram « paiement d'essai reconnu », sans dépenser d'ELI7.
+- [x] Créer le compte. Tu arrives d'abord dans un environnement de test, où seuls des paiements simulés par carte de test sont possibles ([Stripe](https://docs.stripe.com/testing-use-cases?locale=fr-FR)). Tu peux donc essayer toute la chaîne avant même d'avoir ton Siret.
+- [x] Créer le lien de paiement : page « Liens de paiement », « Nouveau », ajouter le produit « Dossier daté » à 3 €, « Créer un lien » ([Stripe](https://docs.stripe.com/payment-links/create?locale=fr-FR)).
+- [x] Créer une clé restreinte : droit de lecture sur les sessions de paiement (Checkout Sessions), aucun autre droit ([Stripe, clés limitées](https://docs.stripe.com/keys/restricted-api-keys?locale=fr-FR), [référence des autorisations](https://docs.stripe.com/keys/permissions-reference?locale=fr-FR)). Avec cette clé, le guichet peut lire les paiements mais ne peut ni en créer ni déplacer d'argent.
+- [x] Faire un paiement d'essai avec la carte de test 4242 4242 4242 4242 ([Stripe](https://docs.stripe.com/testing?locale=fr-FR)). Le guichet doit t'écrire sur Telegram « paiement d'essai reconnu », sans dépenser d'ELI7.
+
+**Essai réussi le 3 décembre à 22 h 20.** Paiement de 3,00 € par carte de test sur le lien d'essai, page Stripe au nom « ELI7 DOSSIER DATE » ; le guichet du VPS, allumé avec une clé restreinte d'essai (lecture des sessions de paiement), a écrit sur Telegram « paiement d'essai reconnu (3,00 €). Rien n'est dépensé, aucun tampon posé ». Ce qui n'est pas encore prouvé : la pose d'un vrai tampon après un paiement, le passage de la page publique vers le lien, et tout le mode réel. Attention : l'application mobile Stripe ne montre que le mode réel ([Stripe](https://support.stripe.com/questions/stripe-dashboard-mobile-app-on-iphone-and-android?locale=fr-FR)) ; les essais se font dans Safari, bandeau « Environnement de test » affiché.
 
 ### Étape 2 : activer pour de vrais paiements
 
