@@ -81,6 +81,8 @@ Ces éléments sont exigés à la fois par la loi et par Stripe. Je les intègre
 
 Frais : 1,5 % + 0,25 € par paiement avec une carte européenne standard, sans frais d'ouverture ni frais mensuels ([tarifs Stripe](https://stripe.com/fr/pricing)).
 
+**TVA sur les frais de Stripe (ajout du 3 décembre au soir).** Stripe facture ses frais depuis l'Irlande, sans TVA, et te laisse la déclarer toi-même en France ([Stripe](https://support.stripe.com/questions/stripe-en-france?locale=fr-FR)). Un micro-entrepreneur qui achète une prestation de services à une entreprise d'un autre pays de l'Union européenne doit, quel que soit le montant, demander un numéro de TVA intracommunautaire à son service des impôts des entreprises, puis déclarer et verser en France la TVA sur ces achats ([impots.gouv.fr](https://www.impots.gouv.fr/professionnel/questions/je-suis-micro-entrepreneur-ou-la-tete-dune-micro-entreprise-ai-je-des)). La demande est gratuite et se fait depuis la messagerie de l'espace professionnel, une fois le Siret reçu ([impots.gouv.fr](https://www.impots.gouv.fr/professionnel/questions/lattribution-dun-numero-de-tva-intracommunautaire-est-elle-payante)). Cela ne change rien pour tes clients : tu restes en franchise et tu ne leur factures pas de TVA. C'est en revanche une déclaration en plus et un petit coût, calculé sur les frais de Stripe et non sur tes ventes. Le formulaire Stripe demande ce numéro et indique qu'il est indispensable pour certains moyens de paiement comme les cartes : à laisser vide tant que tu ne l'as pas, sans rien inventer. La marche exacte de cette déclaration n'est pas vérifiée : à confirmer auprès de ton service des impôts.
+
 Point d'attention pour plus tard : la vente de crédits prépayés tenus par le vendeur peut être soumise à des limites chez Stripe (même liste que plus haut). Cela concerne l'idée du carnet de 10 tampons, pas le dossier à l'unité.
 
 ## Partie 4 — Le branchement
@@ -115,6 +117,7 @@ Le service relit ses réglages tout seul, en une minute au plus. Ces trois comma
 |---|---|
 | Immatriculation | Gratuite |
 | Compte Stripe | Aucun frais fixe ; 1,5 % + 0,25 € par paiement |
+| TVA sur les frais de Stripe | À ta charge, calculée sur les frais et non sur les ventes |
 | Médiateur de la consommation | Payant, tarif à demander |
 | Compte bancaire dédié | Selon la banque choisie, non vérifié |
 | Adresse de domiciliation autre que ton domicile | Facultatif, payant, non vérifié |
@@ -126,7 +129,7 @@ Le service relit ses réglages tout seul, en une minute au plus. Ces trois comma
 2. Vérifier ta situation personnelle et ton droit à l'Acre.
 3. Créer l'identité numérique et réunir les pièces.
 4. Déposer l'immatriculation. Pendant l'attente du Siret : créer le compte Stripe en test, essayer le guichet avec une carte de test, demander les tarifs des médiateurs.
-5. À réception du Siret : Acre, adresse non diffusée, compte dédié, médiateur.
+5. À réception du Siret : Acre, adresse non diffusée, compte dédié, médiateur, demande du numéro de TVA intracommunautaire.
 6. Compléter la page (mentions, conditions de vente, médiateur) et la publier.
 7. Activer Stripe, refaire lien et clé en mode réel, allumer le guichet.
 8. Faire toi-même un premier achat réel à 3 € pour contrôler toute la chaîne.
