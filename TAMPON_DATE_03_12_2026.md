@@ -53,10 +53,19 @@ Sur le réseau principal, en lecture seule uniquement : le portefeuille du VPS d
 
 Suite de tests du dépôt : 269 réussis (5 nouveaux pour le tampon).
 
+## Premier tampon réel
+
+Posé depuis le VPS le 3 décembre 2026 à 06:37:00 (heure de Paris), sur le logo `ELI7.png`.
+
+- Empreinte : `d0c55e1a21b980e22f963b2b1648df429dea37322893f7deaac16886ac04ba6d`
+- Opération : [voir sur l'explorateur Solana](https://explorer.solana.com/tx/ULdsykpxYWtGpcSXw5FqDs8YBp5SCVnGS3k1mL6j5WSRJuZ5tqym2pyrh4Ux3pePacB17sQkBtY6wmYAucuXkMe)
+- Relu de façon indépendante sur le réseau principal, depuis une autre machine et sans le registre du VPS : `TAMPON_VALIDE`, texte inscrit conforme, 1 ELI7 détruit, frais de 5 000 lamports.
+- Quantité totale du jeton après le tampon : 20 999 999 ELI7.
+
 ## Ce qui n'est pas vérifié
 
-- Aucun tampon n'a encore été posé sur le réseau principal ni sur le réseau d'essai public. Le premier tampon réel sera le vrai test.
-- La version de l'outil `spl-token` installée sur le VPS est supposée identique à celle utilisée ici (5.7.1).
+- Un seul tampon réel a été posé. Le comportement quand le réseau public est lent ou limite les requêtes n'a pas été observé en conditions réelles.
+- Le tampon d'un lien https n'a été testé que sur le réseau local.
 - Si le réseau met trop longtemps à répondre au moment de la dépense, la commande peut s'arrêter alors que le jeton est parti. Dans ce cas, ne pas relancer tout de suite : regarder d'abord le portefeuille sur l'explorateur.
 - Il n'existe pas de jeton ELI7 sur le réseau d'essai public. Un essai gratuit demanderait d'y créer un jeton et d'obtenir des SOL d'essai.
 
