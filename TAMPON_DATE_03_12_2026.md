@@ -28,6 +28,50 @@ cd ~/agent-ia && bash crypto_perso/creer_jeton.sh tampons; echo fin
 
 Pour vérifier un fichier tamponné ailleurs, ajouter la référence du certificat à la fin de la commande `verifier`.
 
+## Par Telegram
+
+Depuis l'iPhone, sans taper de commande : on envoie un fichier au bot, il répond avec le certificat.
+
+| Tu envoies | Le bot fait |
+| --- | --- |
+| Un fichier sans légende | Il le range, affiche son empreinte et attend. Rien n'est dépensé. |
+| `tampon` (ou `tampon Mon titre`) en réponse, ou en légende du fichier | Il pose le tampon : 1 ELI7 détruit, certificat renvoyé. |
+| `verifier` en réponse, ou en légende | Il cherche le tampon du fichier. Rien n'est dépensé. |
+| `verifier` suivi d'une référence | Il vérifie le fichier contre cette opération précise. |
+| `tampons` | Il liste les tampons posés. |
+| Un fichier déjà tamponné | Il répond directement avec la date du tampon. |
+
+Règles de sécurité :
+
+- Rien n'est dépensé sans le mot `tampon`.
+- Seul un fichier est accepté. Une photo envoyée normalement est recompressée par Telegram : son empreinte ne serait plus celle de l'original. Sur iPhone : trombone, puis Fichier, puis Photo ou vidéo ([TinyFile](https://tinyfile.bot/fr/does-telegram-compress-video)).
+- 20 Mo au plus par fichier : c'est la limite de téléchargement des bots Telegram ([Telegram Bot API](https://core.telegram.org/bots/api)). Au-delà, passer par la commande avec un lien https.
+- 10 tampons au plus par 24 heures (réglable avec `TAMPON_MAX_JOUR`).
+- Seuls les messages de ton propre salon Telegram sont traités, comme pour le reste du chat.
+- Un fichier reçu attend ta décision une heure, puis il est oublié.
+- Les fichiers reçus sont gardés tels quels dans `crypto_perso/donnees/recus/`, hors du dépôt public.
+- Si le module casse, le chat continue comme avant : les autres messages ne passent jamais par lui.
+
+## Jamais deux dépenses pour un fichier
+
+Avant de dépenser, la commande cherche maintenant le tampon directement sur le réseau, dans les 1 000 dernières opérations du compte. Si le registre du VPS est perdu, ou si une dépense est partie sans que la réponse revienne, le tampon est retrouvé et rien n'est payé une seconde fois.
+
+Limite : au-delà de 1 000 opérations plus récentes sur le compte, seul le registre du VPS protège encore.
+
+## Installer la réception Telegram
+
+Une commande : elle télécharge les fichiers, vérifie qu'ils se compilent, garde une copie de l'ancien chat, puis redémarre le chat.
+
+```
+rm -rf /tmp/maj && mkdir -p /tmp/maj && curl -sL https://github.com/2v5smkg85n-debug/agent-ia/archive/refs/heads/main.tar.gz | tar xz -C /tmp/maj --strip-components=1 agent-ia-main/chat_naturel.py agent-ia-main/crypto_perso/creer_jeton.sh agent-ia-main/crypto_perso/tampon.py agent-ia-main/crypto_perso/tampon_telegram.py && grep -q "_tampon_telegram.traiter" /tmp/maj/chat_naturel.py && python3 -m py_compile /tmp/maj/chat_naturel.py /tmp/maj/crypto_perso/tampon.py /tmp/maj/crypto_perso/tampon_telegram.py && cd ~/agent-ia && cp chat_naturel.py chat_naturel.py.avant_tampon && cp /tmp/maj/chat_naturel.py . && cp /tmp/maj/crypto_perso/creer_jeton.sh /tmp/maj/crypto_perso/tampon.py /tmp/maj/crypto_perso/tampon_telegram.py crypto_perso/ && sudo systemctl restart chat_naturel && sleep 4 && systemctl is-active chat_naturel && echo TAMPON_TELEGRAM_INSTALLE; echo fin
+```
+
+Revenir en arrière :
+
+```
+cd ~/agent-ia && cp chat_naturel.py.avant_tampon chat_naturel.py && sudo systemctl restart chat_naturel && sleep 4 && systemctl is-active chat_naturel; echo fin
+```
+
 ## Ce que coûte un tampon
 
 - 1 ELI7 détruit définitivement, sur 21 000 000. C'est irréversible : la quantité totale du jeton baisse d'une unité à chaque tampon.
@@ -62,11 +106,35 @@ Posé depuis le VPS le 3 décembre 2026 à 06:37:00 (heure de Paris), sur le log
 - Relu de façon indépendante sur le réseau principal, depuis une autre machine et sans le registre du VPS : `TAMPON_VALIDE`, texte inscrit conforme, 1 ELI7 détruit, frais de 5 000 lamports.
 - Quantité totale du jeton après le tampon : 20 999 999 ELI7.
 
+## Ce qui est vérifié pour Telegram
+
+Sur un réseau Solana local, avec de faux messages Telegram passés au module :
+
+| Cas | Résultat |
+| --- | --- |
+| Fichier sans légende | Reçu, rien dépensé |
+| Réponse `tampon Mon dessin` | 1 jeton dépensé, certificat avec le titre |
+| Même fichier renvoyé | Tampon reconnu, rien dépensé |
+| Registre effacé puis `tampon` sur le même fichier | Tampon retrouvé sur le réseau, rien dépensé |
+| Deux tampons demandés en même temps | Posés l'un après l'autre, 2 jetons |
+| Photo avec la légende `tampon` | Refus avec l'explication |
+| Photo sans légende, `status`, « vérifie les services » | Laissés au chat, comme avant |
+| Fichier annoncé à 30 Mo, fichier vide, limite du jour atteinte | Refus sans dépense |
+
+Sur le réseau principal, en lecture seule : la recherche sur le réseau retrouve bien le tampon du logo.
+
+Suite de tests du dépôt : 282 réussis (13 nouveaux pour Telegram et la recherche sur le réseau).
+
+## Ce qui n'est pas vérifié pour Telegram
+
+- Aucun vrai message Telegram n'a traversé le module : le téléchargement réel d'un fichier depuis Telegram et le chat en service sur le VPS n'ont pas pu être testés d'ici. Le premier fichier envoyé au bot sera le vrai test.
+- Le fichier `chat_naturel.py` du VPS est supposé identique à celui du dépôt. La commande d'installation en garde une copie.
+
 ## Ce qui n'est pas vérifié
 
 - Un seul tampon réel a été posé. Le comportement quand le réseau public est lent ou limite les requêtes n'a pas été observé en conditions réelles.
 - Le tampon d'un lien https n'a été testé que sur le réseau local.
-- Si le réseau met trop longtemps à répondre au moment de la dépense, la commande peut s'arrêter alors que le jeton est parti. Dans ce cas, ne pas relancer tout de suite : regarder d'abord le portefeuille sur l'explorateur.
+- Si le réseau met trop longtemps à répondre au moment de la dépense, la commande regarde elle-même si le tampon est passé. En cas de doute, attendre deux minutes avant de recommencer : un tampon déjà inscrit est alors retrouvé. Ce cas n'a été testé qu'en simulation.
 - Il n'existe pas de jeton ELI7 sur le réseau d'essai public. Un essai gratuit demanderait d'y créer un jeton et d'obtenir des SOL d'essai.
 
 ## Limites de preuve
@@ -85,5 +153,6 @@ Posé depuis le VPS le 3 décembre 2026 à 06:37:00 (heure de Paris), sur le log
 
 ## Pas encore construit
 
-- Recevoir un fichier envoyé au bot Telegram et répondre avec le certificat.
+- Le certificat envoyé comme fichier joint (il arrive en texte).
+- Les fichiers de plus de 20 Mo par Telegram.
 - Toute vente de dépôts : règles d'activité et d'impôts non étudiées.

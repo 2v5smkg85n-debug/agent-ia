@@ -30,6 +30,8 @@ PROGRAMMES_MEMO = ("Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH", "MemoSq4gqABAX
                    "Memo1UhkJRfHyvLMcVucJwxXeuD728EGGaEGkCSEGz")
 TAILLE_MAX = 2 * 1024 ** 3            # 2 Go : au-dela on refuse plutot que de remplir le disque du VPS
 SOL_MINIMUM = 0.0001                  # un tampon coute 0,000005 SOL de frais de reseau
+ATTENTES_APRES_ECHEC = 4              # apres une depense sans reponse : 4 regards sur le reseau, a 5 secondes d'ecart
+PAUSE_APRES_ECHEC = 5.0
 ICI = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -283,7 +285,7 @@ def envoyer_telegram(texte, env=None, transport=None):
 
 def compte_du_jeton(url, adresse, jeton, transport=None):
     """Le compte qui porte les jetons du portefeuille, et combien il en reste (lecture seule)."""
-    r = appel(url, "getTokenAccountsByOwner", [adresse, {"mint": jeton}, {"encoding": "jsonParsed"}], transport=transport)
+    r = appel(url, "getTokenAccountsByOwner", [adresse, {"mint": jeton}, {"encoding": "jsonParsed", "commitment": "confirmed"}], transport=transport)
     meilleur = (None, 0.0)
     for c in (r or {}).get("value") or []:
         montant = (((c.get("account") or {}).get("data") or {}).get("parsed") or {}).get("info", {}).get("tokenAmount", {})
@@ -293,11 +295,31 @@ def compte_du_jeton(url, adresse, jeton, transport=None):
     return meilleur
 
 
+def retrouver_sur_reseau(url, compte, texte, transport=None):
+    """Cherche, dans les 1000 dernieres operations du compte, un tampon deja inscrit avec ce texte (lecture seule).
+
+    Sert a ne jamais payer deux fois : si le registre du VPS est perdu, ou si une depense est partie sans que la
+    reponse revienne, le reseau fait foi. Renvoie {"signature", "date"} du plus ancien tampon trouve, ou None.
+    """
+    r = appel(url, "getSignaturesForAddress", [compte, {"limit": 1000, "commitment": "confirmed"}], transport=transport)
+    trouve = None
+    for op in r or []:                                                   # du plus recent au plus ancien
+        if op.get("err") is not None or not op.get("signature"):
+            continue
+        memos = [m.split("] ", 1)[-1].strip() for m in str(op.get("memo") or "").split("; ")]
+        if texte in memos:
+            trouve = {"signature": op["signature"], "date": op.get("blockTime")}
+    return trouve
+
+
 def depenser(config, compte, texte, lancer=None):
     """Depense 1 jeton en inscrivant le texte du tampon. Renvoie la reference de l'operation."""
     lancer = lancer or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=120))
-    r = lancer(["spl-token", "--config", config, "--program-2022", "burn", compte, "1", "--with-memo", texte,
-                "--output", "json"])
+    try:
+        r = lancer(["spl-token", "--config", config, "--program-2022", "burn", compte, "1", "--with-memo", texte,
+                    "--output", "json"])
+    except subprocess.TimeoutExpired:
+        raise Arret("le reseau n'a pas repondu a temps")
     if r.returncode != 0:
         raise Arret("tampon refuse par le reseau : %s" % ((r.stderr or r.stdout or "").strip().splitlines() or ["?"])[-1][:160])
     try:
@@ -309,6 +331,24 @@ def depenser(config, compte, texte, lancer=None):
         return m.group(0)
 
 
+def _garder(a, t, entete):
+    """Inscrit le tampon au registre, ecrit le certificat, l'affiche (et l'envoie sur Telegram si demande)."""
+    os.makedirs(os.path.join(a.donnees, "certificats"), exist_ok=True)
+    with open(os.path.join(a.donnees, "tampons.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(t, ensure_ascii=False) + "\n")
+    texte = certificat(t)
+    chemin = os.path.join(a.donnees, "certificats", "%s_%s.txt" % (a.reseau, t["empreinte"][:16]))
+    with open(chemin, "w", encoding="utf-8") as f:
+        f.write(texte)
+    dire(entete, "", texte)
+    if t["date"] is None:
+        dire("Le reseau n'a pas encore confirme la date : relancer la verification dans une minute.")
+    if a.telegram and envoyer_telegram(texte):
+        dire("Certificat envoye sur Telegram.")
+    dire("Certificat garde dans crypto_perso/donnees/certificats/%s" % os.path.basename(chemin))
+    return 0
+
+
 def commande_tamponner(a):
     registre = os.path.join(a.donnees, "tampons.jsonl")
     empreinte, taille, nom = empreinte_source(a.source)
@@ -317,35 +357,45 @@ def commande_tamponner(a):
         dire("DEJA_TAMPONNE : ce fichier a deja son tampon, aucun %s depense." % a.symbole, "", certificat(ancien))
         return 0
     compte, avoir = compte_du_jeton(a.url, a.adresse, a.jeton)
-    if not compte or avoir < 1:
+    if not compte:
         raise Arret("ce portefeuille n'a plus de %s a depenser" % a.symbole)
-    sol = (appel(a.url, "getBalance", [a.adresse]) or {}).get("value", 0) / 1e9
+    inscrit = texte_du_tampon(a.symbole, empreinte)
+    t = {"reseau": a.reseau, "symbole": a.symbole, "jeton": a.jeton, "nom": nom, "titre": (a.titre or "")[:120],
+         "taille": taille, "empreinte": empreinte, "signature": None, "date": None}
+    retrouve = retrouver_sur_reseau(a.url, compte, inscrit)                # le registre peut manquer : le reseau fait foi
+    if retrouve:
+        t.update(retrouve)
+        return _garder(a, t, "DEJA_TAMPONNE : tampon retrouve sur le reseau, aucun %s depense." % a.symbole)
+    if avoir < 1:
+        raise Arret("ce portefeuille n'a plus de %s a depenser" % a.symbole)
+    sol = (appel(a.url, "getBalance", [a.adresse, {"commitment": "confirmed"}]) or {}).get("value", 0) / 1e9
     if sol < SOL_MINIMUM:
         raise Arret("il faut au moins %s SOL pour les frais de reseau (solde : %.6f)" % (SOL_MINIMUM, sol))
-    signature = depenser(a.config, compte, texte_du_tampon(a.symbole, empreinte))
-    t = {"reseau": a.reseau, "symbole": a.symbole, "jeton": a.jeton, "nom": nom, "titre": (a.titre or "")[:120],
-         "taille": taille, "empreinte": empreinte, "signature": signature, "date": None}
     try:
-        op = lire_operation(a.url, signature, essais=15)
+        t["signature"] = depenser(a.config, compte, inscrit)
+    except Arret as ex:                                                    # reponse perdue ? on regarde si le tampon est parti
+        for _ in range(ATTENTES_APRES_ECHEC):
+            time.sleep(PAUSE_APRES_ECHEC)
+            try:
+                retrouve = retrouver_sur_reseau(a.url, compte, inscrit)
+            except Arret:
+                retrouve = None
+            if retrouve:
+                break
+        if not retrouve:
+            raise Arret("%s. Aucun tampon trouve sur le reseau apres %d secondes : a priori rien n'a ete depense. "
+                        "Attendre deux minutes avant de recommencer : un tampon deja inscrit est alors retrouve "
+                        "et n'est jamais paye deux fois." % (ex, int(ATTENTES_APRES_ECHEC * PAUSE_APRES_ECHEC)))
+        t.update(retrouve)
+        return _garder(a, t, "TAMPON_POSE  1 %s depense (reponse du reseau perdue, tampon retrouve)" % a.symbole)
+    try:
+        op = lire_operation(a.url, t["signature"], essais=15)
         bilan = controler(op, empreinte, a.symbole, a.jeton)
         if bilan["valide"]:
             t["date"] = bilan["date"]
     except Arret:
         pass
-    os.makedirs(os.path.join(a.donnees, "certificats"), exist_ok=True)
-    with open(registre, "a", encoding="utf-8") as f:
-        f.write(json.dumps(t, ensure_ascii=False) + "\n")
-    texte = certificat(t)
-    chemin = os.path.join(a.donnees, "certificats", "%s_%s.txt" % (a.reseau, empreinte[:16]))
-    with open(chemin, "w", encoding="utf-8") as f:
-        f.write(texte)
-    dire("TAMPON_POSE  1 %s depense, reste %s" % (a.symbole, ("%f" % (avoir - 1)).rstrip("0").rstrip(".")), "", texte)
-    if t["date"] is None:
-        dire("Le reseau n'a pas encore confirme la date : relancer la verification dans une minute.")
-    if a.telegram and envoyer_telegram(texte):
-        dire("Certificat envoye sur Telegram.")
-    dire("Certificat garde dans crypto_perso/donnees/certificats/%s" % os.path.basename(chemin))
-    return 0
+    return _garder(a, t, "TAMPON_POSE  1 %s depense, reste %s" % (a.symbole, ("%f" % (avoir - 1)).rstrip("0").rstrip(".")))
 
 
 def commande_verifier(a):

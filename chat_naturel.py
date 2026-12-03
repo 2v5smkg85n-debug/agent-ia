@@ -69,6 +69,18 @@ if os.path.exists(env_path):
                 GROQ_KEY = line.split("=", 1)[1].strip()
 
 API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
+
+# Tampon de date : un fichier envoye au bot recoit son certificat (crypto_perso/tampon_telegram.py).
+# Si le module manque ou casse, le chat continue comme avant.
+try:
+    import importlib.util as _ilu
+    _spec_tampon = _ilu.spec_from_file_location("tampon_telegram", os.path.join(DOSSIER, "crypto_perso", "tampon_telegram.py"))
+    _tampon_telegram = _ilu.module_from_spec(_spec_tampon)
+    _spec_tampon.loader.exec_module(_tampon_telegram)
+except Exception as _e_tampon:
+    _tampon_telegram = None
+    print(f"[CHAT] Tampon de date indisponible: {_e_tampon}")
+
 _last_update_id = 0
 _cooldown = {}
 
@@ -3739,6 +3751,15 @@ def boucle():
                 # Ignore les messages d'autres chats
                 if chat_id != TELEGRAM_CHAT:
                     continue
+
+                # Tampon de date : un fichier recu, ou les mots tampon / verifier / tampons.
+                # Rien n'est depense sans le mot "tampon" ; une erreur ici ne bloque jamais le chat.
+                if _tampon_telegram is not None:
+                    try:
+                        if _tampon_telegram.traiter(msg, _telegram_send, TELEGRAM_TOKEN):
+                            continue
+                    except Exception as e:
+                        print(f"[CHAT] Erreur tampon: {type(e).__name__}")
 
                 # GPS: reception d'une position Telegram
                 if "location" in msg:

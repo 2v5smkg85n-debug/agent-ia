@@ -163,7 +163,8 @@ tamponner)
         *) [ -f "$SOURCE" ] || echec "fichier introuvable : indiquer un fichier du VPS ou un lien https://" ;;
     esac
     preparer
-    exec python3 "$ICI/tampon.py" tamponner --donnees "$DONNEES" --reseau "$reseau" --url "$URL" --config "$CONFIG" --adresse "$ADRESSE" --jeton "$JETON" --symbole "$SYMBOLE" --source "$SOURCE" --titre "$TITRE" --telegram
+    ENVOI="--telegram"; [ "${TAMPON_TELEGRAM:-oui}" = "non" ] && ENVOI=""        # le bot Telegram repond lui-meme
+    exec python3 "$ICI/tampon.py" tamponner --donnees "$DONNEES" --reseau "$reseau" --url "$URL" --config "$CONFIG" --adresse "$ADRESSE" --jeton "$JETON" --symbole "$SYMBOLE" --source "$SOURCE" --titre "$TITRE" $ENVOI
     ;;
 verifier)
     reseau_url

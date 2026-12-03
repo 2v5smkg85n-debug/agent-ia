@@ -121,6 +121,8 @@ def test_tampon_pose_un_seul_jeton_par_fichier(tmp_path, monkeypatch, capsys):
             return {"value": [{"pubkey": "COMPTE", "account": {"data": {"parsed": {"info": {"tokenAmount": {"uiAmountString": "21000000"}}}}}}]}
         if methode == "getBalance":
             return {"value": 46000000}
+        if methode == "getSignaturesForAddress":
+            return []
         return _operation(t.texte_du_tampon("ELI7", e))
 
     def faux_lancer(cmd):
@@ -162,6 +164,8 @@ def test_tampon_refuse_sans_jeton_ni_sol(tmp_path, monkeypatch, capsys):
         def faux_appel(url, methode, parametres, delai=20, transport=None, comptes=comptes, sol=sol):
             if methode == "getBalance":
                 return {"value": sol}
+            if methode == "getSignaturesForAddress":
+                return []
             return {"value": [{"pubkey": c, "account": {"data": {"parsed": {"info": {"tokenAmount": {"uiAmountString": q}}}}}}
                               for c, q in comptes]}
         monkeypatch.setattr(t, "appel", faux_appel)
