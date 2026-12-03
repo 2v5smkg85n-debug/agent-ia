@@ -137,7 +137,57 @@
     calculer();
   });
 
-  // ------------------------------------------------------------ creer : paiement simule
+  // ------------------------------------------------------------ creer : paiement (simule tant qu'aucun lien n'est regle)
+  var REEL = !!D.lienPaiement(new Array(65).join('0')), CLE_ATTENTE = 'dossier-date-attente';
+  var TEXTE_PAYER = REEL ? 'Payer 3 € par carte' : 'Simuler le paiement de 3 €';
+  function garder(valeur) {                                  // la liste d'un dossier paye survit a un rechargement de l'onglet
+    try { if (valeur) localStorage.setItem(CLE_ATTENTE, JSON.stringify(valeur)); else localStorage.removeItem(CLE_ATTENTE); } catch (e) { /* stockage refuse : on s'en passe */ }
+  }
+  function gardee() {
+    try {
+      var v = JSON.parse(localStorage.getItem(CLE_ATTENTE) || 'null');
+      return v && /^[0-9a-f]{64}$/.test(v.empreinte) && typeof v.liste === 'string' && D.empreinteOctets(D.octets(v.liste)) === v.empreinte ? v : null;
+    } catch (e) { return null; }
+  }
+  function oublierSiComplet() {                              // dossier enregistre et tampon vu : plus rien a garder
+    if ($('etape-remise').classList.contains('etape--faite') && $('etape-tampon').classList.contains('etape--faite')) garder(null);
+  }
+  function surveiller() {                                    // cherche le tampon tout seul : toutes les 15 secondes, 5 minutes
+    var tour = etat.tour, empreinte = etat.empreinte, reste = 20, suivi = $('suivi-tampon');
+    function fin(texte) { montrer(suivi, texte); }
+    function regard() {
+      if (tour !== etat.tour || empreinte !== etat.empreinte || $('etape-tampon').classList.contains('etape--faite')) return;
+      if (reste-- <= 0) { fin('La recherche automatique s’est arrêtée. Si vous avez payé, touchez « Chercher le tampon ».'); return; }
+      D.chercherTampon(empreinte).then(function (t) {
+        if (tour !== etat.tour || empreinte !== etat.empreinte) return;
+        if (t) { fin(''); $('bouton-chercher').click(); } else setTimeout(regard, 15000);
+      }).catch(function () { if (tour === etat.tour) setTimeout(regard, 15000); });
+    }
+    fin('Après le paiement, la page cherche le tampon toute seule, toutes les 15 secondes pendant 5 minutes.');
+    setTimeout(regard, 15000);
+  }
+  if (REEL) {
+    $('note-prix').textContent = 'Paiement par carte sur la page sécurisée de Stripe, qui s’ouvre dans un nouvel onglet. Gardez celui-ci ouvert.';
+    $('bouton-payer').textContent = TEXTE_PAYER;
+    $('bandeau-essai').hidden = true;
+    $('pied-vendeur').textContent = 'Service vendu par ' + (D.PAIEMENT.vendeur || 'vendeur non renseigné') + '. Paiement encaissé par Stripe. La liste d’un dossier payé est gardée sur cet appareil tant qu’il n’est pas enregistré et tamponné.';
+    $('texte-tampon').textContent = 'Dès que le paiement est reçu, le tampon est posé automatiquement, en général en moins de deux minutes. Pensez à enregistrer votre dossier à l’étape 3 : c’est lui qui prouve la date.';
+    (function () {                                           // un dossier paye dont l'onglet a ete recharge : on rend la liste
+      var v = gardee();
+      if (!v) return;
+      var boite = noeud('div', 'resultat'), liste = D.octets(v.liste);
+      boite.appendChild(noeud('p', 'verdict', 'Un dossier préparé sur cet appareil attend peut-être son tampon. Sa liste a été gardée ici : enregistrez-la, c’est elle qui est tamponnée.'));
+      boite.appendChild(noeud('p', 'empreinte', v.empreinte));
+      var b1 = noeud('button', 'bouton bouton--plein', 'Enregistrer la liste'), b2 = noeud('button', 'bouton bouton--plein', 'Chercher son tampon'), b3 = noeud('button', 'lien-bouton', 'Oublier ce dossier'), zone = noeud('div', 'resultat');
+      [b1, b2, b3].forEach(function (b) { b.type = 'button'; });
+      b1.addEventListener('click', function () { telecharger(new Blob([liste], { type: 'text/plain' }), NOM_LISTE); });
+      b2.addEventListener('click', function () { afficherTampon(zone, v.empreinte, 'ce dossier'); });
+      b3.addEventListener('click', function () { garder(null); boite.parentNode.removeChild(boite); });
+      [b1, b2, zone, b3].forEach(function (n) { boite.appendChild(n); });
+      $('volet-creer').insertBefore(boite, $('volet-creer').firstChild);
+    })();
+  }
+
   function majPayer() {
     var pret = etat.fichiers.length > 0 && !etat.calcul && etat.fichiers.every(function (f) { return f.empreinte; });
     $('bouton-payer').disabled = !(pret && $('accord').checked) || etat.paye;
@@ -154,7 +204,19 @@
     $('accord').disabled = true;
     $('choix-fichiers').disabled = true;
     document.querySelector('label[for="choix-fichiers"]').setAttribute('aria-disabled', 'true');
-    $('bouton-payer').textContent = 'Paiement simulé — rien n’a été débité';
+    var adresse = D.lienPaiement(etat.empreinte);
+    if (adresse) {
+      garder({ empreinte: etat.empreinte, liste: D.texteDe(etat.liste), quand: etat.quand.getTime() });
+      var secours = $('secours-paiement'), lien = noeud('a', '', 'Ouvrir la page de paiement');
+      lien.href = adresse; lien.target = '_blank'; lien.rel = 'noopener noreferrer';
+      vider(secours);
+      secours.appendChild(document.createTextNode('La page de paiement ne s’est pas ouverte ? '));
+      secours.appendChild(lien);
+      secours.hidden = false;
+      try { window.open(adresse, '_blank', 'noopener'); } catch (e) { /* le lien de secours reste affiche */ }
+      $('bouton-payer').textContent = 'Paiement ouvert dans un nouvel onglet';
+      surveiller();
+    } else $('bouton-payer').textContent = 'Paiement simulé — rien n’a été débité';
     $('etape-paiement').classList.add('etape--faite');
     $('etape-remise').classList.remove('etape--fermee');
     $('etape-tampon').classList.remove('etape--fermee');
@@ -192,6 +254,7 @@
       entrees.push({ nom: NOM_LISTE, donnees: etat.liste, crc: D.crc32(etat.liste), taille: etat.liste.length });
       telecharger(new Blob(D.construireArchive(entrees, etat.quand), { type: 'application/zip' }), nomArchive());
       $('etape-remise').classList.add('etape--faite');
+      oublierSiComplet();
       montrer($('message-remise'), 'Dossier prêt : ' + nomArchive() + '. S’il n’apparaît pas dans vos téléchargements, réessayez ou utilisez « Partager la liste ».');
     } catch (e) {
       montrer($('message-remise'), 'Le dossier n’a pas pu être préparé : ' + (e && e.message || e));
@@ -249,7 +312,7 @@
 
   $('bouton-chercher').addEventListener('click', function () {
     if (!etat.empreinte) return;
-    afficherTampon($('resultat-creer'), etat.empreinte, 'ce dossier', function (t) { if (t) $('etape-tampon').classList.add('etape--faite'); });
+    afficherTampon($('resultat-creer'), etat.empreinte, 'ce dossier', function (t) { if (t) { $('etape-tampon').classList.add('etape--faite'); oublierSiComplet(); } });
   });
 
   $('bouton-recommencer').addEventListener('click', function () {
@@ -258,7 +321,8 @@
     $('accord').checked = false; $('accord').disabled = false;
     $('choix-fichiers').disabled = false;
     document.querySelector('label[for="choix-fichiers"]').removeAttribute('aria-disabled');
-    $('bouton-payer').textContent = 'Simuler le paiement de 3 €';
+    $('bouton-payer').textContent = TEXTE_PAYER;
+    $('secours-paiement').hidden = true; montrer($('suivi-tampon'), '');
     ['etape-fichiers', 'etape-paiement', 'etape-remise', 'etape-tampon'].forEach(function (id) { $(id).classList.remove('etape--faite'); });
     ['etape-remise', 'etape-tampon'].forEach(function (id) { $(id).classList.add('etape--fermee'); });
     vider($('resultat-creer'));

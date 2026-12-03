@@ -1,0 +1,14 @@
+[Unit]
+Description=Guichet du tampon de date — pose le tampon quand un client a paye (eteint tant que .env ne l'allume pas)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/ubuntu/agent-ia/crypto_perso/guichet.py boucle
+WorkingDirectory=/home/ubuntu/agent-ia
+Restart=always
+RestartSec=30
+User=ubuntu
+
+[Install]
+WantedBy=multi-user.target

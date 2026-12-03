@@ -159,7 +159,7 @@ tamponner)
     JETON=$(jeton_de "$SYMBOLE")
     [ -n "$JETON" ] || echec "aucun jeton $SYMBOLE cree sur le reseau $reseau (bash crypto_perso/creer_jeton.sh etat)"
     case "$SOURCE" in
-        https://*) ;;
+        https://*|sha256:*) ;;
         *) [ -f "$SOURCE" ] || echec "fichier introuvable : indiquer un fichier du VPS ou un lien https://" ;;
     esac
     preparer
@@ -170,7 +170,7 @@ verifier)
     reseau_url
     SOURCE="${3:-}"; REFERENCE="${4:-}"
     case "$SOURCE" in
-        https://*) ;;
+        https://*|sha256:*) ;;
         *) [ -f "$SOURCE" ] || echec "fichier introuvable : indiquer un fichier du VPS ou un lien https://" ;;
     esac
     exec python3 "$ICI/tampon.py" verifier --donnees "$DONNEES" --reseau "$reseau" --url "$URL" --source "$SOURCE" --signature "$REFERENCE"

@@ -43,7 +43,8 @@ AIDE = ("Tampon de date : envoie-moi un fichier (trombone, puis Fichier, puis Ph
         "tampon  -> pose le tampon (1 jeton detruit definitivement)\n"
         "tampon Mon titre  -> pareil, avec un titre sur le certificat\n"
         "verifier  -> verifie un tampon existant, sans rien depenser\n"
-        "tampons  -> liste les tampons poses")
+        "tampons  -> liste les tampons poses\n"
+        "guichet  -> bilan des ventes et de l'objectif")
 
 
 def donnees():
@@ -109,6 +110,8 @@ def lire_demande(texte):
         return "verifier", reste
     if premier == "tampons" and not reste:
         return "tampons", ""
+    if premier == "guichet" and not reste:
+        return "guichet", ""
     return None, ""
 
 
@@ -225,6 +228,18 @@ def controler(chemin, reference, envoyer, fond=True):
     _en_fond(travail, fond)
 
 
+def bilan_guichet():
+    """Le bilan des ventes du guichet (crypto_perso/guichet.py) : lecture seule, rien n'est depense."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("guichet", os.path.join(ICI, "guichet.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.bilan_ventes()
+    except Exception as ex:
+        return "Guichet indisponible (%s)." % type(ex).__name__
+
+
 def recevoir(document, legende, envoyer, jeton_bot, telecharger=None, fond=True):
     """Un fichier arrive : on le range, puis on tamponne, on verifie, ou on attend la decision."""
     taille_annoncee = int(document.get("file_size") or 0)
@@ -290,6 +305,9 @@ def traiter(message, envoyer, jeton_bot, telecharger=None, fond=True):
     if demande == "tampons":
         code, sortie = _script("tampons", delai=30)
         envoyer(sortie[:3900] or "Aucun tampon pose pour l'instant.")
+        return True
+    if demande == "guichet":
+        envoyer(bilan_guichet())
         return True
     if demande is None:
         return False

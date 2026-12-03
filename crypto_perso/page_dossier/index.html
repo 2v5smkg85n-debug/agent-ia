@@ -26,7 +26,7 @@
         <img src="logo.png" width="40" height="40" alt="">
         <span class="marque__nom">Dossier daté</span>
       </div>
-      <p class="essai">Mode essai · aucun paiement réel</p>
+      <p class="essai" id="bandeau-essai">Mode essai · aucun paiement réel</p>
     </div>
   </header>
 
@@ -75,13 +75,14 @@
             <div class="etape__contenu">
               <div class="prix">
                 <p class="prix__ligne"><span>Un dossier daté</span><strong>3 €</strong></p>
-                <p class="prix__note">Paiement simulé : aucune carte n’est demandée, rien n’est débité.</p>
+                <p class="prix__note" id="note-prix">Paiement simulé : aucune carte n’est demandée, rien n’est débité.</p>
               </div>
               <label class="accord" for="accord">
                 <input type="checkbox" id="accord">
                 <span>Je demande que le service commence tout de suite et j’accepte de perdre mon droit de rétractation une fois le dossier remis.</span>
               </label>
               <button type="button" class="bouton bouton--plein bouton--fort" id="bouton-payer" disabled>Simuler le paiement de 3 €</button>
+              <p class="aide" id="secours-paiement" hidden></p>
             </div>
           </div>
         </li>
@@ -110,8 +111,9 @@
           <div class="etape__corps">
             <h2 class="etape__titre">Le tampon de date</h2>
             <div class="etape__contenu">
-              <p>En mode essai, le tampon n’est pas posé automatiquement. Envoyez le fichier <span class="mono">dossier_eli7.txt</span> à votre bot Telegram avec le mot <span class="mono">tampon</span> en légende, puis revenez ici.</p>
+              <p id="texte-tampon">En mode essai, le tampon n’est pas posé automatiquement. Envoyez le fichier <span class="mono">dossier_eli7.txt</span> à votre bot Telegram avec le mot <span class="mono">tampon</span> en légende, puis revenez ici.</p>
               <button type="button" class="bouton bouton--plein" id="bouton-chercher">Chercher le tampon</button>
+              <p class="aide" id="suivi-tampon" hidden></p>
               <div class="resultat" id="resultat-creer" aria-live="polite"></div>
               <button type="button" class="lien-bouton" id="bouton-recommencer">Préparer un autre dossier</button>
             </div>
@@ -167,7 +169,7 @@
 
   <footer class="pied">
     <div class="pied__dedans">
-      <p>Page d’essai. Aucun service n’est vendu ici et aucun paiement n’est encaissé.</p>
+      <p id="pied-vendeur">Page d’essai. Aucun service n’est vendu ici et aucun paiement n’est encaissé.</p>
       <p>Jeton utilisé pour le tampon : Eli (ELI7), réseau Solana. Les fichiers choisis ne sont ni envoyés ni conservés.</p>
     </div>
   </footer>

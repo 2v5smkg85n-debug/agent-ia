@@ -113,8 +113,11 @@ def test_seul_un_tampon_complet_est_accepte(essai):
 
 def test_la_page_ne_garde_rien_et_ne_promet_rien():
     code = _lire("app.js") + _lire("noyau.js")
-    for interdit in ("localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "alert(", "confirm("):
+    for interdit in ("sessionStorage", "indexedDB", "document.cookie", "innerHTML", "alert(", "confirm("):
         assert interdit not in code, interdit
+    # seule chose gardee, et seulement quand un vrai paiement est branche : la liste du dossier paye, sur l'appareil du client
+    assert code.count("localStorage") == 3 and "localStorage" not in _lire("noyau.js")
+    assert "gardée sur cet appareil" in _lire("app.js")
     # un seul echange avec l'exterieur : la lecture du reseau, et jamais par le point d'acces qui refuse les navigateurs en premier
     assert re.findall(r"https://[^'\"\s]+", _lire("noyau.js")) == [
         "https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com", "https://explorer.solana.com/tx/"]
@@ -127,7 +130,7 @@ def test_la_page_ne_garde_rien_et_ne_promet_rien():
     assert texte.count("qualifié") == 1
     assert "aucun paiement" in texte and "il ne le remplace pas" in texte
     assert page.count("<h1") == 1 and 'lang="fr"' in page
-    assert "stripe" not in (page + code).lower()                # mode essai : aucun paiement reel branche
+    assert "stripe" not in page.lower() and "stripe.com" not in code.lower()     # mode essai : aucun paiement reel branche
 
 
 def test_exemple_embarque_est_le_fichier_deja_tamponne():
@@ -135,3 +138,20 @@ def test_exemple_embarque_est_le_fichier_deja_tamponne():
     morceaux = re.findall(r"'((?:[^'\\]|\\.)*)'", m.group(1))
     texte = "".join(morceaux).replace("\\n", "\n")
     assert hashlib.sha256(texte.encode("utf-8")).hexdigest() == "5ebf433c622ae2b1704ec26f0c05eedebc2e635df967a350a40181314ba38257"
+
+
+def test_paiement_reel_eteint_par_defaut_et_lien_sur():
+    """Sans lien regle, la page reste en paiement simule. Le lien de paiement n'accepte qu'une adresse https simple."""
+    noyau, app = _lire("noyau.js"), _lire("app.js")
+    assert "var PAIEMENT = { lien: '', vendeur: '' };" in noyau                      # eteint dans le depot
+    assert "client_reference_id=" in noyau and "D.lienPaiement(etat.empreinte)" in app
+    if not NODE:
+        pytest.skip("Node absent")
+    code = ("const D=require(%s);const e='ab'.repeat(32);const r=[D.lienPaiement(e),"
+            "D.lienPaiement(e,'https://buy.stripe.com/test_aB3-x'),D.lienPaiement(e,'http://buy.stripe.com/x'),"
+            "D.lienPaiement(e,'javascript:alert(1)'),D.lienPaiement(e,'https://buy.stripe.com/x?a=b'),"
+            "D.lienPaiement('abc','https://buy.stripe.com/x'),D.lienPaiement(e.toUpperCase(),'https://buy.stripe.com/x')];"
+            "console.log(JSON.stringify(r))") % json.dumps(os.path.join(PAGE, "noyau.js"))
+    fait = subprocess.run([NODE, "-e", code], capture_output=True, text=True, timeout=30)
+    assert fait.returncode == 0, fait.stderr[-500:]
+    assert json.loads(fait.stdout) == ["", "https://buy.stripe.com/test_aB3-x?client_reference_id=" + "ab" * 32, "", "", "", "", ""]

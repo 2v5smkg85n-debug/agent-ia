@@ -12,6 +12,9 @@
     acces: ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'],
     explorateur: 'https://explorer.solana.com/tx/'
   };
+  // lien : l'adresse du lien de paiement par carte. Vide = paiement simule, rien n'est debite.
+  // vendeur : la ligne d'identite obligatoire du vendeur (nom, numero SIRET, contact, mediateur), affichee en pied de page.
+  var PAIEMENT = { lien: '', vendeur: '' };
   var LIMITES = { fichiers: 300, total: 2 * 1024 * 1024 * 1024, morceau: 4 * 1024 * 1024, pages: 5 };
   var ENTETE = 'ELI7-DOSSIER:1';
 
@@ -362,6 +365,15 @@
     });
   }
 
+  // L'adresse de paiement d'un dossier : le lien, suivi de l'empreinte (c'est elle que le guichet tamponne).
+  // Renvoie '' si le lien n'est pas une adresse https simple ou si l'empreinte n'en est pas une.
+  function lienPaiement(empreinte, lien) {
+    if (lien === undefined) lien = PAIEMENT.lien;
+    if (typeof lien !== 'string' || !/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_\/-]+$/.test(lien)) return '';
+    if (!/^[0-9a-f]{64}$/.test(empreinte || '')) return '';
+    return lien + '?client_reference_id=' + empreinte;
+  }
+
   function dateParis(secondes) {
     if (!secondes) return 'date non encore confirmée par le réseau';
     return new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'long', timeStyle: 'medium' }).format(new Date(secondes * 1000)) + ' (heure de Paris)';
@@ -378,7 +390,7 @@
     empreinteFichier: empreinteFichier, empreinteOctets: empreinteOctets, nomPropre: nomPropre, nomsUniques: nomsUniques,
     construireListe: construireListe, lireListe: lireListe, comparer: comparer, construireArchive: construireArchive,
     lireArchive: lireArchive, texteDuTampon: texteDuTampon, controler: controler, chercherTampon: chercherTampon,
-    dateParis: dateParis, tailleLisible: tailleLisible
+    dateParis: dateParis, tailleLisible: tailleLisible, PAIEMENT: PAIEMENT, lienPaiement: lienPaiement
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   racine.Dossier = api;

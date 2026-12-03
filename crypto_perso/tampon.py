@@ -70,7 +70,14 @@ def empreinte_lien(lien, ouvrir=None):
 
 
 def empreinte_source(source, ouvrir=None):
-    """Renvoie (empreinte, taille, nom) pour un chemin local ou un lien https."""
+    """Renvoie (empreinte, taille, nom) pour un chemin local, un lien https, ou une empreinte deja calculee.
+
+    "sha256:<64 caracteres>" : l'empreinte a ete calculee ailleurs (sur l'appareil du client) ; le fichier n'est jamais
+    transmis au VPS. La taille est alors inconnue (None).
+    """
+    deja = re.match(r"^sha256:([0-9a-f]{64})$", source or "")
+    if deja:
+        return deja.group(1), None, "empreinte seule (fichier non transmis)"
     if re.match(r"^https://", source):
         try:
             e, t = empreinte_lien(source, ouvrir)
@@ -232,8 +239,9 @@ def certificat(t):
     ]
     if t.get("titre"):
         lignes.append("Titre      : %s" % t["titre"])
+    if t.get("taille") is not None:
+        lignes.append("Taille     : %s octets" % t.get("taille", ""))
     lignes += [
-        "Taille     : %s octets" % t.get("taille", ""),
         "Empreinte  : %s  (SHA-256)" % t.get("empreinte", ""),
         "Date       : %s" % utc,
     ]
@@ -349,7 +357,29 @@ def _garder(a, t, entete):
     return 0
 
 
+def _un_seul_a_la_fois(donnees):
+    """Verrou de fichier : deux tampons ne partent jamais en meme temps (Telegram, guichet, ligne de commande)."""
+    try:
+        import fcntl
+        import tempfile
+        dossier = donnees if os.path.isdir(donnees) else tempfile.gettempdir()     # un refus ne cree jamais le dossier
+        verrou = open(os.path.join(dossier, "tampon.verrou"), "a")
+        fcntl.flock(verrou, fcntl.LOCK_EX)
+        return verrou
+    except Exception:
+        return None
+
+
 def commande_tamponner(a):
+    verrou = _un_seul_a_la_fois(a.donnees)
+    try:
+        return _tamponner(a)
+    finally:
+        if verrou is not None:
+            verrou.close()
+
+
+def _tamponner(a):
     registre = os.path.join(a.donnees, "tampons.jsonl")
     empreinte, taille, nom = empreinte_source(a.source)
     ancien = deja_tamponne(registre, a.reseau, empreinte)
@@ -420,7 +450,7 @@ def commande_verifier(a):
     dire("TAMPON_VALIDE : ce fichier existait le %s" % utc)
     if paris:
         dire("               soit le %s" % paris)
-    dire("Fichier   : %s (%s octets)" % (nom, taille), "Empreinte : %s" % empreinte,
+    dire("Fichier   : %s" % nom if taille is None else "Fichier   : %s (%s octets)" % (nom, taille), "Empreinte : %s" % empreinte,
          "Jeton     : %s (%s depense)" % (bilan["jeton"], bilan["unites"]),
          "Voir      : %s" % lien_operation(signature, a.reseau))
     if connu and not connu.get("date") and bilan["date"]:            # la date manquait au moment du tampon : on la complete
