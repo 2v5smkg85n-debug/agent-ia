@@ -47,7 +47,7 @@ Classé selon quatre critères : prêt ou non, demande mesurée ou non, vente sa
 | 4 | Modèles n8n : assistant Telegram local et supervision de chatbot | Gumroad, puis la bibliothèque de n8n | 29 € et 39 € | Environ 19,50 € et 26,40 €, frais de carte non comptés | Test dans un n8n réel, fiches en anglais |
 | 5 | Code du studio de mini-séries | Codester, Gumroad | 49 $ | Environ 24 $ sur Codester | Notice en anglais, nettoyage, installation simple |
 | 6 | Code du Veilleur | Codester, Gumroad | 29 $ | Environ 14 $ sur Codester | Notice en anglais |
-| 7 | Pack de 50 prompts anime | Etsy, Gumroad, PromptBase | 4,90 € le pack ; 4,99 $ par prompt sur PromptBase | Environ 2,90 $ par prompt sur PromptBase | Le fichier PDF à me renvoyer, images d'exemple |
+| 7 | Pack de 50 prompts anime | Gumroad, PromptBase | 4,90 € le pack ; 4,99 $ par prompt sur PromptBase | Environ 2,90 $ par prompt sur PromptBase | Le fichier PDF à me renvoyer, images d'exemple |
 | 8 | Laboratoire de rejeu et simulateur papier Kraken | Codester, Gumroad | 39 $ | Environ 19 $ sur Codester | Extraction du bot, notice en anglais, mention « outil d'étude » |
 | 9 | Dix plans vidéo de la ligne 13 | Adobe Stock | Fixé par Adobe | 35 % du prix, soit 2,80 à 8,40 $ par téléchargement en abonnement, avant cotisations | Vérifier la licence de l'outil qui les a générés |
 | 10 | Tampon de date à 3 € | Ta page | 3 € | Environ 2 € avant frais fixes | Médiateur de la consommation, conditions de vente, passage de Stripe en réel |
@@ -69,7 +69,7 @@ Classé selon quatre critères : prêt ou non, demande mesurée ou non, vente sa
 4. Sur la bibliothèque de n8n, on ne peut proposer un modèle payant qu'après trois modèles gratuits approuvés, et c'est au vendeur d'encaisser et de livrer ([documentation n8n](https://docs.n8n.io/contribute/create-templates)). Donc Gumroad d'abord, et trois modèles gratuits en parallèle.
 5. Codester reverse 70 % du prix à l'auteur ([aide Codester](https://support.codester.com/hc/en-us/articles/115000017385-What-commission-rate-do-authors-receive)) et vérifie chaque article avant publication. Le solde n'est versé qu'à partir de 50 $, d'après [WPNeon](https://wpneon.com/codester-review/). CodeCanyon prélève 50 % depuis juillet 2026 ([Chargepanda](https://www.chargepanda.com/blog/post/envato-alternatives-wordpress-plugin-authors)) : je ne le retiens pas.
 6. Même remarque. Le Veilleur se vendrait mieux en abonnement de service, mais cela demande de la prospection, que tu refuses.
-7. PromptBase prend 20 % sur une vente faite par sa place de marché ([aide PromptBase](https://promptbase.com/help/fees)). Ton pack n'a eu aucune vente sur ta boutique, qui n'avait presque pas de visites : le problème mesuré était le trafic, pas forcément le produit.
+7. Etsy n'admet pas les lots de prompts ([règles de créativité d'Etsy](https://www.etsy.com/legal/creativity)) : le pack ne peut aller que sur Gumroad et PromptBase. PromptBase prend 20 % sur une vente faite par sa place de marché ([aide PromptBase](https://promptbase.com/help/fees)). Ton pack n'a eu aucune vente sur ta boutique, qui n'avait presque pas de visites : le problème mesuré était le trafic, pas forcément le produit.
 8. Voir la section sur le bot.
 9. Adobe Stock accepte les vidéos générées par IA si elles sont déclarées comme telles, et demande de vérifier que la licence de l'outil utilisé autorise cet usage ([règles Adobe](https://helpx.adobe.com/stock/contributor/submit-your-content/submit-generative-ai-content/generative-ai-content-guidelines.html)). Pond5 les refuse ([Pond5](https://www.pond5.com/help/en/articles/10086182-does-pond5-allow-ai-generated-content-for-licensing)). Dix plans, c'est très peu pour une banque d'images.
 10. Des services gratuits font la même chose (mesure du 4 décembre). Un vendeur à des particuliers doit adhérer à un médiateur de la consommation, à ses frais ([Service Public](https://entreprendre.service-public.gouv.fr/vosdroits/F33338)) : ce coût fixe peut dépasser les ventes. Je le laisserais en vitrine.
@@ -103,7 +103,7 @@ Ce que j'en tire :
 
 | Plateforme | Ce qu'on y met | Frais | Amène des acheteurs seule |
 |---|---|---|---|
-| Etsy | Tableurs, lots, pack de prompts, annonce vidéo | 0,20 $ par annonce, 6,5 % de transaction ([frais Etsy](https://www.etsy.com/legal/fees/)), 4 % + 0,30 € de paiement ([Etsy Payments](https://www.etsy.com/legal/etsy-payments/)) | Oui |
+| Etsy | Tableurs, lots, annonce vidéo | 0,20 $ par annonce, 6,5 % de transaction ([frais Etsy](https://www.etsy.com/legal/fees/)), 4 % + 0,30 € de paiement ([Etsy Payments](https://www.etsy.com/legal/etsy-payments/)) | Oui |
 | Gumroad | Lots, modèles n8n, code, pack de prompts | 10 % + 0,50 $ en vente directe, 30 % via sa vitrine ([tarifs Gumroad](https://gumroad.com/pricing)) | Peu |
 | ComeUp | Publicités vidéo | 20 % avec l'offre gratuite ([ComeUp Plus](https://comeup.com/fr/plus)) | Oui |
 | Fiverr | Publicités vidéo | 20 % ([Fiverr](https://help.fiverr.com/hc/en-us/articles/29453184449169-Fiverr-Pro-freelancer-Badge-and-benefits)) | Oui |
@@ -135,7 +135,7 @@ Dépense certaine au départ : 23 à 37 $, soit environ 20 à 35 €. Le reste d
 3. ComeUp et Fiverr pour les publicités vidéo.
 4. Gumroad : les lots de tableurs, puis les deux modèles n8n une fois testés.
 5. Codester : le studio de mini-séries, puis le Veilleur. Je prépare les paquets et les notices en anglais.
-6. Pack de prompts anime sur Etsy et Gumroad, quand tu m'auras renvoyé le PDF.
+6. Pack de prompts anime sur Gumroad et PromptBase, quand tu m'auras renvoyé le PDF.
 7. Laboratoire de rejeu, si tu passes le dépôt en privé.
 8. Adobe Stock et tampon de date : en dernier, ou jamais.
 
