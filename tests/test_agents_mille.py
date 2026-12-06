@@ -273,6 +273,68 @@ def test_journal_absent_pas_assez_de_preuves(bruit):
     assert all(v["verdict"] == A.PAS_ASSEZ and not v["erreur"] for v in bot)
 
 
+def _jugement(couche, i, r, juge=2):
+    """Une ligne de entonnoir_eval.jsonl, etalee sur 40 jours. juge=None : ligne de l'ancien juge (sans le champ)."""
+    e = {"cle": f"{couche}|BTCUSDT|s|{i}", "couche": couche, "sym": "BTCUSDT", "strategie": "s",
+         "date": f"2026-{10 + (i % 40) // 28:02d}-{1 + (i % 40) % 28:02d} {i % 24:02d}:00", "armee": True, "sl_pct": 1.5, "tp_pct": 3.0,
+         "resultat": "tp" if r >= 2 else "sl" if r <= -1 else "neutre", "var_fin": 0.0, "r": r}
+    if juge is not None:
+        e.update({"juge": juge, "ref": 100.0})
+    return json.dumps(e)
+
+
+def test_controleurs_de_filtres_juge_corrige_seulement(etat, capsys):
+    """Les jugements de l'ancien juge (sans champ "juge") ne sont jamais des preuves ; la fiche dit en clair si les signaux
+    refuses auraient gagne ou perdu, sans chiffre negatif a interpreter."""
+    lignes = [_jugement("volatilite", i, 2.0, juge=None) for i in range(500)]            # ancien juge : tout « tp », faux
+    lignes += [_jugement("apprentissage", i, 2.0, juge=1) for i in range(300)]           # version trop ancienne : ignoree aussi
+    lignes += [_jugement("bougies", i, 2.0 if i % 5 else 0.5) for i in range(300)]       # refus qui auraient gagne
+    lignes += [_jugement("score_min", i, -1.0 if i % 5 else -0.4) for i in range(300)]   # refus qui auraient perdu
+    lignes += [_jugement("plugin", i, -1.0 if i % 2 else 2.0) for i in range(10)]        # trop peu de cas
+    (etat / "entonnoir_eval.jsonl").write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    empreinte = hashlib.sha256((etat / "entonnoir_eval.jsonl").read_bytes()).hexdigest()
+    J = MT.Journal.charger(str(etat))
+    assert len(J.vetos) == 610 and J.anciens == 800
+    e = A.tour(MT.Marche({}), J, maintenant=FIN)
+    assert hashlib.sha256((etat / "entonnoir_eval.jsonl").read_bytes()).hexdigest() == empreinte
+    assert e["audit"]["journal_bot"] == {"trades": 0, "vetos": 610, "vetos_anciens": 800}
+
+    def fiche(couche):
+        ag = next(a for a in MT.catalogue() if a["type"] == "bot" and a["p"].get("couche") == couche)
+        assert A.main(["x", "agent", str(ag["id"])]) == 0
+        return e["verdicts"][ag["code"]], " ".join(capsys.readouterr().out.split())      # lignes repliees remises a plat
+    for couche in ("volatilite", "apprentissage"):
+        v, texte = fiche(couche)
+        assert v["verdict"] == A.PAS_ASSEZ and v["n"] == 0 and "800 anciens jugements" in v["raison"] and "ignorés" in v["raison"]
+        assert "PAS ASSEZ" in texte.upper() and "Mesure :" not in texte
+    v, texte = fiche("plugin")
+    assert v["verdict"] == A.PAS_ASSEZ and v["n"] == 10 and "trop peu de cas" in v["raison"]
+    v, texte = fiche("bougies")
+    assert v["verdict"] == A.NON and v["effet"] == pytest.approx(-1.7)
+    assert "les signaux refusés auraient gagné 1,70 R chacun en moyenne, selon le juge du bot" in texte
+    assert "-1,70" not in texte and "-1.70" not in texte and "R par cas" not in texte and "Lecture : OUI = ce filtre a évité des pertes" in texte
+    v, texte = fiche("score_min")
+    assert v["verdict"] == A.OUI and v["effet"] == pytest.approx(0.88)
+    assert "les signaux refusés auraient perdu 0,88 R chacun en moyenne, selon le juge du bot" in texte
+    v, texte = fiche("resistance")                       # filtre sans aucun jugement
+    assert v["verdict"] == A.PAS_ASSEZ and "juge corrigé" in v["raison"]
+    assert "610 refus jugés par le juge corrigé ; 800 anciens jugements ignorés" in " ".join(A.rapport(maintenant=FIN).split())
+
+
+def test_fiche_filtre_d_un_ancien_tour_reformulee(etat, capsys):
+    """Un verdict ecrit par l'ancienne version (« -1.99 R par cas ») est redit en clair par la fiche, sans attendre un tour."""
+    A.tour(MT.Marche({}), MT.Journal.charger(str(etat)), maintenant=FIN)
+    chemin = etat / "agents_mille_etat" / "verdicts.json"
+    d = json.loads(chemin.read_text(encoding="utf-8"))
+    ag = next(a for a in MT.catalogue() if a["type"] == "bot" and a["p"].get("couche") == "volatilite")
+    d["verdicts"][ag["code"]].update({"verdict": A.NON, "raison": "effet nul ou négatif", "n": 181, "jours": 12, "effet": -1.99,
+                                      "effet_txt": "-1.99 R par cas", "unite": "R", "detail": None})
+    chemin.write_text(json.dumps(d), encoding="utf-8")
+    assert A.main(["x", "agent", str(ag["id"])]) == 0
+    texte = " ".join(capsys.readouterr().out.split())
+    assert "auraient gagné 1,99 R chacun" in texte and "R par cas" not in texte
+
+
 # ------------------------------------------------------------------ verdicts et garde-fou contre la chance
 def test_verdicts_parmi_les_trois_valeurs(bruit):
     V = bruit["verdicts"]

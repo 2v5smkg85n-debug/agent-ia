@@ -366,8 +366,12 @@ def _fmt_effet(s):
         return "—"
     if u == "part":
         return f"{100 * (e + (s.get('base') or 0)):.0f} % des cas" if s.get("base") else f"{100 * e:+.0f} points"
-    if u == "R":
-        return f"{e:+.2f} R par cas"
+    if u == "R":         # controleurs de filtres : e = ce que le refus a evite, en R, par signal refuse
+        if e > 0:
+            return f"les signaux refusés auraient perdu {e:.2f} R chacun en moyenne, selon le juge du bot"
+        if e < 0:
+            return f"les signaux refusés auraient gagné {-e:.2f} R chacun en moyenne, selon le juge du bot"
+        return "les signaux refusés n'auraient ni gagné ni perdu en moyenne, selon le juge du bot"
     if u == "pt":
         return f"{e:+.2f} point par cas"
     return f"{e:+.2f} % par cas"
@@ -394,7 +398,7 @@ def tour(M=None, J=None, dire=None, maintenant=None):
     decisions, audit = decider(stats)
     audit["erreurs"] = erreurs
     audit["fraicheur"] = fraicheur(M, now)
-    audit["journal_bot"] = {"trades": len(J.trades), "vetos": len(J.vetos)}
+    audit["journal_bot"] = {"trades": len(J.trades), "vetos": len(J.vetos), "vetos_anciens": getattr(J, "anciens", 0)}
     verdicts = {}
     for ag in MT.catalogue():
         if ag["type"] == "bureau":
@@ -932,7 +936,8 @@ def rapport(ecrire=False, maintenant=None):
          f"{fr.get('240', fr.get(240, 0))} (4 h), {fr.get('1440', fr.get(1440, 0))} (1 jour).",
          f"- Frais retirés de chaque achat testé : {K.FRAIS_K_MARCHE:.2f} % aller-retour (tarif Kraken)."]
     jb = audit.get("journal_bot") or {}
-    l.append(f"- Journal du bot lu (sans y toucher) : {jb.get('trades', 0)} trades fermés, {jb.get('vetos', 0)} refus jugés.")
+    l.append(f"- Journal du bot lu (sans y toucher) : {jb.get('trades', 0)} trades fermés, {jb.get('vetos', 0)} refus jugés par le juge corrigé"
+             + (f" ; {jb['vetos_anciens']} anciens jugements ignorés (faussés par la devise)." if jb.get("vetos_anciens") else "."))
     l += ["", "GARDE-FOU CONTRE LA CHANCE",
           f"- {audit['testables']} questions avaient assez de cas pour être jugées.",
           f"- {audit['decouverte']} ont passé la période de découverte après correction (Benjamini-Hochberg).",
@@ -1054,8 +1059,14 @@ def cmd_agent(args):
         l.append("Verdict : pas encore de tour.")
     else:
         l.append(f"Verdict : {v['verdict'].upper()} ({v['raison']})")
+        filtre = ag["type"] == "bot" and ag["p"].get("quoi") == "filtre"
         if v["n"]:
-            l.append(f"Mesure : {v['effet_txt']}, {v['n']} cas, {v['jours']} jours différents.")
+            mesure = _fmt_effet(v) if filtre and v.get("unite") == "R" else v["effet_txt"]
+            l.append(f"Mesure : {mesure}, {v['n']} cas, {v['jours']} jours différents.")
+        if filtre:
+            l.append("Lecture : OUI = ce filtre a évité des pertes ; NON = ce n'est pas prouvé, ou ses refus auraient gagné. "
+                     "1 R = la somme risquée sur un trade (la distance du stop). "
+                     "Seuls les jugements du juge corrigé le 6/12/2026 sont comptés.")
         if v.get("avec_frais") and v.get("effet_papier") is not None and v.get("brut") is not None:
             l.append(f"  avant frais {v['brut']:+.2f} % ; avec les frais du bot à blanc {v['effet_papier']:+.2f} % ; avec ceux de Kraken {v['effet']:+.2f} %")
         if v.get("oui_papier"):

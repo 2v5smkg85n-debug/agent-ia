@@ -504,7 +504,8 @@ def _construire():
     # --- 80 controleurs du bot
     for c in COUCHES:
         _fiche(L, "bot", f"Contrôleur du filtre « {c} »",
-               f"Les signaux refusés par le filtre « {c} » du bot auraient-ils perdu (mesure du bot sur les 8 heures suivantes, avant frais) ?",
+               f"Le filtre « {c} » du bot a-t-il eu raison de refuser : les signaux qu'il a refusés auraient-ils perdu, "
+               "selon le juge du bot corrigé (8 heures suivantes, avant frais) ?",
                "bot", "bot", quoi="filtre", couche=c)
     for s in STRATEGIES:
         _fiche(L, "bot", f"Contrôleur de la stratégie « {s} »",
@@ -647,13 +648,17 @@ def categorie_sortie(raison):
     return None
 
 
+JUGE_MIN = 2      # version du juge des refus a partir de laquelle un jugement compte (entonnoir.py, champ "juge")
+
+
 class Journal:
     """Trades fermes du bot et vetos juges de l'entonnoir. Tout est lu, rien n'est ecrit. Fichier absent ou abime :
     listes vides, sans erreur."""
 
-    def __init__(self, trades=None, vetos=None):
+    def __init__(self, trades=None, vetos=None, anciens=0):
         self.trades = trades or []
         self.vetos = vetos or []
+        self.anciens = int(anciens or 0)     # jugements de l'ancien juge (sans champ "juge") : comptes, jamais utilises
 
     @staticmethod
     def charger(racine):
@@ -691,10 +696,20 @@ class Journal:
                 lignes = f.readlines()[-40000:]
         except Exception:
             lignes = []
+        anciens = 0
         for ligne in lignes:
             try:
                 e = json.loads(ligne)
                 if e.get("resultat") not in ("tp", "sl", "neutre"):
+                    continue
+                # 6/12/2026 : l'ancien juge comparait un prix en euros a des bougies en dollars (presque tout sortait
+                # « tp »). Seuls les jugements du juge corrige, marques "juge": 2 ou plus, sont des preuves.
+                try:
+                    version = int(e.get("juge") or 0)
+                except Exception:
+                    version = 0
+                if version < JUGE_MIN:
+                    anciens += 1
                     continue
                 t = _instant(e.get("date"))
                 if t is None:
@@ -702,7 +717,7 @@ class Journal:
                 vetos.append({"t": t, "couche": str(e.get("couche")), "r": float(e.get("r") or 0), "sym": str(e.get("sym") or "")})
             except Exception:
                 continue
-        return Journal(trades, vetos)
+        return Journal(trades, vetos, anciens)
 
 
 # ------------------------------------------------------------------ mesures
@@ -1018,13 +1033,18 @@ def _mes_risque(ag, M):
 def _mes_bot(ag, M, J):
     p = ag["p"]
     quoi = p["quoi"]
+    if quoi == "filtre":
+        v = [x for x in (J.vetos if J is not None else []) if x["couche"] == p["couche"]]
+        if not v:
+            anciens = getattr(J, "anciens", 0) if J is not None else 0
+            if anciens:
+                return _vide("aucun refus de ce filtre jugé par le juge corrigé pour l'instant ; "
+                             f"les {anciens} anciens jugements, faussés par la devise, sont ignorés")
+            return _vide("aucun refus de ce filtre jugé par le juge corrigé pour l'instant")
     if J is None or (not J.trades and not J.vetos):
         return _vide("journal du bot absent ou vide")
     jour = 86400
     if quoi == "filtre":
-        v = [x for x in J.vetos if x["couche"] == p["couche"]]
-        if not v:
-            return _vide("aucun veto jugé pour ce filtre")
         tous = [x["t"] for x in J.vetos]
         return _mesure([(x["t"], -x["r"], x["sym"]) for x in v], jour, (min(tous), max(tous) + 1), unite="R")
     tr = J.trades
