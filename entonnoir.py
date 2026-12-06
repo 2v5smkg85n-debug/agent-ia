@@ -165,31 +165,45 @@ def juger(max_par_appel=15):
         age_h = (now - float(rec.get("ts", 0))) / 3600.0
         if age_h < HEURES:
             continue
-        res, var_fin = "expire", None
+        res, var_fin, ref = "expire", None, None
         if age_h <= 72:
             try:
-                bs = ind.historique_ohlcv(rec["sym"], "1h", min(72, int(age_h) + 4))
+                # Juge n° 2 (6/12/2026) : le prix de depart est pris dans la serie de bougies elle-meme, donc dans la
+                # meme devise que les bougies qui servent a juger. Avant, il venait du prix note par le bot (en euros)
+                # alors que les bougies sont le plus souvent en dollars : l'ecart de change depassait l'objectif et
+                # presque tout etait juge « tp ». Le temps des bougies est en secondes ou en millisecondes selon la source.
+                bs = []
+                for b in (ind.historique_ohlcv(rec["sym"], "1h", min(72, int(age_h) + 4)) or []):
+                    t = float(b.get("temps", 0))
+                    bs.append((t / 1000.0 if t > 1e11 else t, b))
+                bs.sort(key=lambda x: x[0])
                 t0 = float(rec["ts"])
-                apres = [b for b in (bs or []) if float(b.get("temps", 0)) >= t0 - 3600]
-                if not apres:
+                depart = [x for x in bs if x[0] <= t0 < x[0] + 3600]
+                if not depart:
+                    continue                     # bougie de l'instant du refus introuvable : on ne juge pas maintenant
+                t_ref = depart[-1][0]
+                ref = float(depart[-1][1]["cloture"])
+                if ref <= 0:
                     continue
-                ref = float(rec["prix"]) or float(apres[0]["ouverture"])
+                apres = [x[1] for x in bs if t_ref < x[0] <= t_ref + HEURES * 3600]
                 sl = float(rec["sl_pct"]); tp = float(rec.get("tp_pct") or sl * TP_RATIO)
                 res = "neutre"
-                for b in apres[:HEURES + 1]:
+                for b in apres:
                     t_sl = float(b["bas"]) <= ref * (1 - sl / 100)
                     t_tp = float(b["haut"]) >= ref * (1 + tp / 100)
                     if t_sl and t_tp: res = "sl"; break
                     if t_sl: res = "sl"; break
                     if t_tp: res = "tp"; break
-                var_fin = round((float(apres[min(len(apres) - 1, HEURES)]["cloture"]) - ref) / ref * 100, 2)
+                if res == "neutre" and not (apres and bs[-1][0] >= t_ref + HEURES * 3600):
+                    continue                     # les HEURES bougies suivantes ne sont pas encore toutes la
+                var_fin = round((float(apres[-1]["cloture"]) - ref) / ref * 100, 2)
             except Exception:
                 continue
         r = (TP_RATIO if res == "tp" else -1.0 if res == "sl" else
              (round(max(-1.0, min(TP_RATIO, var_fin / float(rec["sl_pct"]))), 2) if var_fin is not None else 0.0))
         e = {"cle": cle, "couche": rec.get("couche"), "sym": rec.get("sym"), "strategie": rec.get("strategie"),
              "date": rec.get("date"), "armee": rec.get("armee", True), "sl_pct": rec.get("sl_pct"), "tp_pct": rec.get("tp_pct"),
-             "resultat": res, "var_fin": var_fin, "r": r}
+             "resultat": res, "var_fin": var_fin, "r": r, "juge": 2, "ref": ref}
         try:
             with _LOCK:
                 with open(LOG_EVAL, "a") as f:
