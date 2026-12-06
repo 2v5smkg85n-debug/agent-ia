@@ -304,3 +304,246 @@ def test_lecture_du_rapport_sans_ecriture(px):
     assert "PROFESSEURS EXTERNES" in px.rapport() and px.fiabilite("NASOS")[2] is False
     assert open(px.FICHIER).read() == avant and os.path.getmtime(px.FICHIER) == date
     assert sorted(os.listdir(os.path.dirname(px.FICHIER))) == ["professeurs_externes.json"]
+
+
+# ------------------------------------------------------------------ l'installateur
+import hashlib      # noqa: E402
+import subprocess   # noqa: E402
+
+import installer_professeurs_devise as INST  # noqa: E402
+
+SHA_AVANT = "6165f4539fc18e3cb0709dd0dafb14c2549b69386a84031508eaf8002adc0983"     # professeurs_externes.py du depot a 405bc40
+
+
+def _versions():
+    """(ancien, actuel) : le professeurs_externes.py d'avant la correction, retrouve en remettant les anciens blocs."""
+    with open(os.path.join(RACINE, "professeurs_externes.py"), encoding="utf-8") as f:
+        actuel = f.read()
+    ancien = actuel
+    for a, n in INST.BLOCS:
+        assert ancien.count(n) == 1
+        ancien = ancien.replace(n, a)
+    return ancien, actuel
+
+
+def test_blocs_de_l_installateur_egaux_au_depot():
+    ancien, actuel = _versions()
+    assert hashlib.sha256(ancien.encode("utf-8")).hexdigest() == SHA_AVANT       # seule version passee du fichier (a9f1805)
+    assert INST.corriger(ancien) == (actuel, "pose")
+    assert INST.corriger(actuel) == (actuel, "deja")
+    a1, n1 = INST.BLOCS[0]
+    a3, n3 = INST.BLOCS[2]
+    for touche in (ancien.replace("def evaluer_votes(", "def autre("), ancien.replace(a3, ""), ancien + a1, ancien.replace(a1, n1),
+                   actuel + a3, actuel.replace(n3, "")):
+        texte, etat = INST.corriger(touche)
+        assert texte == touche and etat not in ("pose", "deja")
+    # ce qui ne devait pas bouger n'a pas bouge : seuils, votes, barriere, bonus, ecriture du fichier
+    for nom in ("_votes_5m", "evaluer_symbole", "_barriere", "bonus_preselection", "journaliser_votes", "_charger", "_sauver"):
+        def corps(texte):
+            debut = texte.index("\ndef " + nom + "(")
+            return texte[debut:texte.index("\n\n\n", debut + 5)]
+        assert corps(ancien) == corps(actuel), nom
+    assert ancien[:ancien.index("def _actif")] == actuel[:actuel.index("def _actif")]
+
+
+def _faux_systeme(dossier, bot):
+    """Faux « sudo » et faux « systemctl » : le service est « actif » si le fichier temoin existe. Avec
+    FAUX_BOT_CASSE=1, le bot ne demarre pas tant que professeurs_externes.py contient le nouveau jugement."""
+    faux = dossier / "fauxbin"
+    faux.mkdir()
+    temoin, journal = dossier / "bot_actif", dossier / "journal"
+    (faux / "sudo").write_text("#!/bin/sh\n[ \"$1\" = \"-n\" ] && shift\n[ \"$FAUX_SUDO_REFUSE\" = \"1\" ] && exit 1\nexec \"$@\"\n", encoding="utf-8")
+    (faux / "systemctl").write_text(
+        "#!/bin/sh\ncase \"$1\" in\n"
+        "  is-active) [ -f '" + str(temoin) + "' ]; exit $? ;;\n"
+        "  stop) echo \"$*\" >> '" + str(journal) + "'; rm -f '" + str(temoin) + "'; exit 0 ;;\n"
+        "  start|restart) echo \"$*\" >> '" + str(journal) + "'\n"
+        "     if [ \"$FAUX_BOT_CASSE\" = \"1\" ] && grep -q 'stats_juge2' '" + str(bot / "professeurs_externes.py") + "'; then exit 0; fi\n"
+        "     cp '" + str(dossier / "stat_neuf") + "' '" + str(dossier / "proc" / "811" / "stat") + "'\n"      # le bot repart : nouveau demarrage
+        "     touch '" + str(temoin) + "'; exit 0 ;;\nesac\nexit 0\n", encoding="utf-8")
+    for nom in ("sudo", "systemctl"):
+        os.chmod(str(faux / nom), 0o755)
+    temoin.write_text("1", encoding="utf-8")
+    tics = int((86400 + 3600) * os.sysconf("SC_CLK_TCK"))
+    (dossier / "stat_neuf").write_text("811 (python3) S 1 " + " ".join(["0"] * 17) + f" {tics} 0 0\n", encoding="utf-8")
+    return str(faux) + os.pathsep + os.environ.get("PATH", "")
+
+
+def _programme(proc, pid, args, unite=None, age_s=3600, cwd=None):
+    """Un faux programme en marche dans le faux /proc : ligne de commande, heure de demarrage, service (cgroup)."""
+    d = proc / str(pid)
+    d.mkdir(exist_ok=True)
+    (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in args) + b"\0")
+    tics = int((86400 - age_s) * os.sysconf("SC_CLK_TCK"))
+    (d / "stat").write_text(f"{pid} (python3 (x)) S 1 " + " ".join(["0"] * 17) + f" {tics} 0 0\n", encoding="utf-8")
+    (d / "cgroup").write_text(f"0::/system.slice/{unite}\n" if unite else "0::/user.slice/user-1000.slice/session-3.scope\n", encoding="utf-8")
+    if cwd and not (d / "cwd").exists():
+        os.symlink(str(cwd), str(d / "cwd"))
+
+
+def _copie(tmp_path, donnees=True):
+    """Un faux dossier du bot (ancien code), un faux /proc : le chat et le tableau de bord tournent depuis une heure
+    sous des noms de service que l'installateur ne connait pas d'avance."""
+    ancien, actuel = _versions()
+    bot = tmp_path / "bot"
+    bot.mkdir()
+    (bot / "professeurs_externes.py").write_text(ancien, encoding="utf-8")
+    for nom, texte in (("paper_trading.py", "def f():\n    import cerveau\n"), ("cerveau.py", "def g():\n    try:\n        import professeurs_externes as _pex\n    except Exception:\n        pass\n"),
+                       ("chat_naturel.py", "import os, json\ndef a():\n    import professeurs_externes as _pex\n"), ("lancer_analyse.py", "import chat_naturel as cn\n"),
+                       ("dashboard_premium.py", "from cerveau import g\n"), ("watchdog.py", "import os\n# import professeurs_externes\n")):
+        (bot / nom).write_text(texte, encoding="utf-8")
+    vieux = json.dumps({"votes": [_vote(5), _vote(30, resultat="tp", rendement=TP)], "stats": _faux_fiable()})
+    if donnees:
+        (bot / "professeurs_externes.json").write_text(vieux, encoding="utf-8")
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    (proc / "stat").write_text(f"cpu 1 2 3\nbtime {int(time.time()) - 86400}\n", encoding="utf-8")
+    ailleurs = tmp_path / "ailleurs"
+    ailleurs.mkdir()
+    _programme(proc, 811, ["/usr/bin/python3", str(bot / "paper_trading.py")], "paper_trading.service")
+    _programme(proc, 812, ["/usr/bin/python3", str(bot / "chat_naturel.py")], "causette.service")
+    _programme(proc, 813, ["python3", "-u", "dashboard_premium.py"], "tableau.service", cwd=bot)
+    _programme(proc, 814, ["python3", "lancer_analyse.py"], None, cwd=bot)
+    _programme(proc, 815, ["/usr/bin/python3", str(bot / "watchdog.py")], "watchdog.service")          # ne charge pas le module
+    _programme(proc, 816, ["/usr/bin/python3", str(ailleurs / "chat_naturel.py")], "autre.service")    # autre dossier
+    _programme(proc, 817, ["/bin/sh", str(bot / "chat_naturel.py")], "coquille.service")               # pas du Python
+    return bot, proc, ancien, actuel, vieux
+
+
+def _lancer(bot, proc, chemin, *args, **env):
+    e = dict(os.environ, CIBLE=str(bot), PATH=chemin, ATTENTE_S="0", PROC_RACINE=str(proc))
+    e.pop("SANS_REDEMARRAGE", None)
+    e.update(env)
+    return subprocess.run([sys.executable, "-B", os.path.join(RACINE, "installer_professeurs_devise.py")] + list(args), env=e,
+                          capture_output=True, text=True, timeout=300)
+
+
+def _garde(bot):
+    d = bot / "sauvegardes" / "professeurs_devise"
+    return sorted(p.name for p in d.iterdir()) if d.exists() else []
+
+
+def test_installateur_normal_puis_relance_puis_annuler(tmp_path):
+    bot, proc, ancien, actuel, vieux = _copie(tmp_path)
+    chemin = _faux_systeme(tmp_path, bot)
+    r = _lancer(bot, proc, chemin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    s = r.stdout
+    assert "PROFESSEURS_DEVISE_POSE" in s and "juge juste le cas d'essai" in s and "paper_trading.service redemarre et en marche" in s
+    assert "repasse « en observation » et perd son bonus" in s and "20 votes juges justes" in s and "45 % d'objectifs" in s
+    assert "Declares fiables par l'ancien jugement (fausse par la devise) : NASOS (39 objectifs sur 40 votes tranches)." in s
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == actuel
+    assert (bot / "professeurs_externes.json").read_text(encoding="utf-8") == vieux           # le fichier des votes n'est pas touche
+    assert _garde(bot) == ["fiche.json", "professeurs_externes.json", "professeurs_externes.py"]
+    assert (bot / "sauvegardes" / "professeurs_devise" / "professeurs_externes.py").read_text(encoding="utf-8") == ancien
+    assert (bot / "sauvegardes" / "professeurs_devise" / "professeurs_externes.json").read_text(encoding="utf-8") == vieux
+    assert not (bot / "professeurs_externes.py.essai_professeurs.py").exists()
+    # les autres programmes restes sur l'ancien code : nommes d'apres ce que dit le systeme, jamais redemarres d'office
+    assert "- chat_naturel.py (numero 812) : service causette.service" in s
+    assert "- dashboard_premium.py (numero 813) : service tableau.service" in s
+    assert "- lancer_analyse.py (numero 814) : aucun service reconnu, a relancer a la main" in s
+    assert "Pour les redemarrer : sudo -n systemctl restart causette.service tableau.service ; echo fin" in s
+    assert "c'est chat_naturel.py qui note et juge les votes. Tant qu'il n'est pas redemarre" in s
+    assert "811" not in s and "watchdog" not in s and "autre.service" not in s and "coquille" not in s
+    assert (tmp_path / "journal").read_text().split("\n")[:2] == ["stop paper_trading.service", "start paper_trading.service"]
+    assert (tmp_path / "journal").read_text().count("\n") == 2
+
+    r = _lancer(bot, proc, chemin)                                    # relance : rien a refaire, le rappel reste
+    assert r.returncode == 0 and "PROFESSEURS_DEVISE_POSE : deja en place." in r.stdout
+    assert "sudo -n systemctl restart causette.service tableau.service ; echo fin" in r.stdout
+    assert (tmp_path / "journal").read_text().count("\n") == 2 and len(_garde(bot)) == 3
+    for pid, args, unite in ((812, ["/usr/bin/python3", str(bot / "chat_naturel.py")], "causette.service"),
+                             (813, ["python3", "-u", "dashboard_premium.py"], "tableau.service")):
+        _programme(proc, pid, args, unite, age_s=-3600)              # redemarres apres la correction
+    os.remove(str(proc / "814" / "cmdline"))
+    r = _lancer(bot, proc, chemin)
+    assert "Aucun autre programme en marche de ce dossier n'a ete trouve avec l'ancien code" in r.stdout and "A savoir" not in r.stdout
+
+    depuis = json.loads(vieux)
+    depuis["stats_juge2"] = {"NASOS": {"n": 1, "tp": 0, "sl": 1, "neutre": 0, "rendement_cumule": -1.5}}
+    (bot / "professeurs_externes.json").write_text(json.dumps(depuis), encoding="utf-8")     # le code corrige a ecrit depuis
+    for pid, args, unite in ((812, ["/usr/bin/python3", str(bot / "chat_naturel.py")], "causette.service"),
+                             (813, ["python3", "-u", "dashboard_premium.py"], "tableau.service")):
+        _programme(proc, pid, args, unite, age_s=1)                  # en marche avec le code corrige au moment d'annuler
+    r = _lancer(bot, proc, chemin, "annuler")
+    assert r.returncode == 0 and "PROFESSEURS_DEVISE_ANNULE" in r.stdout, r.stdout + r.stderr
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == ancien
+    assert (bot / "professeurs_externes.json").read_text(encoding="utf-8") == vieux
+    ranges = [n for n in _garde(bot) if n.startswith("professeurs_externes_juge2.json")]
+    assert len(ranges) == 1 and json.loads((bot / "sauvegardes" / "professeurs_devise" / ranges[0]).read_text()) == depuis
+    assert "ont encore le code corrige en memoire" in r.stdout and "sudo -n systemctl restart causette.service tableau.service ; echo fin" in r.stdout
+    assert (tmp_path / "journal").read_text().count("\n") == 4 and (tmp_path / "bot_actif").exists()
+
+    r = _lancer(bot, proc, chemin)                                    # on peut reposer la correction apres une annulation
+    assert r.returncode == 0 and "PROFESSEURS_DEVISE_POSE : le jugement" in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == actuel
+    noms = _garde(bot)
+    assert len([n for n in noms if n.startswith("professeurs_externes.py")]) == 2            # l'ancienne sauvegarde est gardee aussi
+
+
+def test_installateur_code_non_reconnu_arret_sans_changement(tmp_path):
+    bot, proc, ancien, actuel, vieux = _copie(tmp_path)
+    chemin = _faux_systeme(tmp_path, bot)
+    autre = ancien.replace("if b[\"bas\"] <= stop:", "if b[\"bas\"] < stop:")
+    assert autre != ancien
+    (bot / "professeurs_externes.py").write_text(autre, encoding="utf-8")
+    r = _lancer(bot, proc, chemin)
+    assert r.returncode == 1 and "ARRET" in r.stdout and "n'est pas une version connue" in r.stdout and "Rien n'a ete change" in r.stdout
+    assert "Empreinte sha256 du fichier trouve : " + hashlib.sha256(autre.encode("utf-8")).hexdigest() in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == autre and not (bot / "sauvegardes").exists()
+    assert not (tmp_path / "journal").exists() and (tmp_path / "bot_actif").exists()
+    os.remove(str(bot / "professeurs_externes.py"))
+    r = _lancer(bot, proc, chemin)
+    assert r.returncode == 1 and "introuvable" in r.stdout
+    r = _lancer(bot, proc, chemin, "annuler")
+    assert r.returncode == 0 and "Rien a annuler" in r.stdout
+
+
+def test_installateur_redemarrage_qui_echoue_retour_arriere(tmp_path):
+    bot, proc, ancien, actuel, vieux = _copie(tmp_path)
+    chemin = _faux_systeme(tmp_path, bot)
+    r = _lancer(bot, proc, chemin, FAUX_BOT_CASSE="1")
+    assert r.returncode == 1 and "RETOUR ARRIERE" in r.stdout and "et il tourne" in r.stdout
+    assert "PROFESSEURS_DEVISE_POSE" not in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == ancien           # le code
+    assert (bot / "professeurs_externes.json").read_text(encoding="utf-8") == vieux          # ET le fichier des votes
+    assert (tmp_path / "bot_actif").exists() and not (bot / "professeurs_externes.py.essai_professeurs.py").exists()
+    assert [n for n in _garde(bot) if "pendant_echec" in n] == []                            # rien n'avait ete ecrit entre-temps
+
+
+def test_installateur_sudo_refuse_ou_sans_redemarrage(tmp_path):
+    bot, proc, ancien, actuel, vieux = _copie(tmp_path)
+    chemin = _faux_systeme(tmp_path, bot)
+    r = _lancer(bot, proc, chemin, FAUX_SUDO_REFUSE="1")              # le bot tourne et sudo demande un mot de passe
+    assert r.returncode == 1 and "ARRET" in r.stdout and "Rien n'a ete change" in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == ancien
+    assert (bot / "professeurs_externes.json").read_text(encoding="utf-8") == vieux and not (bot / "sauvegardes").exists()
+    assert not (bot / "professeurs_externes.py.essai_professeurs.py").exists()
+    r = _lancer(bot, proc, chemin, "annuler", FAUX_SUDO_REFUSE="1")
+    assert r.returncode == 0 and "Rien a annuler" in r.stdout
+
+    r = _lancer(bot, proc, chemin, SANS_REDEMARRAGE="1")             # bot en marche, pas de redemarrage : il est dans la liste
+    assert r.returncode == 0 and "Redemarrage saute" in r.stdout and "PROFESSEURS_DEVISE_POSE" in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == actuel and not (tmp_path / "journal").exists()
+    assert "- paper_trading.py (numero 811) : service paper_trading.service" in r.stdout
+    assert "sudo -n systemctl restart causette.service paper_trading.service tableau.service ; echo fin" in r.stdout
+
+    r = _lancer(bot, proc, chemin, "annuler", FAUX_SUDO_REFUSE="1")   # annuler : sudo refuse -> rien ne bouge
+    assert r.returncode == 1 and "Rien n'a ete change" in r.stdout
+    assert (bot / "professeurs_externes.py").read_text(encoding="utf-8") == actuel
+
+
+def test_installateur_bot_arrete_et_aucun_fichier_de_votes(tmp_path):
+    bot, proc, ancien, actuel, vieux = _copie(tmp_path, donnees=False)
+    chemin = _faux_systeme(tmp_path, bot)
+    os.remove(str(tmp_path / "bot_actif"))
+    r = _lancer(bot, proc, chemin)
+    assert r.returncode == 0 and "ne tournait pas" in r.stdout and "PROFESSEURS_DEVISE_POSE" in r.stdout
+    assert "Declares fiables" not in r.stdout
+    assert _garde(bot) == ["fiche.json", "professeurs_externes.py"] and not (tmp_path / "journal").exists()
+    (bot / "professeurs_externes.json").write_text("{\"votes\": []}", encoding="utf-8")       # cree depuis par le code corrige
+    r = _lancer(bot, proc, chemin, "annuler")
+    assert r.returncode == 0 and (bot / "professeurs_externes.py").read_text(encoding="utf-8") == ancien
+    assert not (bot / "professeurs_externes.json").exists()                                    # comme avant : il n'y en avait pas
+    assert len([n for n in _garde(bot) if n.startswith("professeurs_externes_juge2.json")]) == 1
+    assert not (tmp_path / "bot_actif").exists() and not (tmp_path / "journal").exists()
