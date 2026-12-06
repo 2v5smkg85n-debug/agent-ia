@@ -640,3 +640,71 @@ def test_installateur_refuse_sans_rien_changer(tmp_path):
     assert r.returncode == 1 and "ne se compile pas" in r.stdout
     assert sorted(os.listdir(str(tmp_path))) == ["agents_mille_etat", "mauvais", "paper_trading.py", "source_kraken.py"]
     assert not any((tmp_path / nom).exists() for nom in MODULES)
+
+
+def _faux_systeme(dossier):
+    """Un faux « sudo » et un faux « systemctl » (aucun vrai service) : rend le PATH a utiliser."""
+    faux = dossier / "fauxbin"
+    faux.mkdir()
+    temoin = dossier / "service_actif"
+    (faux / "sudo").write_text(
+        "#!/bin/sh\n[ \"$1\" = \"-n\" ] && shift\n[ \"$FAUX_SUDO_REFUSE\" = \"1\" ] && exit 1\nexec \"$@\"\n", encoding="utf-8")
+    (faux / "systemctl").write_text(
+        "#!/bin/sh\ncase \"$1\" in\n"
+        "  is-active) case \"$*\" in *agents_mille*) [ -f '" + str(temoin) + "' ]; exit $? ;; esac; exit 3 ;;\n"
+        "  restart) [ \"$FAUX_SERVICE_CASSE\" = \"1\" ] && rm -f '" + str(temoin) + "' || touch '" + str(temoin) + "'; exit 0 ;;\n"
+        "  disable|stop) rm -f '" + str(temoin) + "'; exit 0 ;;\nesac\nexit 0\n", encoding="utf-8")
+    for nom in ("sudo", "systemctl"):
+        os.chmod(str(faux / nom), 0o755)
+    return str(faux) + os.pathsep + os.environ.get("PATH", "")
+
+
+def test_installateur_service_retour_arriere_et_annulation(tmp_path):
+    bot = tmp_path / "bot"
+    bot.mkdir()
+    (tmp_path / "unites").mkdir()
+    for nom in ("paper_trading.py", "source_kraken.py"):
+        (bot / nom).write_text("# bot\n", encoding="utf-8")
+    unite = tmp_path / "unites" / "agents_mille.service"
+    commun = dict(PATH=_faux_systeme(tmp_path), SANS_SERVICE="", DOSSIER_UNITES=str(tmp_path / "unites"))
+
+    r = _installateur(bot, FAUX_SERVICE_CASSE="1", **commun)        # premiere pose, service qui ne demarre pas
+    assert r.returncode == 1 and "RETOUR ARRIERE" in r.stdout and "tout a ete enleve" in r.stdout
+    assert sorted(os.listdir(str(bot))) == ["agents_mille_etat", "paper_trading.py", "source_kraken.py"]
+    assert not unite.exists() and os.listdir(str(bot / "agents_mille_etat")) == []
+
+    r = _installateur(bot, FAUX_SUDO_REFUSE="1", **commun)          # sudo demande un mot de passe
+    assert r.returncode == 0 and "AGENTS_MILLE_POSES_SANS_SERVICE" in r.stdout and not unite.exists()
+
+    r = _installateur(bot, **commun)                                # cas normal
+    assert r.returncode == 0 and "AGENTS_MILLE_INSTALLES" in r.stdout
+    texte = unite.read_text(encoding="utf-8")
+    assert "Nice=19" in texte and "IOSchedulingClass=idle" in texte and str(bot / "agents_mille.py") + " boucle" in texte
+    assert (tmp_path / "service_actif").exists()
+
+    casse = tmp_path / "casse"
+    casse.mkdir()
+    for nom in MODULES:
+        (casse / nom).write_bytes(open(os.path.join(RACINE, nom), "rb").read() + b"\n# autre version\n")
+    r = _installateur(bot, SOURCE=str(casse), FAUX_SERVICE_CASSE="1", **commun)   # relance qui echoue
+    assert r.returncode == 1 and "RETOUR ARRIERE" in r.stdout and "la version precedente a ete remise" in r.stdout
+    for nom in MODULES:
+        assert (bot / nom).read_bytes() == open(os.path.join(RACINE, nom), "rb").read()
+    assert unite.exists()
+
+    r = _installateur(bot, "annuler", FAUX_SUDO_REFUSE="1", **commun)   # annulation impossible : rien n'est change
+    assert r.returncode == 1 and "ATTENTION" in r.stdout and unite.exists() and (bot / "agents_mille.py").exists()
+    r = _installateur(bot, "annuler", **commun)
+    assert r.returncode == 0 and "AGENTS_MILLE_ANNULES" in r.stdout
+    assert not unite.exists() and not (tmp_path / "service_actif").exists()
+    assert sorted(os.listdir(str(bot))) == ["agents_mille_etat", "paper_trading.py", "source_kraken.py"]
+    assert (bot / "paper_trading.py").read_text(encoding="utf-8") == "# bot\n"
+
+
+def test_francais_des_intitules_et_aucun_fichier_compile():
+    for a in MT.catalogue():
+        for champ in ("intitule", "question"):
+            texte = " " + a[champ] + " "
+            for faute in (" de le ", " de les ", " à le ", " à les ", " de Ethereum ", " que Ethereum ", " de Aave "):
+                assert faute not in texte, (a["id"], a[champ])
+    assert A.sys.dont_write_bytecode is True      # aucun .pyc ecrit dans le dossier du bot

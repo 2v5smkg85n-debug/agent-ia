@@ -41,6 +41,8 @@ import sys
 import textwrap
 import time
 
+sys.dont_write_bytecode = True     # aucun fichier .pyc ecrit dans le dossier du bot : tout reste dans agents_mille_etat/
+
 import agents_mille_calculs as K
 import agents_mille_metiers as MT
 

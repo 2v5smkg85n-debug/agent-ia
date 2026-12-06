@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import time
 
 import agents_mille_calculs as K
@@ -314,8 +315,15 @@ FAMILLES_REUNIES = [f for f, _ in FAMILLES if f != "bureau"]
 
 
 # ------------------------------------------------------------------ construction du catalogue
+def _francais(texte):
+    """Contractions et elisions : « de le » devient « du », « de Ethereum » devient « d'Ethereum »."""
+    texte = texte.replace(" de les ", " des ").replace(" de le ", " du ").replace(" à les ", " aux ").replace(" à le ", " au ")
+    return re.sub(r"\b(d|qu)e (?=[AEIOUÉ])", r"\1'", texte)
+
+
 def _fiche(liste, famille, intitule, question, genre, nature, **p):
-    liste.append({"famille": famille, "intitule": intitule, "question": question, "type": genre, "nature": nature, "p": p})
+    liste.append({"famille": famille, "intitule": _francais(intitule), "question": _francais(question), "type": genre,
+                  "nature": nature, "p": p})
 
 
 def _q_achat(quand, cible, itv, h):

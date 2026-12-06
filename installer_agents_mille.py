@@ -212,6 +212,10 @@ def annuler(tout=False):
         print("Puis relancer : python3 installer_agents_mille.py annuler")
         return 1
     _remettre(AVANT, (fiche or {}).get("avant") or [])
+    cache = os.path.join(RACINE, "__pycache__")
+    for nom in (os.listdir(cache) if os.path.isdir(cache) else []):
+        if nom.startswith("agents_mille") and nom.endswith(".pyc"):
+            os.remove(os.path.join(cache, nom))
     if tout:
         shutil.rmtree(ETAT, ignore_errors=True)
         print("Dossier agents_mille_etat/ enleve (bougies gardees, comptes rendus, propositions).")
@@ -252,6 +256,7 @@ def installer(version):
     if premiere:
         _garder(AVANT)
         fiche = {"avant": presents, "service_avant": service_existait}
+    fiche_precedente = dict(fiche)
     fiche.update({"version": version or "locale", "date": time.strftime("%Y-%m-%d %H:%M:%S")})
     with open(FICHE, "w", encoding="utf-8") as f:
         json.dump(fiche, f)
@@ -266,9 +271,15 @@ def installer(version):
             suite = "la version precedente a ete remise" + (" et son service tourne." if _actif() else f". ATTENTION : son service ne tourne pas (sudo systemctl status {SERVICE}).")
         else:
             propre = _enlever_service()
-            suite = "tout a ete enleve." if propre else f"les fichiers ont ete enleves. ATTENTION : le service reste a enlever (sudo systemctl disable --now {SERVICE})."
+            fait = "les fichiers d'avant ont ete remis, le service nouveau a ete enleve." if presents else "tout a ete enleve."
+            suite = fait if propre else f"les fichiers ont ete remis comme avant. ATTENTION : le service reste a enlever (sudo systemctl disable --now {SERVICE})."
         if premiere:
             shutil.rmtree(POSE, ignore_errors=True)
+        else:
+            if os.path.isfile(os.path.join(POSE, SERVICE)):
+                os.remove(os.path.join(POSE, SERVICE))
+            with open(FICHE, "w", encoding="utf-8") as f:
+                json.dump(fiche_precedente, f)       # la fiche redit la version qui est reellement en place
         print(f"RETOUR ARRIERE : {raison} ; {suite}")
         print(f"Le bot n'a pas ete touche ({SERVICE_BOT} : {'en marche' if _actif(SERVICE_BOT) else 'pas en marche'}).")
         return 1
@@ -293,7 +304,7 @@ def installer(version):
         print("AGENTS_MILLE_POSES_SANS_SERVICE : fichiers en place, aucun service.")
         return 0
     print(f"{SERVICE} cree et en marche (priorite basse : Nice=19, disque idle, 30 % d'un coeur au plus).")
-    print("Premier passage : environ 5 a 10 minutes (une centaine de demandes a Kraken, espacees). Ensuite un passage par heure.")
+    print("Premier passage : environ 4 a 10 minutes (une centaine de demandes a Kraken, espacees). Ensuite un passage par heure.")
     print("Lire le compte rendu : python3 agents_mille.py rapport")
     print("AGENTS_MILLE_INSTALLES : 1000 agents en observation. Aucun ne peut ouvrir de position.")
     return 0
