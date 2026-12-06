@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""installer_agents_mille.py — installe les 1000 agents d'observation a cote du bot (6/12/2026).
+
+Ce que fait ce script, et rien d'autre :
+  1. controle le dossier du bot (paper_trading.py et source_kraken.py presents, Python assez recent) ;
+  2. telecharge les trois fichiers du module (agents_mille.py, agents_mille_calculs.py, agents_mille_metiers.py)
+     depuis GitHub, a la version exacte donnee en argument, dans un dossier d'essai ;
+  3. verifie qu'ils se compilent et que le catalogue compte bien 1000 metiers differents ;
+  4. les pose dans le dossier du bot (une version precedente est gardee de cote) ;
+  5. cree un service a part, agents_mille.service, en priorite basse (Nice=19, disque en « idle », 30 % d'un coeur au
+     plus, memoire plafonnee), le demarre et verifie qu'il tourne ;
+  6. si quelque chose echoue, remet tout comme avant et le dit.
+Il ne touche ni a paper_trading.py, ni a paper_trading.service, ni a .env, ni a aucun fichier du bot.
+Sans droit « sudo » sans mot de passe : les fichiers sont poses, le service n'est pas cree, et le script le dit.
+
+Installer (depuis ~/agent-ia) : python3 installer_agents_mille.py <version : 40 caracteres>
+Revenir en arriere            : python3 installer_agents_mille.py annuler        (garde les comptes rendus)
+Tout enlever                  : python3 installer_agents_mille.py annuler tout
+Sans service                  : SANS_SERVICE=1 python3 installer_agents_mille.py <version>
+"""
+import getpass
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+RACINE = os.environ.get("CIBLE") or os.path.dirname(os.path.abspath(__file__))
+DEPOT = "https://raw.githubusercontent.com/2v5smkg85n-debug/agent-ia"
+FICHIERS = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py"]
+REQUIS = ["paper_trading.py", "source_kraken.py"]
+ETAT = os.path.join(RACINE, "agents_mille_etat")
+POSE = os.path.join(ETAT, "installation")
+ESSAI = os.path.join(POSE, "essai")
+AVANT = os.path.join(POSE, "avant")              # ce qu'il y avait avant la toute premiere installation
+PRECEDENT = os.path.join(POSE, "precedent")      # ce qu'il y avait avant cette installation-ci
+FICHE = os.path.join(POSE, "fiche.json")
+SERVICE = "agents_mille.service"
+SERVICE_BOT = "paper_trading.service"
+DOSSIER_UNITES = os.environ.get("DOSSIER_UNITES") or "/etc/systemd/system"
+UNITE = os.path.join(DOSSIER_UNITES, SERVICE)
+
+
+def unite():
+    """Le texte du service : priorite basse, ressources plafonnees, relance douce."""
+    return "\n".join([
+        "[Unit]",
+        "Description=Les 1000 agents d'observation du bot (aucun droit d'ouvrir une position)",
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        f"User={getpass.getuser()}",
+        f"WorkingDirectory={RACINE}",
+        f"ExecStart={sys.executable} {os.path.join(RACINE, 'agents_mille.py')} boucle",
+        f"EnvironmentFile=-{os.path.join(ETAT, 'reglages.env')}",
+        "Environment=PYTHONUNBUFFERED=1",
+        "Nice=19",
+        "IOSchedulingClass=idle",
+        "CPUQuota=30%",
+        "MemoryMax=500M",
+        "Restart=always",
+        "RestartSec=120",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        ""])
+
+
+def _sudo(*cmd, delai=120):
+    """True si la commande, lancee par sudo sans mot de passe (ou directement si on est deja root), a reussi."""
+    try:
+        prefixe = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        return subprocess.run(prefixe + list(cmd), timeout=delai, capture_output=True).returncode == 0
+    except Exception:
+        return False
+
+
+def _actif(service=SERVICE):
+    try:
+        return subprocess.run(["systemctl", "is-active", "--quiet", service], timeout=20).returncode == 0
+    except Exception:
+        return False
+
+
+def _lire_fiche():
+    try:
+        with open(FICHE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _telecharger(version):
+    """Met les fichiers du module dans le dossier d'essai. Rend None, ou le message d'erreur."""
+    shutil.rmtree(ESSAI, ignore_errors=True)
+    os.makedirs(ESSAI)
+    source = os.environ.get("SOURCE")            # essais : un dossier local a la place de GitHub
+    for nom in FICHIERS:
+        cible = os.path.join(ESSAI, nom)
+        try:
+            if source:
+                shutil.copyfile(os.path.join(source, nom), cible)
+            else:
+                req = urllib.request.Request(f"{DEPOT}/{version}/{nom}", headers={"User-Agent": "agent-ia/1.0"})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    contenu = r.read()
+                with open(cible, "wb") as f:
+                    f.write(contenu)
+        except Exception as e:
+            return f"{nom} n'a pas pu etre telecharge ({str(e)[:120]})"
+        if os.path.getsize(cible) < 2000:
+            return f"{nom} est trop court pour etre le bon fichier"
+    return None
+
+
+def _controler(dossier):
+    """Les fichiers se compilent-ils, et le catalogue compte-t-il 1000 metiers differents ? None ou le message."""
+    for nom in FICHIERS:
+        try:
+            with open(os.path.join(dossier, nom), encoding="utf-8") as f:
+                compile(f.read(), nom, "exec")   # controle de syntaxe seul, aucun fichier ecrit
+        except Exception as e:
+            return f"{nom} ne se compile pas ({str(e)[:120]})"
+    code = ("import agents_mille_metiers as m; c = m.catalogue(); "
+            "print('CATALOGUE', len(c), len({a['intitule'] for a in c}), len({a['question'] for a in c}))")
+    try:
+        r = subprocess.run([sys.executable, "-B", "-c", code], cwd=dossier, capture_output=True, text=True, timeout=180)
+    except Exception as e:
+        return f"le catalogue ne repond pas ({str(e)[:120]})"
+    lignes = (r.stdout or "").strip().splitlines()
+    if r.returncode != 0 or not lignes or lignes[-1] != "CATALOGUE 1000 1000 1000":
+        return "le catalogue ne compte pas 1000 metiers differents (" + ((r.stderr or r.stdout or "").strip()[-160:] or "aucune reponse") + ")"
+    return None
+
+
+def _garder(dossier):
+    """Copie dans `dossier` les fichiers du module deja presents. Rend la liste de ceux qui existaient."""
+    shutil.rmtree(dossier, ignore_errors=True)
+    os.makedirs(dossier)
+    presents = []
+    for nom in FICHIERS:
+        chemin = os.path.join(RACINE, nom)
+        if os.path.isfile(chemin):
+            shutil.copy2(chemin, os.path.join(dossier, nom))
+            presents.append(nom)
+    return presents
+
+
+def _remettre(dossier, presents):
+    """Remet les fichiers gardes dans `dossier` ; ceux qui n'existaient pas sont enleves."""
+    for nom in FICHIERS:
+        chemin = os.path.join(RACINE, nom)
+        if nom in presents and os.path.isfile(os.path.join(dossier, nom)):
+            shutil.copy2(os.path.join(dossier, nom), chemin)
+        elif os.path.isfile(chemin):
+            os.remove(chemin)
+
+
+def _essai_a_blanc():
+    """Le module pose repond-il ? (commande « liste », sans reseau)"""
+    try:
+        r = subprocess.run([sys.executable, "-B", os.path.join(RACINE, "agents_mille.py"), "liste"], cwd=RACINE,
+                           capture_output=True, text=True, timeout=180)
+        return r.returncode == 0 and "1000 agents" in (r.stdout or "")
+    except Exception:
+        return False
+
+
+def _enlever_service():
+    """Arrete et enleve le service. True si plus rien ne reste (ou s'il n'y avait rien)."""
+    if not os.path.isfile(UNITE) and not _actif():
+        return True
+    _sudo("systemctl", "disable", "--now", SERVICE)
+    _sudo("rm", "-f", UNITE)
+    _sudo("systemctl", "daemon-reload")
+    return not os.path.isfile(UNITE) and not _actif()
+
+
+def _poser_service(existait):
+    """Cree (ou met a jour) et demarre le service. Rend 'marche', 'sans_sudo' ou 'echec'."""
+    if os.environ.get("SANS_SERVICE") == "1":
+        return "sans_sudo"
+    if not _sudo("true", delai=20):
+        return "sans_sudo"
+    brouillon = os.path.join(POSE, SERVICE)
+    with open(brouillon, "w", encoding="utf-8") as f:
+        f.write(unite())
+    if existait:
+        shutil.copy2(UNITE, os.path.join(PRECEDENT, SERVICE))
+    if not _sudo("cp", brouillon, UNITE) or not _sudo("chmod", "644", UNITE) or not _sudo("systemctl", "daemon-reload"):
+        return "echec"
+    if not _sudo("systemctl", "enable", SERVICE) or not _sudo("systemctl", "restart", SERVICE):
+        return "echec"
+    time.sleep(int(os.environ.get("ATTENTE_S", "15")))
+    return "marche" if _actif() else "echec"
+
+
+def annuler(tout=False):
+    fiche = _lire_fiche()
+    restes = [nom for nom in FICHIERS if os.path.isfile(os.path.join(RACINE, nom))]
+    if not fiche and not restes and not os.path.isfile(UNITE) and not (tout and os.path.isdir(ETAT)):
+        print("Rien a annuler : les 1000 agents ne sont pas installes ici.")
+        return 0
+    if not _enlever_service():
+        print("ATTENTION : le service n'a pas pu etre enleve (sudo demande un mot de passe). Rien d'autre n'a ete change.")
+        print(f"A lancer : sudo systemctl disable --now {SERVICE} ; sudo rm -f {UNITE} ; sudo systemctl daemon-reload")
+        print("Puis relancer : python3 installer_agents_mille.py annuler")
+        return 1
+    _remettre(AVANT, (fiche or {}).get("avant") or [])
+    if tout:
+        shutil.rmtree(ETAT, ignore_errors=True)
+        print("Dossier agents_mille_etat/ enleve (bougies gardees, comptes rendus, propositions).")
+    else:
+        shutil.rmtree(POSE, ignore_errors=True)
+        print("Les comptes rendus restent dans agents_mille_etat/ (pour tout enlever : python3 installer_agents_mille.py annuler tout).")
+    print(f"Le bot n'a pas ete touche ({SERVICE_BOT} : {'en marche' if _actif(SERVICE_BOT) else 'pas en marche'}).")
+    print("AGENTS_MILLE_ANNULES : service arrete et enleve, fichiers du module enleves.")
+    return 0
+
+
+def installer(version):
+    if sys.version_info < (3, 8):
+        print("ARRET : il faut Python 3.8 ou plus recent. Rien n'a ete change.")
+        return 1
+    local = bool(os.environ.get("SOURCE"))
+    if not local and (len(version) != 40 or any(c not in "0123456789abcdef" for c in version)):
+        print("ARRET : il faut donner la version exacte (40 caracteres) : python3 installer_agents_mille.py <version>. Rien n'a ete change.")
+        return 1
+    for nom in REQUIS:
+        if not os.path.isfile(os.path.join(RACINE, nom)):
+            print(f"ARRET : {nom} introuvable dans {RACINE}. Ce n'est pas le dossier du bot, ou le bot n'est pas a jour. Rien n'a ete change.")
+            return 1
+    bot_avant = _actif(SERVICE_BOT)
+    os.makedirs(POSE, exist_ok=True)
+
+    erreur = _telecharger(version) or _controler(ESSAI)
+    if erreur:
+        shutil.rmtree(ESSAI, ignore_errors=True)
+        print(f"ARRET : {erreur}. Rien n'a ete change.")
+        return 1
+    print("Fichiers telecharges et controles : 1000 metiers differents.")
+
+    fiche = _lire_fiche()
+    premiere = fiche is None
+    presents = _garder(PRECEDENT)
+    service_existait = os.path.isfile(UNITE)
+    if premiere:
+        _garder(AVANT)
+        fiche = {"avant": presents, "service_avant": service_existait}
+    fiche.update({"version": version or "locale", "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+    with open(FICHE, "w", encoding="utf-8") as f:
+        json.dump(fiche, f)
+
+    def retour(raison):
+        _remettre(PRECEDENT, presents)
+        if service_existait and os.path.isfile(os.path.join(PRECEDENT, SERVICE)):
+            _sudo("cp", os.path.join(PRECEDENT, SERVICE), UNITE)
+            _sudo("systemctl", "daemon-reload")
+            _sudo("systemctl", "restart", SERVICE)
+            time.sleep(5)
+            suite = "la version precedente a ete remise" + (" et son service tourne." if _actif() else f". ATTENTION : son service ne tourne pas (sudo systemctl status {SERVICE}).")
+        else:
+            propre = _enlever_service()
+            suite = "tout a ete enleve." if propre else f"les fichiers ont ete enleves. ATTENTION : le service reste a enlever (sudo systemctl disable --now {SERVICE})."
+        if premiere:
+            shutil.rmtree(POSE, ignore_errors=True)
+        print(f"RETOUR ARRIERE : {raison} ; {suite}")
+        print(f"Le bot n'a pas ete touche ({SERVICE_BOT} : {'en marche' if _actif(SERVICE_BOT) else 'pas en marche'}).")
+        return 1
+
+    for nom in FICHIERS:
+        shutil.copyfile(os.path.join(ESSAI, nom), os.path.join(RACINE, nom))
+    shutil.rmtree(ESSAI, ignore_errors=True)
+    if not _essai_a_blanc():
+        return retour("le module pose ne repond pas")
+    print("Module pose dans le dossier du bot : agents_mille.py repond.")
+
+    etat = _poser_service(service_existait)
+    if etat == "echec":
+        return retour("le service ne demarre pas")
+    if bot_avant and not _actif(SERVICE_BOT):
+        print(f"ATTENTION : {SERVICE_BOT} tournait avant et ne tourne plus. Ce script n'y a pas touche ; a verifier : sudo systemctl status {SERVICE_BOT}")
+    else:
+        print(f"Le bot n'a pas ete touche ({SERVICE_BOT} : {'en marche' if bot_avant else 'pas en marche'}, comme avant).")
+    if etat == "sans_sudo":
+        print("SERVICE NON CREE : sudo demande un mot de passe (ou SANS_SERVICE=1). Les agents ne tournent donc pas tout seuls.")
+        print("A la main, sans service : python3 agents_mille.py tour ; python3 agents_mille.py generale ; python3 agents_mille.py rapport")
+        print("AGENTS_MILLE_POSES_SANS_SERVICE : fichiers en place, aucun service.")
+        return 0
+    print(f"{SERVICE} cree et en marche (priorite basse : Nice=19, disque idle, 30 % d'un coeur au plus).")
+    print("Premier passage : environ 5 a 10 minutes (une centaine de demandes a Kraken, espacees). Ensuite un passage par heure.")
+    print("Lire le compte rendu : python3 agents_mille.py rapport")
+    print("AGENTS_MILLE_INSTALLES : 1000 agents en observation. Aucun ne peut ouvrir de position.")
+    return 0
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args and args[0] == "annuler":
+        sys.exit(annuler(tout=(len(args) > 1 and args[1] == "tout")))
+    sys.exit(installer(args[0].strip().lower() if args else ""))

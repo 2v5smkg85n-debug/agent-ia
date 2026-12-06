@@ -1,0 +1,642 @@
+# -*- coding: utf-8 -*-
+"""Tests des 1000 agents d'observation (agents_mille*.py, 06/12/2026). Aucun appel reseau : bougies simulees."""
+import ast
+import hashlib
+import json
+import math
+import os
+import random
+import socket
+import subprocess
+import sys
+
+import pytest
+
+RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if RACINE not in sys.path:
+    sys.path.insert(0, RACINE)
+
+import agents_mille as A  # noqa: E402
+import agents_mille_calculs as K  # noqa: E402
+import agents_mille_metiers as MT  # noqa: E402
+import installer_agents_mille as INST  # noqa: E402
+
+MODULES = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py"]
+FIN = 1796500000 - 1796500000 % 86400          # 5 decembre 2026, minuit UTC
+NOMS_FRAIS = ["FRAIS_ACHAT", "FRAIS_VENTE_LIMITE", "FRAIS_VENTE_MARCHE", "FRAIS_K_MARCHE", "FRAIS_K_LIMITE", "FRAIS_PAPIER"]
+
+
+# ------------------------------------------------------------------ bougies simulees
+def marche(graine, derive=0.0, paires=None, jours=720, n1h=1440, sous=4, vol=0.006):
+    """Marche au hasard : chaque heure est faite de `sous` petits pas, et les bougies de 4 heures et d'un jour sont
+    bien la somme des bougies d'une heure. derive = pente ajoutee a chaque petit pas (0 : bruit pur)."""
+    r = random.Random(graine)
+    g, s = r.gauss, vol / math.sqrt(sous)
+    series = {}
+    for sym, _ in MT.PAIRES:
+        if paires is not None and sym not in paires:
+            continue
+        H, p, t0 = [], 100.0, FIN - jours * 86400
+        for i in range(jours * 24):
+            o = h = b = p
+            for _k in range(sous):
+                p *= math.exp(g(derive, s))
+                h, b = max(h, p), min(b, p)
+            H.append([t0 + i * 3600, o, h, b, p, abs(g(1000, 300))])
+
+        def groupe(k):
+            return [[H[j][0], H[j][1], max(x[2] for x in H[j:j + k]), min(x[3] for x in H[j:j + k]), H[j + k - 1][4],
+                     sum(x[5] for x in H[j:j + k])] for j in range(0, len(H), k)]
+        series[(sym, 60)] = K.Serie(sym, 60, H[-n1h:])
+        series[(sym, 240)] = K.Serie(sym, 240, groupe(4)[-720:])
+        series[(sym, 1440)] = K.Serie(sym, 1440, groupe(24))
+    return MT.Marche(series)
+
+
+@pytest.fixture(autouse=True)
+def _reseau_coupe(monkeypatch):
+    """Toute tentative de connexion fait echouer le test."""
+    def refus(*a, **k):
+        raise AssertionError("appel reseau interdit dans les tests")
+    monkeypatch.setattr(socket.socket, "connect", refus)
+    monkeypatch.setattr(socket, "create_connection", refus)
+    monkeypatch.delenv("AGENTS_TELEGRAM", raising=False)
+
+
+@pytest.fixture()
+def etat(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "ETAT", str(tmp_path / "agents_mille_etat"))
+    monkeypatch.setattr(A, "RACINE", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture(scope="module")
+def bruit(tmp_path_factory):
+    """Un tour complet, les reunions et le compte rendu sur du bruit pur (aucune regle ne peut y gagner)."""
+    dossier = tmp_path_factory.mktemp("bruit")
+    mp = pytest.MonkeyPatch()
+    mp.setattr(A, "ETAT", str(dossier / "agents_mille_etat"))
+    mp.setattr(A, "RACINE", str(dossier))
+    try:
+        M, J = marche(1), MT.Journal.charger(str(dossier))
+        tour = A.tour(M, J, maintenant=FIN + 3600)
+        pv = A.reunion_familles(M, J, maintenant=FIN + 3600)
+        generale = A.reunion_generale(M, J, maintenant=FIN + 3600)
+        final = A.lire_verdicts()
+        rapport = A.rapport(maintenant=FIN + 3600)
+        fichiers = sorted(os.path.relpath(os.path.join(b, f), str(dossier)) for b, _, fs in os.walk(str(dossier)) for f in fs)
+    finally:
+        mp.undo()
+    return {"M": M, "tour": tour, "pv": pv, "generale": generale, "verdicts": final["verdicts"], "rapport": rapport,
+            "fichiers": fichiers, "dossier": dossier}
+
+
+def _par_code():
+    return {a["code"]: a for a in MT.catalogue()}
+
+
+def _oui(verdicts, garder):
+    pc = _par_code()
+    return [pc[c] for c, v in verdicts.items() if v["verdict"] == A.OUI and garder(pc[c])]
+
+
+# ------------------------------------------------------------------ le catalogue : 1000 agents, 1000 metiers
+def test_exactement_mille_agents():
+    cat = MT.catalogue()
+    assert len(cat) == 1000
+    assert [a["id"] for a in cat] == list(range(1, 1001))
+    compte = {}
+    for a in cat:
+        compte[a["famille"]] = compte.get(a["famille"], 0) + 1
+    assert compte == MT.EFFECTIFS
+    assert sum(MT.EFFECTIFS.values()) == 1000
+    assert set(compte) == {f for f, _ in MT.FAMILLES} and len(MT.FAMILLES) == 10
+
+
+def test_un_metier_different_par_agent():
+    cat = MT.catalogue()
+
+    def net(texte):
+        return " ".join(texte.lower().split())
+    for champ in ("intitule", "question", "signature", "code"):
+        assert len({net(a[champ]) for a in cat}) == 1000, f"doublon dans {champ}"
+    # la signature ne depend que du genre et des parametres : deux agents ne font jamais le meme calcul
+    assert len({(a["type"], json.dumps(a["p"], sort_keys=True, ensure_ascii=False)) for a in cat}) == 1000
+    for a in cat:
+        assert a["intitule"].strip() and a["question"].strip().endswith("?")
+        assert a["nature"] in ("entree", "constat", "bot", "bureau")
+
+
+def test_bureau_contradicteurs_et_auditeurs():
+    roles = {}
+    for a in MT.catalogue():
+        if a["famille"] == "bureau":
+            roles[a["p"]["role"]] = roles.get(a["p"]["role"], 0) + 1
+    assert roles == {"president_general": 1, "secretaire_general": 1, "president": 9, "secretaire": 9,
+                     "contradicteur": 10, "auditeur": 10}
+    assert len(MT.CONTRADICTEURS) == 10 and len(MT.AUDITEURS) == 10
+
+
+def test_paires_du_bot_et_frais_de_kraken():
+    import kraken_paper
+    import prix_revolut
+    with open(os.path.join(RACINE, "paper_trading.py"), encoding="utf-8") as f:
+        arbre = ast.parse(f.read())
+    marches = next(n.value for n in arbre.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MARCHES_PAPER")
+    du_bot = [k.value for k in marches.keys]
+    attendu = [s for s in du_bot if s.endswith("USDT") and prix_revolut.negociable(s)]
+    assert sorted(s for s, _ in MT.PAIRES) == sorted(attendu)
+    assert K.FRAIS_ACHAT == kraken_paper.PALIERS[0][2] == K.FRAIS_VENTE_MARCHE
+    assert K.FRAIS_VENTE_LIMITE == kraken_paper.PALIERS[0][1]
+    assert K.FRAIS_K_MARCHE == pytest.approx(1.6) and K.FRAIS_K_LIMITE == pytest.approx(1.2)
+
+
+# ------------------------------------------------------------------ ni IA, ni Binance, ni droit d'ouvrir
+def _imports(chemin):
+    with open(chemin, encoding="utf-8") as f:
+        arbre = ast.parse(f.read())
+    noms = set()
+    for n in ast.walk(arbre):
+        if isinstance(n, ast.Import):
+            noms |= {x.name.split(".")[0] for x in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            noms.add((n.module or "").split(".")[0])
+    return noms
+
+
+def test_aucun_modele_d_ia_aucune_dependance_nouvelle():
+    permis = {"json", "os", "re", "sys", "textwrap", "time", "math", "random", "collections", "calendar", "hashlib", "fcntl",
+              "getpass", "shutil", "subprocess", "urllib",
+              "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte"}
+    for nom in MODULES + ["installer_agents_mille.py"]:
+        en_trop = _imports(os.path.join(RACINE, nom)) - permis
+        assert not en_trop, f"{nom} importe {sorted(en_trop)}"
+    interdits = ["openai", "anthropic", "mistral", "gemini", "ollama", "groq", "llm", "gpt", "claude", "cerveau", "chat_naturel",
+                 "api_key", "completions"]
+    for nom in MODULES:
+        with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
+            texte = f.read().lower()
+        for mot in interdits:
+            assert mot not in texte, f"{nom} mentionne {mot}"
+
+
+def test_aucune_adresse_binance_ni_autre_adresse():
+    for nom in MODULES + ["installer_agents_mille.py"]:
+        with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
+            texte = f.read()
+        assert "binance" not in texte.lower(), nom
+        if nom in MODULES:
+            assert "http" not in texte.lower(), f"{nom} contient une adresse"
+            assert "urllib" not in texte and "socket" not in texte and "requests" not in texte
+        else:
+            adresses = [m for m in texte.split() if "http" in m]
+            assert adresses and all("raw.githubusercontent.com/2v5smkg85n-debug/agent-ia" in m for m in adresses)
+
+
+def test_aucun_lien_avec_ce_qui_ouvre_des_positions():
+    """Le module n'importe ni le bot, ni l'entonnoir, ni le laboratoire, ni le registre : il ne peut rien ouvrir."""
+    for nom in MODULES:
+        assert not _imports(os.path.join(RACINE, nom)) & {"paper_trading", "entonnoir", "laboratoire", "registre_strategies",
+                                                         "kraken_paper", "revolut_x", "stop_atr"}
+        with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
+            texte = f.read()
+        for mot in ("promouvoir", "promotion_labo", "ouvrir_position", "acheter(", "hook_entree", "_veto("):
+            assert mot not in texte, f"{nom} contient {mot}"
+
+
+def test_ecritures_seulement_dans_le_dossier_d_etat(etat):
+    """Les deux modules de calcul n'ecrivent rien ; agents_mille.py n'ecrit que par ses fonctions gardees."""
+    for nom in MODULES:
+        with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
+            arbre = ast.parse(f.read())
+        for n in ast.walk(arbre):
+            if isinstance(n, ast.Call):
+                cible = getattr(n.func, "attr", getattr(n.func, "id", ""))
+                assert cible not in ("remove", "unlink", "rmtree", "rename", "copy", "copy2", "copyfile", "move", "system",
+                                     "Popen", "run", "call", "chmod", "mkdir", "write_text"), f"{nom} appelle {cible}"
+                if cible == "open":
+                    mode = n.args[1].value if len(n.args) > 1 else next((k.value.value for k in n.keywords if k.arg == "mode"), "r")
+                    if mode != "r":
+                        assert nom == "agents_mille.py", f"{nom} ouvre un fichier en ecriture"
+    for chemin in (str(etat / "paper_trading.json"), str(etat / ".env"), "/tmp/ailleurs.json",
+                   str(etat / "agents_mille_etat" / ".." / "registre_strategies.json")):
+        with pytest.raises(RuntimeError):
+            A._ecrire_json(chemin, {"x": 1})
+        with pytest.raises(RuntimeError):
+            A._ajouter(chemin, {"x": 1})
+        assert not os.path.exists(chemin)
+    A._ecrire_json(A._chemin("essai.json"), {"x": 1})
+    assert A._lire_json(A._chemin("essai.json")) == {"x": 1}
+
+
+def test_fichiers_du_bot_jamais_touches(bruit):
+    """Apres un tour, les reunions et le compte rendu, rien n'existe hors du dossier d'etat."""
+    assert bruit["fichiers"], "rien n'a ete ecrit"
+    assert all(f.startswith("agents_mille_etat" + os.sep) for f in bruit["fichiers"]), bruit["fichiers"]
+    for nom in ("verdicts.json", "reunions.json", "generale.json", "rapport.txt", "historique.jsonl"):
+        assert os.path.join("agents_mille_etat", nom) in bruit["fichiers"]
+
+
+def test_journal_du_bot_lu_sans_etre_modifie(etat):
+    trades = []
+    for i in range(400):
+        avant = i < 200
+        jour = (1 + i % 28) if avant else (26 + (i - 200) % 10)
+        mois = "10" if avant else "11"
+        if not avant and jour > 30:
+            mois, jour = "12", jour - 30
+        stop = (i % 100) < (31 if avant else 57)
+        trades.append({"symbole": "BTCUSDT", "prix_entree": 100.0, "montant_eur": 50.0, "gain_eur": (-0.6 if stop else 0.5) + i * 1e-6,
+                       "raison": "STOP-LOSS (-1.2%)" if stop else "TAKE-PROFIT (+1.0%)", "strategie": "RSI Mean Reversion",
+                       "date_ouverture": f"2026-{mois}-{jour:02d} {i % 20:02d}:00", "date_fermeture": f"2026-{mois}-{jour:02d} {i % 20 + 3:02d}:{i % 60:02d}",
+                       "sl_risque": 2.0 if avant else 1.0})
+    chemins = {"paper_trading.json": json.dumps({"capital": 1000, "trades_fermes": trades}),
+               "registre_strategies.json": "{}", ".env": "CLE=secret\n", "entonnoir_eval.jsonl": "pas du json\n"}
+    for nom, contenu in chemins.items():
+        (etat / nom).write_text(contenu, encoding="utf-8")
+    empreintes = {nom: hashlib.sha256((etat / nom).read_bytes()).hexdigest() for nom in chemins}
+    J = MT.Journal.charger(str(etat))
+    assert len(J.trades) == 400 and J.vetos == []
+    e = A.tour(MT.Marche({}), J, maintenant=FIN)
+    for nom in chemins:
+        assert hashlib.sha256((etat / nom).read_bytes()).hexdigest() == empreintes[nom], f"{nom} a change"
+    assert sorted(os.listdir(str(etat))) == sorted(list(chemins) + ["agents_mille_etat"])
+    assert len(e["verdicts"]) == 1000
+    ag = next(a for a in MT.catalogue() if a["type"] == "bot" and a["p"]["quoi"] == "part_stops")
+    v = e["verdicts"][ag["code"]]
+    assert "31 % avant le 11/11" in v["detail"] and "57 % depuis le 26/11" in v["detail"]
+
+
+def test_journal_absent_pas_assez_de_preuves(bruit):
+    bot = [v for c, v in bruit["verdicts"].items() if c.startswith("bot-")]
+    assert len(bot) == MT.EFFECTIFS["bot"]
+    assert all(v["verdict"] == A.PAS_ASSEZ and not v["erreur"] for v in bot)
+
+
+# ------------------------------------------------------------------ verdicts et garde-fou contre la chance
+def test_verdicts_parmi_les_trois_valeurs(bruit):
+    V = bruit["verdicts"]
+    assert len(V) == 1000 and set(V) == {a["code"] for a in MT.catalogue()}
+    for v in V.values():
+        assert v["verdict"] in (A.OUI, A.NON, A.PAS_ASSEZ)
+        assert isinstance(v["n"], int) and v["raison"] and v["effet_txt"]
+        assert not v["erreur"]
+        if v["verdict"] != A.PAS_ASSEZ and v["unite"]:
+            assert v["effet"] is not None and v["n"] >= A.N_MIN_DECOUVERTE + A.N_MIN_VALIDATION
+    assert not bruit["tour"]["audit"]["erreurs"]
+
+
+def test_bruit_pur_quasi_aucun_oui(bruit):
+    """Sur un marche au hasard, aucune idee d'achat ne passe. Les seuls « oui » permis sont des verites mecaniques
+    des regleurs de risque (un stop serre est touche plus souvent ; une vente par ordre limite coute moins de frais)."""
+    V = bruit["verdicts"]
+    assert _oui(V, lambda a: a["nature"] == "entree") == []
+    hors_risque = _oui(V, lambda a: a["famille"] not in ("risque", "bureau"))
+    assert len(hors_risque) <= 2, [a["intitule"] for a in hors_risque]
+    assert bruit["tour"]["audit"]["testables"] >= 400          # le test porte bien sur des centaines de questions jugees
+
+
+def test_bruit_pur_sans_frais_quasi_aucun_oui(etat, monkeypatch, bruit):
+    """Le meme bruit, frais remis a zero : ce n'est donc pas les frais qui protegent, mais le garde-fou
+    (deux periodes + Benjamini-Hochberg). Sans correction, des dizaines de questions « reussiraient » par chance."""
+    for nom in NOMS_FRAIS:
+        monkeypatch.setattr(K, nom, 0.0)
+    e = A.tour(MT.Marche(bruit["M"].s), MT.Journal(), maintenant=FIN + 3600)
+    achats = _oui(e["verdicts"], lambda a: a["nature"] == "entree")
+    assert len(achats) <= 2, [a["intitule"] for a in achats]
+    assert len(_oui(e["verdicts"], lambda a: a["famille"] not in ("risque", "bureau"))) <= 3
+    pc = _par_code()
+    naifs = [c for c, v in e["verdicts"].items() if pc[c]["nature"] == "entree" and v["p_dec"] is not None
+             and v["p_dec"] <= 0.05 and (v["eff_dec"] or 0) > 0]
+    assert len(naifs) >= 5, "sans garde-fou, la chance seule doit produire des faux succes"
+
+
+def test_benjamini_hochberg_et_minimum_de_cas():
+    p = {"a": 0.001, "b": 0.008, "c": 0.039, "d": 0.041, "e": 0.042, "f": 0.06, "g": 0.074, "h": 0.205, "i": 0.212, "j": 0.216}
+    assert K.benjamini_hochberg(p, 0.05) == {"a", "b"}
+    assert K.benjamini_hochberg({"a": 0.5}, 0.05) == set()
+    jour = 86400
+    peu = MT._mesure([(i * jour, 5.0 + i % 3, "X") for i in range(40)], jour, (0, 40 * jour))
+    assert not A.juger(peu)["suffisant"] and A.juger(peu)["manque"] == "cas"
+    meme_jour = MT._mesure([(i, 5.0 + i % 3, "X") for i in range(600)], jour, (0, 600))
+    s = A.juger(meme_jour)
+    assert not s["suffisant"] and s["manque"] == "jours"            # beaucoup de cas, mais un seul jour
+    decisions, _ = A.decider({"x": A.juger(peu), "y": s})
+    assert decisions["x"][0] == A.PAS_ASSEZ and decisions["y"][0] == A.PAS_ASSEZ
+    vrai = MT._mesure([(i * jour // 4, 3.0 + (i % 5) - 2, "X") for i in range(400)], jour, (0, 100 * jour), fk=1.6, fp=0.2)
+    faux = MT._mesure([(i * jour // 4, 1.0 + (i % 5) - 2, "X") for i in range(400)], jour, (0, 100 * jour), fk=1.6, fp=0.2)
+    decisions, _ = A.decider({"vrai": A.juger(vrai), "faux": A.juger(faux)})
+    assert decisions["vrai"][0] == A.OUI
+    assert decisions["faux"][0] == A.NON                             # +1 % avant frais, negatif apres les frais de Kraken
+    assert A.juger(faux)["effet"] == pytest.approx(1.0 - 1.6)
+
+
+def test_resultat_seulement_en_decouverte_est_refuse():
+    jour = 86400
+    cas = [(i * jour // 4, (4.0 if i < 240 else -1.0) + (i % 5) - 2, "X") for i in range(400)]
+    s = A.juger(MT._mesure(cas, jour, (0, 100 * jour)))
+    assert s["eff_dec"] > 0 > s["eff_val"]
+    assert A.decider({"x": s})[0]["x"][0] == A.NON
+
+
+def test_frais_retires_de_chaque_cas():
+    S = K.Serie("X", 60, [[i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0] for i in range(100)])
+    brut, frais, stop, _ = K.simuler(S, 50, 2.0, 4.0, 24)
+    assert brut == pytest.approx(0.0) and frais == pytest.approx(K.FRAIS_K_MARCHE) and stop is False
+    ag = next(a for a in MT.catalogue() if a["nature"] == "entree" and a["famille"] == "indicateur")
+    m = MT.mesurer(ag, marche(3, paires={"BTCUSDT", "ETHUSDT", "SOLUSDT"}))
+    assert m["fk"] == K.FRAIS_K_MARCHE and m["fp"] == K.FRAIS_PAPIER
+    s = A.juger(m)
+    assert s["effet"] == pytest.approx(s["brut"] - K.FRAIS_K_MARCHE)
+
+
+# ------------------------------------------------------------------ reunions : contradicteurs et auditeurs
+def _mesure_gagnante(n=400, **plus):
+    jour = 86400
+    cas = [(i * jour // 4, 3.0 + (i % 5) - 2, "ABCDEFGH"[i % 8]) for i in range(n)]
+    return MT._mesure(cas, jour, (0, n * jour // 4), fk=1.6, fp=0.2, **plus)
+
+
+def _decisions(lignes):
+    return {c: d for c, d, _ in lignes}
+
+
+def test_les_contradicteurs_font_tomber_une_proposition():
+    ag = MT.catalogue()[0]
+    solide = _decisions(A.contredire(ag, _mesure_gagnante(), None, None))
+    assert "tombe" not in solide.values()
+    assert solide["frais"] == "tient" and solide["concentration"] == "tient" and solide["extremes"] == "tient"
+    jour = 86400
+    # tout le gain vient d'une seule crypto
+    m = _mesure_gagnante()
+    m["cas"] = [(t, 30.0 if e == "A" else 1.0, e) for t, v, e in m["cas"]]
+    assert _decisions(A.contredire(ag, m, None, None))["concentration"] == "tombe"
+    # tout le gain vient d'une seule journee
+    m = _mesure_gagnante()
+    m["cas"] = [(t, 400.0 if t // jour == 7 else 1.0, e) for t, v, e in m["cas"]]
+    assert _decisions(A.contredire(ag, m, None, None))["meilleur_jour"] == "tombe"
+    # tout le gain vient de quelques coups d'eclat
+    m = _mesure_gagnante()
+    m["cas"] = [(t, 80.0 if i % 25 == 0 else 1.0, e) for i, (t, v, e) in enumerate(m["cas"])]
+    assert _decisions(A.contredire(ag, m, None, None))["extremes"] == "tombe"
+    # le gain a disparu sur la fin
+    m = _mesure_gagnante()
+    m["cas"] = [(t, 6.0 if i < 270 else 0.5, e) for i, (t, v, e) in enumerate(m["cas"])]
+    assert _decisions(A.contredire(ag, m, None, None))["recent"] == "tombe"
+    # un gain qui ne resiste pas a des frais un peu plus lourds
+    m = _mesure_gagnante()
+    m["cas"] = [(t, 1.9 + (i % 3) * 0.1, e) for i, (t, v, e) in enumerate(m["cas"])]
+    assert _decisions(A.contredire(ag, m, None, None))["frais"] == "tombe"
+    # pas mieux qu'un achat fait n'importe quand
+    m = _mesure_gagnante(reserve=[(i * jour // 4 + 5, 3.0 + (i % 5) - 2, "A") for i in range(400)])
+    assert _decisions(A.contredire(ag, m, None, None))["temoin"] == "tombe"
+
+
+def test_les_auditeurs_de_la_chance_retiennent_ou_font_tomber(etat):
+    ag = MT.catalogue()[0]
+    audit = {"audit": {"p_seuil_bonferroni": 1e-4, "fraicheur": {"60": 32, "240": 32, "1440": 32}}}
+    v = {"p_dec": 1e-9}
+    lignes = _decisions(A.auditer(ag, _mesure_gagnante(itv=60), v, audit, None, None))
+    assert lignes["permutations"] == "tient" and lignes["bonferroni"] == "tient" and lignes["fraicheur"] == "tient"
+    assert lignes["persistance"] == "attend"                    # jamais vu « oui » un autre jour : pas de transmission
+    for jour in ("2026-12-04", "2026-12-05"):
+        A._ajouter(A._chemin("historique.jsonl"), {"jour": jour, "oui": [ag["code"]]})
+    assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), v, audit, None, None))["persistance"] == "tient"
+    # sans la correction la plus severe : un jour de confirmation de plus est exige
+    lignes = _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 0.01}, audit, None, None))
+    assert lignes["bonferroni"] == "attend" and lignes["persistance"] == "attend"
+    # bougies perimees : on attend
+    vieux = {"audit": {"p_seuil_bonferroni": 1e-4, "fraicheur": {"60": 3, "240": 32, "1440": 32}}}
+    assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), v, vieux, None, None))["fraicheur"] == "attend"
+    # une validation qui ne tient qu'a une journee : le tirage au sort fait aussi bien
+    m = _mesure_gagnante(itv=60)
+    coupe = A._coupe(m["periode"])
+    m["cas"] = [(t, (500.0 if t // 86400 == 90 else -1.0) if t >= coupe else x, e) for t, x, e in m["cas"]]
+    assert _decisions(A.auditer(ag, m, v, audit, None, None))["permutations"] == "tombe"
+
+
+@pytest.fixture(scope="module")
+def truque(tmp_path_factory):
+    """Un marche truque (tout monte) sur huit cryptos, suivi trois jours de suite."""
+    dossier = tmp_path_factory.mktemp("truque")
+    mp = pytest.MonkeyPatch()
+    mp.setattr(A, "ETAT", str(dossier / "agents_mille_etat"))
+    mp.setattr(A, "RACINE", str(dossier))
+    appels = []
+    mp.setattr(A, "_telegram", lambda texte: appels.append(texte))
+    mp.setattr(A, "fraicheur", lambda M, now=None: {60: 32, 240: 32, 1440: 32})     # la fraicheur a son propre test
+    try:
+        M, J = marche(5, derive=0.0006, paires={s for s, _ in MT.PAIRES[:8]}, jours=400, n1h=720), MT.Journal()
+        for jour in range(3):
+            now = FIN + 7 * 3600 + jour * 86400
+            A.tour(M, J, maintenant=now)
+            pv = A.reunion_familles(M, J, maintenant=now)
+            generale = A.reunion_generale(M, J, maintenant=now)
+        verdicts = A.lire_verdicts()["verdicts"]
+        rapport = A.rapport(maintenant=now)
+        propositions = A._lire_lignes(A._chemin("propositions_labo.jsonl")) + A._lire_lignes(A._chemin("constats.jsonl"))
+        fichiers = sorted(os.listdir(str(dossier)))
+    finally:
+        mp.undo()
+    return {"pv": pv, "generale": generale, "verdicts": verdicts, "rapport": rapport, "propositions": propositions,
+            "fichiers": fichiers, "telegram": appels}
+
+
+def test_marche_truque_des_oui_et_des_propositions_qui_tombent(truque):
+    """Le garde-fou n'est pas sourd : un effet reel donne des « oui ». Et en reunion, les contradicteurs en font
+    reellement tomber (acheter « n'importe quand » rapportait autant : la regle n'apporte rien)."""
+    achats = _oui(truque["verdicts"], lambda a: a["nature"] == "entree")
+    assert len(achats) >= 10
+    props = [p for f in truque["pv"]["familles"].values() for p in f["propositions"]]
+    tombees = [p for p in props if p["etat"] == "tombée"]
+    assert props and tombees
+    assert any(o[0] == "temoin" and o[1] == "tombe" for p in tombees for o in p["objections"])
+    codes_tombes = {p["code"] for p in tombees}
+    retenues_familles = {c for f in truque["pv"]["familles"].values() for c in f["retenues"]}
+    assert not codes_tombes & retenues_familles
+    assert all(len(f["retenues"]) <= A.PAR_FAMILLE_MAX for f in truque["pv"]["familles"].values())
+    examinees = {p["code"] for p in truque["generale"]["examinees"]}
+    assert examinees <= retenues_familles and not examinees & codes_tombes
+    assert not set(truque["generale"]["retenues"]) & codes_tombes
+    for p in truque["generale"]["examinees"]:
+        if any(c[1] == "tombe" for c in p["controles"]):
+            assert p["code"] not in truque["generale"]["retenues"]
+
+
+def test_propositions_ecrites_a_part_sans_droit_d_ouvrir(truque):
+    assert truque["fichiers"] == ["agents_mille_etat"]           # ni registre, ni journal du laboratoire, ni rien d'autre
+    assert truque["propositions"], "apres trois jours, le marche truque doit avoir transmis au moins une proposition"
+    for p in truque["propositions"]:
+        assert p["droit_ouverture"] is False and "aucun droit d'ouvrir" in p["statut"]
+        assert p["strategie"].startswith("agent_") and p["n"] >= 50
+    par_jour = {}
+    for p in truque["propositions"]:
+        par_jour[p["date"][:10]] = par_jour.get(p["date"][:10], 0) + 1
+    assert max(par_jour.values()) <= A.PAR_JOUR_MAX
+    transmises = [p for p in truque["generale"]["examinees"] if "transmise" in p["issue"]]
+    assert all(not any(c[1] in ("tombe", "attend") for c in p["controles"]) for p in transmises)
+    assert "aucune ne donne le droit d'ouvrir" in truque["rapport"]
+
+
+def test_telegram_coupe_par_defaut(truque, etat, monkeypatch):
+    assert truque["telegram"] == []                              # trois reunions generales, aucun envoi
+    appels = []
+    monkeypatch.setattr(A, "_telegram", lambda texte: appels.append(texte))
+    A.tour(MT.Marche({}), MT.Journal(), maintenant=FIN)
+    A.reunion_generale(MT.Marche({}), MT.Journal(), maintenant=FIN)
+    assert appels == []
+    monkeypatch.setenv("AGENTS_TELEGRAM", "1")
+    A.reunion_generale(MT.Marche({}), MT.Journal(), maintenant=FIN)
+    assert len(appels) == 1 and "LES 1000 AGENTS" in appels[0]
+
+
+def test_reunions_et_compte_rendu_sans_reseau(bruit):
+    pv, generale, rapport = bruit["pv"], bruit["generale"], bruit["rapport"]
+    assert set(pv["familles"]) == set(MT.FAMILLES_REUNIES) and len(MT.FAMILLES_REUNIES) == 9
+    assert generale["tour"] == bruit["tour"]["t"]
+    for f in MT.FAMILLES_REUNIES:
+        assert os.path.join("agents_mille_etat", "reunions", f"famille_{f}.txt") in bruit["fichiers"]
+    for titre in ("LES 1000 AGENTS", "EN BREF", "GARDE-FOU CONTRE LA CHANCE", "CE QUE LA RÉUNION GÉNÉRALE A RETENU",
+                  "CE QUI EST TOMBÉ EN RÉUNION", "PAR FAMILLE", "LES STOPS DU BOT", "SUIVI DES PROPOSITIONS TRANSMISES",
+                  "promettent aucun gain"):
+        assert titre in rapport, titre
+    assert "aucun agent ne peut ouvrir de position" in rapport
+    lignes = rapport.splitlines()
+    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 140     # lisible sur un telephone
+    for f, nom in MT.FAMILLES:
+        assert f"- {nom} ({MT.EFFECTIFS[f]})" in rapport
+    bureau = [v for c, v in bruit["verdicts"].items() if c.startswith("bureau-")]
+    assert len(bureau) == 40 and all(v["verdict"] in (A.OUI, A.NON, A.PAS_ASSEZ) for v in bureau)
+
+
+# ------------------------------------------------------------------ bougies : Kraken seulement, cache, pannes
+class FauxKraken:
+    def __init__(self, panne=False):
+        self.panne, self.demandes = panne, []
+
+    def _transport(self, url, delai=10):
+        return {}
+
+    def klines(self, sym, intervalle, limite):
+        self.demandes.append((sym, intervalle, limite))
+        self._transport("faux")
+        if self.panne:
+            return []
+        pas = {"1h": 3600, "4h": 14400, "1d": 86400}[intervalle]
+        dernier = FIN - FIN % pas
+        return [[(dernier - (99 - i) * pas) * 1000, "100", "101", "99", "100.5", "12", 0, 0] for i in range(100)]
+
+
+def test_bougies_cache_cadence_et_pannes(etat):
+    pauses = []
+    faux = FauxKraken()
+    b = A.maj_bougies(maintenant=FIN + 60, source=faux, dormir=pauses.append)
+    assert b["requetes"] == 96 == len(faux.demandes) and b["mises_a_jour"] == 96 and b["arret"] is None
+    assert {d[1] for d in faux.demandes} == {"1h", "4h", "1d"} and {d[2] for d in faux.demandes} == {720}
+    assert len(pauses) == 96 and min(pauses) >= 1.5              # une pause entre deux demandes
+    lignes, _ = A.lire_bougies("BTCUSDT", 60)
+    assert len(lignes) == 99 and lignes[-1][0] + 3600 <= FIN + 60   # la bougie en cours n'est pas gardee
+    # tout de suite apres : rien n'est redemande
+    b = A.maj_bougies(maintenant=FIN + 120, source=faux, dormir=pauses.append)
+    assert b["requetes"] == 0 and b["a_jour"] == 96
+    # une heure plus tard : seules les bougies d'une heure sont redemandees
+    b = A.maj_bougies(maintenant=FIN + 3700, source=faux, dormir=pauses.append)
+    assert b["requetes"] == 32 and b["a_jour"] == 64
+    assert len(A.lire_bougies("BTCUSDT", 60)[0]) == 100          # fusion sans doublon : une seule bougie de plus
+    # panne de reseau le lendemain : pas d'erreur, arret au bout de trois echecs, le cache reste
+    b = A.maj_bougies(maintenant=FIN + 90000, source=FauxKraken(panne=True), dormir=pauses.append)
+    assert b["pannes"] == 3 and b["requetes"] == 3 and "reportée" in b["arret"]
+    assert len(A.lire_bougies("BTCUSDT", 60)[0]) == 100
+    M = A.charger_marche()
+    assert len(M.s) == 96 and len(A.tour(M, MT.Journal(), maintenant=FIN + 90000)["verdicts"]) == 1000
+
+
+def test_source_kraken_seule_source(etat, monkeypatch):
+    import source_kraken
+    assert A._source() is source_kraken
+    vu = []
+    monkeypatch.setattr(source_kraken, "klines", lambda s, i, n: vu.append((s, i)) or [])
+    b = A.maj_bougies(maintenant=FIN, dormir=lambda s: None)
+    assert vu and b["mises_a_jour"] == 0 and b["arret"]
+
+
+# ------------------------------------------------------------------ commandes
+def test_commandes(bruit, monkeypatch, capsys):
+    monkeypatch.setattr(A, "ETAT", str(bruit["dossier"] / "agents_mille_etat"))
+    assert A.main(["x", "liste"]) == 0
+    sortie = capsys.readouterr().out
+    assert "1000 agents" in sortie and len(sortie.splitlines()) <= 14
+    assert A.main(["x", "liste", "crypto"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == MT.EFFECTIFS["crypto"]
+    assert A.main(["x", "liste", "tout"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 1000
+    assert A.main(["x", "liste", "inconnue"]) == 1
+    capsys.readouterr()
+    assert A.main(["x", "etat"]) == 0
+    sortie = capsys.readouterr().out
+    assert "Verdicts :" in sortie and len(sortie.splitlines()) <= 10
+    assert A.main(["x", "rapport"]) == 0
+    assert "LES 1000 AGENTS" in capsys.readouterr().out
+    assert A.main(["x", "agent", "561"]) == 0
+    assert "Question :" in capsys.readouterr().out
+    assert A.main(["x", "agent", "abc"]) == 1 and A.main(["x", "nimporte"]) == 1
+
+
+def test_commandes_sans_aucun_tour(etat, capsys):
+    assert A.main(["x", "etat"]) == 0 and A.main(["x", "rapport"]) == 0
+    assert A.main(["x", "reunion"]) == 0 and A.main(["x", "generale"]) == 0
+    assert "Aucun" in capsys.readouterr().out
+    assert not os.path.exists(str(etat / "agents_mille_etat" / "verdicts.json"))
+
+
+# ------------------------------------------------------------------ installateur
+def _installateur(cible, *args, **env):
+    e = dict(os.environ, CIBLE=str(cible), SOURCE=RACINE, SANS_SERVICE="1", DOSSIER_UNITES=str(cible / "unites"), ATTENTE_S="0")
+    e.update(env)
+    return subprocess.run([sys.executable, os.path.join(RACINE, "installer_agents_mille.py")] + list(args), env=e,
+                          capture_output=True, text=True, timeout=300)
+
+
+def test_service_en_priorite_basse():
+    u = INST.unite()
+    for ligne in ("Nice=19", "IOSchedulingClass=idle", "CPUQuota=30%", "Restart=always", "agents_mille.py boucle"):
+        assert ligne in u
+    assert "paper_trading" not in u and INST.SERVICE == "agents_mille.service"
+
+
+def test_installateur_pose_puis_annule(tmp_path):
+    for nom in ("paper_trading.py", "source_kraken.py"):
+        (tmp_path / nom).write_text("# bot\n", encoding="utf-8")
+    (tmp_path / "paper_trading.json").write_text("{}", encoding="utf-8")
+    r = _installateur(tmp_path)
+    assert r.returncode == 0 and "AGENTS_MILLE_POSES_SANS_SERVICE" in r.stdout and "SERVICE NON CREE" in r.stdout
+    for nom in MODULES:
+        assert (tmp_path / nom).read_bytes() == open(os.path.join(RACINE, nom), "rb").read()
+    assert (tmp_path / "paper_trading.py").read_text(encoding="utf-8") == "# bot\n"
+    r = _installateur(tmp_path)                                  # relance : meme resultat
+    assert r.returncode == 0 and "AGENTS_MILLE_POSES_SANS_SERVICE" in r.stdout
+    r = _installateur(tmp_path, "annuler")
+    assert r.returncode == 0 and "AGENTS_MILLE_ANNULES" in r.stdout
+    assert sorted(os.listdir(str(tmp_path))) == ["agents_mille_etat", "paper_trading.json", "paper_trading.py", "source_kraken.py"]
+    r = _installateur(tmp_path, "annuler", "tout")
+    assert r.returncode == 0 and not (tmp_path / "agents_mille_etat").exists()
+    assert "Rien a annuler" in _installateur(tmp_path, "annuler").stdout
+
+
+def test_installateur_refuse_sans_rien_changer(tmp_path):
+    r = _installateur(tmp_path)                                  # pas le dossier du bot
+    assert r.returncode == 1 and "ARRET" in r.stdout and os.listdir(str(tmp_path)) == []
+    (tmp_path / "paper_trading.py").write_text("# bot\n", encoding="utf-8")
+    r = _installateur(tmp_path)                                  # source_kraken.py manque
+    assert r.returncode == 1 and "source_kraken.py introuvable" in r.stdout
+    (tmp_path / "source_kraken.py").write_text("# kraken\n", encoding="utf-8")
+    r = _installateur(tmp_path, "main", SOURCE="")               # version non epinglee
+    assert r.returncode == 1 and "40 caracteres" in r.stdout
+    mauvais = tmp_path / "mauvais"
+    mauvais.mkdir()
+    for nom in MODULES:
+        (mauvais / nom).write_text("x = (\n" + "# " * 2000, encoding="utf-8")
+    r = _installateur(tmp_path, SOURCE=str(mauvais))             # fichiers qui ne se compilent pas
+    assert r.returncode == 1 and "ne se compile pas" in r.stdout
+    assert sorted(os.listdir(str(tmp_path))) == ["agents_mille_etat", "mauvais", "paper_trading.py", "source_kraken.py"]
+    assert not any((tmp_path / nom).exists() for nom in MODULES)
