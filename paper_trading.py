@@ -1355,7 +1355,7 @@ def ouvrir_position(pf, signal, prix_actuel):
                         except Exception:
                             pass
                         if not _allow:
-                            if _veto("plugin", signal, prix_actuel, f"  [PLUGIN {_fn}] entrée bloquée: {_raison}"):
+                            if _veto(getattr(_mod, "COUCHE", "plugin"), signal, prix_actuel, f"  [PLUGIN {_fn}] entrée bloquée: {_raison}"):
                                 return False
                     except Exception as _e:
                         print(f"  [PLUGIN {_fn}] hook_entree erreur: {_e}")

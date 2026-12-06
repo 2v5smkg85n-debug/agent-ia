@@ -18,12 +18,19 @@ Reglages (.env, relu a chaque appel, sans redemarrage) :
 Retour arriere : PLAFOND_CREUX=0 dans .env, ou supprimer ce fichier.
 
 Hook : hook_entree(pf, signal) -> (autorise, raison), appele par paper_trading.ouvrir_position.
+
+Couche de l'entonnoir : "plafond_creux" (COUCHE ci-dessous), separee de la couche commune "plugin". Sans cela le plafond
+ne bloquait rien : la couche "plugin" est desarmee sur le VPS a cause des trois autres modules (mesuree nuisible), et un
+refus de module y est seulement note. Avec sa propre couche, le plafond bloque, et l'entonnoir continue de le mesurer
+comme les autres filtres (il le desarmerait s'il le mesurait nuisible). Forcer : ENTONNOIR_PLAFOND_CREUX=1 (toujours
+bloquant) ou =0 (jamais) dans .env. La ligne de paper_trading.py qui lit COUCHE est posee par installer_plafond_couche.py.
 Aucun acces reseau, aucune ecriture disque.
 Etat : python3 plugins/plafond_creux.py
 """
 import os
 
 _DOSSIER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+COUCHE = "plafond_creux"
 PLAFOND_DEFAUT = 2
 STRATEGIES_DEFAUT = "rsi_oversold"
 
