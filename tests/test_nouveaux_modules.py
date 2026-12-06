@@ -245,8 +245,10 @@ def test_professeurs_externes_indicateurs_et_votes(tmp_path, monkeypatch):
     d = pe._charger()
     assert pe.fiabilite("NASOS", d) == (0, None, False)
     d["stats"]["NASOS"].update({"n": 25, "tp": 12, "sl": 10, "neutre": 3})
-    assert pe.fiabilite("NASOS", d)[2] is True       # 12/22 = 55 % >= 45 % sur >= 20 tranches
-    d["stats"]["E0V1E"].update({"n": 25, "tp": 8, "sl": 14, "neutre": 3})
+    assert pe.fiabilite("NASOS", d) == (0, None, False)   # anciens compteurs (juge fausse par la devise) : ignores
+    d["stats_juge2"]["NASOS"].update({"n": 25, "tp": 12, "sl": 10, "neutre": 3})
+    assert pe.fiabilite("NASOS", d)[2] is True       # 12/22 = 55 % >= 45 % sur >= 20 tranches, juge corrige
+    d["stats_juge2"]["E0V1E"].update({"n": 25, "tp": 8, "sl": 14, "neutre": 3})
     assert pe.fiabilite("E0V1E", d)[2] is False      # 36 % < 45 %
 
 

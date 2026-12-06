@@ -319,54 +319,127 @@ def journaliser_votes(symboles, prix_data=None):
     return out
 
 
+# Juge corrige (6/12/2026). L'ancien jugement partait du prix note par le bot (en euros) et le comparait a des bougies le
+# plus souvent en dollars : l'ecart de change (environ 8 %) depassait l'objectif et presque tous les votes sortaient « tp ».
+# Desormais le prix de depart est pris dans les bougies elles-memes. Un vote ne compte que s'il porte "juge": 2 ; les
+# compteurs justes sont sous la cle "stats_juge2". Les anciens compteurs ("stats") sont gardes mais ne servent plus a rien :
+# un processus reste sur l'ancien code peut encore y ecrire sans fausser la nouvelle mesure.
+JUGE = 2
+CLE_STATS = "stats_juge2"
+EXPIRE_H = 72                            # vote jamais juge dont la bougie de depart est introuvable : classe « expire »
+
+
+def _secondes(t):
+    """Temps d'une bougie en secondes (certaines sources comptent en millisecondes)."""
+    try:
+        t = float(t or 0)
+    except Exception:
+        return 0.0
+    return t / 1000.0 if t > 1e11 else t
+
+
+def _stats2(d):
+    """Compteurs du juge corrige : les seuls qui servent a la fiabilite, au bonus, au dossier de l'analyste et au rapport."""
+    s = d.get(CLE_STATS)
+    if not isinstance(s, dict):
+        s = d[CLE_STATS] = {}
+    for p in PROFESSEURS:
+        s.setdefault(p, {"n": 0, "tp": 0, "sl": 0, "neutre": 0, "rendement_cumule": 0.0})
+    return s
+
+
+def _juger_vote(v, bs, now):
+    """Juge un vote sur des bougies 1h deja triees [(temps en secondes, bougie)], sans se servir du prix note par le bot.
+    Rend (resultat, rendement, ref) ; resultat : tp, sl, neutre, expire, ou None s'il faut attendre.
+    'introuvable' : la bougie du vote n'est pas (ou plus) dans la serie."""
+    ts = float(v["ts"])
+    depart = next(((t, b) for t, b in bs if t <= ts < t + 3600), None)
+    if depart is None:
+        if (bs and ts < bs[0][0]) or now - ts > EXPIRE_H * 3600:
+            return "introuvable", None, None            # trop vieux : la bougie du vote ne reviendra plus
+        return None, None, None                         # trou ou serie vide : nouvel essai au prochain passage
+    t_ref, ref = depart[0], float(depart[1]["cloture"])
+    if ref <= 0:
+        return None, None, None
+    fin = t_ref + BARRIERE_H * 3600
+    apres = [b for t, b in bs if t_ref < t <= fin]
+    stop, obj = ref * (1 - v["sl_pct"] / 100), ref * (1 + v["tp_pct"] / 100)
+    for b in apres:
+        if float(b["bas"]) <= stop:                     # stop et objectif dans la meme bougie -> sl (prudence)
+            return "sl", -v["sl_pct"], ref
+        if float(b["haut"]) >= obj:
+            return "tp", v["tp_pct"], ref
+    if bs[-1][0] >= fin:                                # la fenetre de BARRIERE_H heures est complete
+        fin_cours = float(apres[-1]["cloture"]) if apres else ref
+        return "neutre", round((fin_cours / ref - 1) * 100, 2), ref
+    return None, None, None
+
+
 def evaluer_votes():
-    """Juge les votes en attente sur les bougies 1h : stop touche -> sl, objectif touche -> tp (les deux dans la meme
-    bougie -> sl, prudence), 24 h sans rien -> neutre avec le rendement."""
+    """Juge les votes en attente sur les bougies 1h. Depart = cloture de la bougie qui contient l'instant du vote (meme
+    devise que la suite) ; puis, sur les bougies suivantes : stop touche -> sl, objectif touche -> tp (les deux dans la
+    meme bougie -> sl, prudence), 24 h sans rien -> neutre avec le rendement. Un vote juge par l'ancien juge est rejuge
+    si sa bougie est encore la, sinon il garde son ancien resultat, marque « ancien », et ne compte pas."""
     d = _charger()
     now = time.time()
-    attente = [v for v in d["votes"] if v.get("resultat") is None and now - v["ts"] >= 3600]
+
+    def a_voir(v):
+        if v.get("resultat") is None:
+            return now - v["ts"] >= 3600
+        return v.get("juge") != JUGE and not v.get("ancien")        # juge par l'ancien juge, pas encore classe
+    attente = [v for v in d["votes"] if a_voir(v)]
     if not attente:
         return 0
     try:
         import indicateurs as ind
     except Exception:
         return 0
-    n_eval = 0
+    st2 = _stats2(d)
+    n_eval, change = 0, False
     cache = {}
     for v in attente:
         sym = v["sym"]
         if sym not in cache:
             try:
-                cache[sym] = ind.historique_ohlcv(sym, "1h", 60) or []
+                brutes = ind.historique_ohlcv(sym, "1h", 60) or []
             except Exception:
-                cache[sym] = []
-        b1 = [b for b in cache[sym] if b.get("temps", 0) > v["ts"]]
-        if not b1:
+                brutes = []
+            cache[sym] = sorted(((_secondes(b.get("temps")), b) for b in brutes), key=lambda x: x[0])
+        try:
+            res, rend, ref = _juger_vote(v, cache[sym], now)
+        except Exception:
             continue
-        p0 = v["prix"]
-        stop, obj = p0 * (1 - v["sl_pct"] / 100), p0 * (1 + v["tp_pct"] / 100)
-        res, rend = None, None
-        for b in b1:
-            if b["bas"] <= stop:
-                res, rend = "sl", -v["sl_pct"]; break
-            if b["haut"] >= obj:
-                res, rend = "tp", v["tp_pct"]; break
-        if res is None and now - v["ts"] >= BARRIERE_H * 3600:
-            res, rend = "neutre", round((b1[-1]["cloture"] / p0 - 1) * 100, 2)
+        vieux = v.get("resultat") is not None                       # resultat ecrit par l'ancien juge
+        if res == "introuvable":
+            if vieux:
+                v["ancien"] = True                                  # garde son ancien resultat, ne compte pas
+            else:
+                v["resultat"], v["rendement"], v["evalue_le"] = "expire", None, datetime.now().strftime("%Y-%m-%d %H:%M")
+                v["juge"], v["ref"] = JUGE, None
+            change = True
+            continue
+        if vieux and (res is not None or any(t <= float(v["ts"]) < t + 3600 for t, _ in cache[sym])):
+            v["ancien_resultat"] = v.get("resultat")                # rouvert : sa bougie est encore dans la serie
+            v["resultat"], v["rendement"] = None, None
+            v.pop("evalue_le", None)
+            change = True
         if res is None:
             continue
         v["resultat"], v["rendement"], v["evalue_le"] = res, rend, datetime.now().strftime("%Y-%m-%d %H:%M")
-        st = d["stats"][v["prof"]]
+        v["juge"], v["ref"] = JUGE, ref
+        st = st2.setdefault(v["prof"], {"n": 0, "tp": 0, "sl": 0, "neutre": 0, "rendement_cumule": 0.0})
         st["n"] += 1; st[res] += 1; st["rendement_cumule"] = round(st["rendement_cumule"] + rend, 2)
         n_eval += 1
-    _sauver(d)
+        change = True
+    if change:
+        _sauver(d)
     return n_eval
 
 
 def fiabilite(prof, d=None):
-    """-> (n_tranche, pct_objectifs, fiable) sur les votes tranches (tp/sl)."""
+    """-> (n_tranche, pct_objectifs, fiable) sur les votes tranches (tp/sl) par le juge corrige seulement."""
     d = d or _charger()
-    st = d["stats"].get(prof, {})
+    st = _stats2(d).get(prof, {})
     n = st.get("tp", 0) + st.get("sl", 0)
     pct = st["tp"] / n * 100 if n else None
     return n, pct, bool(n >= N_FIABLE and pct is not None and pct >= WR_FIABLE)
@@ -400,7 +473,7 @@ def contexte_pour_cerveau(symboles, prix_data=None):
     d = _charger()
     fiab = []
     for p in PROFESSEURS:
-        st = d["stats"][p]
+        st = _stats2(d)[p]
         n, pct, ok = fiabilite(p, d)
         if st["n"] == 0:
             fiab.append(f"{p}: aucun vote evalue encore")
@@ -427,13 +500,19 @@ def rapport():
     d = _charger()
     L = [f"PROFESSEURS EXTERNES — {'actifs' if _actif() else 'DESACTIVES (PROFESSEURS_EXTERNES=0)'} — mode professeur : aucun droit d'ouvrir",
          f"Barriere de jugement : stop 2xATR 1h (0,8-3 %), objectif 2:1, {BARRIERE_H} h. Influence sur la preselection a partir de {N_FIABLE} votes tranches et {WR_FIABLE:.0f} % d'objectifs."]
+    L.append("Jugement corrige le 6/12/2026 : depart pris dans les bougies (meme devise). Seuls les votes juges ainsi comptent.")
     for p in PROFESSEURS:
-        st = d["stats"][p]
+        st = _stats2(d)[p]
         n, pct, ok = fiabilite(p, d)
         attente = sum(1 for v in d["votes"] if v["prof"] == p and v.get("resultat") is None)
         L.append(f"  {p:6s} {st['n']:3d} evalues | {st['tp']} objectifs / {st['sl']} stops / {st['neutre']} neutres"
                  + (f" | {pct:.0f}% sur les tranches" if pct is not None else "")
                  + f" | rendement cumule {st['rendement_cumule']:+.1f}% | {attente} en attente | {'FIABLE' if ok else 'en observation'}")
+    for p in PROFESSEURS:
+        vieux = d["stats"].get(p) or {}
+        if vieux.get("n"):
+            L.append(f"  {p:6s} ancien jugement, fausse par la devise, ignore : {vieux.get('n', 0)} evalues | {vieux.get('tp', 0)} objectifs / "
+                     f"{vieux.get('sl', 0)} stops / {vieux.get('neutre', 0)} neutres")
     recents = d["votes"][-12:]
     if recents:
         L.append("Derniers votes :")
@@ -441,6 +520,8 @@ def rapport():
             r = v.get("resultat")
             if r:
                 issue = "-> " + r + ("" if v.get("rendement") is None else " %+.1f%%" % v["rendement"])
+                if v.get("juge") != JUGE:
+                    issue += " (ancien jugement, ignore)"
             else:
                 issue = "(en attente)"
             L.append("  %s %-9s %-6s %-7s %s | %s" % (v["date"], v["sym"], v["prof"], v["tag"], issue, v["detail"][:70]))
