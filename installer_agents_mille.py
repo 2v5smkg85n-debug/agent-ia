@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""installer_agents_mille.py — installe les 1000 agents d'observation a cote du bot (6/12/2026).
+"""installer_agents_mille.py — installe les 1000 agents d'observation a cote du bot (6/12/2026)
+et, depuis le 9/12/2026, les 70 veilleurs (agents n° 1001 a 1070) qui tournent dans le meme service.
 
 Ce que fait ce script, et rien d'autre :
   1. controle le dossier du bot (paper_trading.py et source_kraken.py presents, Python assez recent) ;
-  2. telecharge les trois fichiers du module (agents_mille.py, agents_mille_calculs.py, agents_mille_metiers.py)
-     depuis GitHub, a la version exacte donnee en argument, dans un dossier d'essai ;
-  3. verifie qu'ils se compilent et que le catalogue compte bien 1000 metiers differents ;
+  2. telecharge les cinq fichiers du module (agents_mille.py, agents_mille_calculs.py, agents_mille_metiers.py,
+     agents_veille.py, agents_veille_metiers.py) depuis GitHub, a la version exacte donnee en argument, dans un
+     dossier d'essai ;
+  3. verifie qu'ils se compilent, que le catalogue compte bien 1000 metiers differents et qu'il y a bien
+     70 veilleurs differents ;
   4. les pose dans le dossier du bot (une version precedente est gardee de cote) ;
   5. cree un service a part, agents_mille.service, en priorite basse (Nice=19, disque en « idle », 30 % d'un coeur au
      plus, memoire plafonnee), le demarre et verifie qu'il tourne ;
@@ -15,6 +18,8 @@ Il ne touche ni a paper_trading.py, ni a paper_trading.service, ni a .env, ni a 
 Sans droit « sudo » sans mot de passe : les fichiers sont poses, le service n'est pas cree, et le script le dit.
 
 Installer (depuis ~/agent-ia) : python3 installer_agents_mille.py <version : 40 caracteres>
+Version d'avant               : python3 installer_agents_mille.py precedent      (remet les fichiers d'avant la
+                                derniere installation et relance le service ; garde les comptes rendus)
 Revenir en arriere            : python3 installer_agents_mille.py annuler        (garde les comptes rendus)
 Tout enlever                  : python3 installer_agents_mille.py annuler tout
 Sans service                  : SANS_SERVICE=1 python3 installer_agents_mille.py <version>
@@ -30,7 +35,8 @@ import urllib.request
 
 RACINE = os.environ.get("CIBLE") or os.path.dirname(os.path.abspath(__file__))
 DEPOT = "https://raw.githubusercontent.com/2v5smkg85n-debug/agent-ia"
-FICHIERS = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py"]
+FICHIERS = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py",
+            "agents_veille.py", "agents_veille_metiers.py"]
 REQUIS = ["paper_trading.py", "source_kraken.py"]
 ETAT = os.path.join(RACINE, "agents_mille_etat")
 POSE = os.path.join(ETAT, "installation")
@@ -119,7 +125,7 @@ def _telecharger(version):
 
 
 def _controler(dossier):
-    """Les fichiers se compilent-ils, et le catalogue compte-t-il 1000 metiers differents ? None ou le message."""
+    """Les fichiers se compilent-ils, y a-t-il 1000 metiers et 70 veilleurs differents ? None ou le message."""
     for nom in FICHIERS:
         try:
             with open(os.path.join(dossier, nom), encoding="utf-8") as f:
@@ -135,6 +141,16 @@ def _controler(dossier):
     lignes = (r.stdout or "").strip().splitlines()
     if r.returncode != 0 or not lignes or lignes[-1] != "CATALOGUE 1000 1000 1000":
         return "le catalogue ne compte pas 1000 metiers differents (" + ((r.stderr or r.stdout or "").strip()[-160:] or "aucune reponse") + ")"
+    code = ("import agents_veille, agents_veille_metiers as m; c = m.catalogue(); "
+            "print('VEILLEURS', len(c), len({v['id'] for v in c}), len({v['metier'] for v in c}), "
+            "len({v['question'] for v in c}), min(v['id'] for v in c), max(v['id'] for v in c))")
+    try:
+        r = subprocess.run([sys.executable, "-B", "-c", code], cwd=dossier, capture_output=True, text=True, timeout=180)
+    except Exception as e:
+        return f"la liste des veilleurs ne repond pas ({str(e)[:120]})"
+    lignes = (r.stdout or "").strip().splitlines()
+    if r.returncode != 0 or not lignes or lignes[-1] != "VEILLEURS 70 70 70 70 1001 1070":
+        return "il n'y a pas 70 veilleurs differents (" + ((r.stderr or r.stdout or "").strip()[-160:] or "aucune reponse") + ")"
     return None
 
 
@@ -161,12 +177,18 @@ def _remettre(dossier, presents):
             os.remove(chemin)
 
 
-def _essai_a_blanc():
-    """Le module pose repond-il ? (commande « liste », sans reseau)"""
+def _essai_a_blanc(veilleurs=True):
+    """Le module pose repond-il ? (commande « liste », sans reseau ; et « liste veilleurs » s'ils sont poses)"""
     try:
         r = subprocess.run([sys.executable, "-B", os.path.join(RACINE, "agents_mille.py"), "liste"], cwd=RACINE,
                            capture_output=True, text=True, timeout=180)
-        return r.returncode == 0 and "1000 agents" in (r.stdout or "")
+        if r.returncode != 0 or "1000 agents" not in (r.stdout or ""):
+            return False
+        if not veilleurs:
+            return True
+        r = subprocess.run([sys.executable, "-B", os.path.join(RACINE, "agents_mille.py"), "liste", "veilleurs"], cwd=RACINE,
+                           capture_output=True, text=True, timeout=180)
+        return r.returncode == 0 and "70 veilleurs" in (r.stdout or "")
     except Exception:
         return False
 
@@ -200,6 +222,51 @@ def _poser_service(existait):
     return "marche" if _actif() else "echec"
 
 
+def _oter_caches():
+    cache = os.path.join(RACINE, "__pycache__")
+    for nom in (os.listdir(cache) if os.path.isdir(cache) else []):
+        if nom.startswith(("agents_mille", "agents_veille")) and nom.endswith(".pyc"):
+            os.remove(os.path.join(cache, nom))
+
+
+def precedent():
+    """Remet les fichiers d'avant la derniere installation et relance le service. Les comptes rendus restent."""
+    fiche = _lire_fiche()
+    gardes = (fiche or {}).get("precedent")
+    if not fiche or not gardes or not all(os.path.isfile(os.path.join(PRECEDENT, nom)) for nom in gardes):
+        print("Rien a remettre : aucune version precedente n'est gardee de cote. Rien n'a ete change.")
+        return 1
+    actuels = _garder(ESSAI)                           # de quoi revenir si la version d'avant ne repond pas
+    _remettre(PRECEDENT, gardes)
+    _oter_caches()
+    if not _essai_a_blanc(veilleurs="agents_veille.py" in gardes):
+        _remettre(ESSAI, actuels)
+        shutil.rmtree(ESSAI, ignore_errors=True)
+        print("ARRET : la version precedente ne repond pas ; la version actuelle a ete laissee en place. Rien n'a ete change.")
+        return 1
+    shutil.rmtree(ESSAI, ignore_errors=True)
+    fiche.update({"version": fiche.get("version_precedente") or "precedente", "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+    with open(FICHE, "w", encoding="utf-8") as f:
+        json.dump(fiche, f)
+    print("Fichiers de la version precedente remis : " + ", ".join(gardes) + ".")
+    if "agents_veille.py" not in gardes:
+        print("Les 70 veilleurs sont enleves ; leurs comptes rendus restent dans agents_mille_etat/veilleurs/.")
+    if os.path.isfile(UNITE):
+        if not _sudo("systemctl", "restart", SERVICE):
+            print(f"ATTENTION : le service n'a pas pu etre relance (sudo demande un mot de passe). A lancer : sudo systemctl restart {SERVICE}")
+            return 1
+        time.sleep(int(os.environ.get("ATTENTE_S", "15")))
+        if not _actif():
+            print(f"ATTENTION : le service ne tourne pas apres la relance (sudo systemctl status {SERVICE}).")
+            return 1
+        print(f"{SERVICE} relance et en marche.")
+    else:
+        print("Aucun service a relancer.")
+    print(f"Le bot n'a pas ete touche ({SERVICE_BOT} : {'en marche' if _actif(SERVICE_BOT) else 'pas en marche'}).")
+    print("AGENTS_MILLE_VERSION_PRECEDENTE : la version d'avant est en place.")
+    return 0
+
+
 def annuler(tout=False):
     fiche = _lire_fiche()
     restes = [nom for nom in FICHIERS if os.path.isfile(os.path.join(RACINE, nom))]
@@ -212,10 +279,7 @@ def annuler(tout=False):
         print("Puis relancer : python3 installer_agents_mille.py annuler")
         return 1
     _remettre(AVANT, (fiche or {}).get("avant") or [])
-    cache = os.path.join(RACINE, "__pycache__")
-    for nom in (os.listdir(cache) if os.path.isdir(cache) else []):
-        if nom.startswith("agents_mille") and nom.endswith(".pyc"):
-            os.remove(os.path.join(cache, nom))
+    _oter_caches()
     if tout:
         shutil.rmtree(ETAT, ignore_errors=True)
         print("Dossier agents_mille_etat/ enleve (bougies gardees, comptes rendus, propositions).")
@@ -247,7 +311,7 @@ def installer(version):
         shutil.rmtree(ESSAI, ignore_errors=True)
         print(f"ARRET : {erreur}. Rien n'a ete change.")
         return 1
-    print("Fichiers telecharges et controles : 1000 metiers differents.")
+    print("Fichiers telecharges et controles : 1000 metiers differents, 70 veilleurs differents.")
 
     fiche = _lire_fiche()
     premiere = fiche is None
@@ -257,7 +321,8 @@ def installer(version):
         _garder(AVANT)
         fiche = {"avant": presents, "service_avant": service_existait}
     fiche_precedente = dict(fiche)
-    fiche.update({"version": version or "locale", "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+    fiche.update({"version": version or "locale", "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                  "precedent": presents, "version_precedente": fiche_precedente.get("version")})
     with open(FICHE, "w", encoding="utf-8") as f:
         json.dump(fiche, f)
 
@@ -289,7 +354,7 @@ def installer(version):
     shutil.rmtree(ESSAI, ignore_errors=True)
     if not _essai_a_blanc():
         return retour("le module pose ne repond pas")
-    print("Module pose dans le dossier du bot : agents_mille.py repond.")
+    print("Module pose dans le dossier du bot : agents_mille.py repond, les 70 veilleurs aussi.")
 
     etat = _poser_service(service_existait)
     if etat == "echec":
@@ -301,17 +366,22 @@ def installer(version):
     if etat == "sans_sudo":
         print("SERVICE NON CREE : sudo demande un mot de passe (ou SANS_SERVICE=1). Les agents ne tournent donc pas tout seuls.")
         print("A la main, sans service : python3 agents_mille.py tour ; python3 agents_mille.py generale ; python3 agents_mille.py rapport")
+        print("Les veilleurs, a la main : python3 agents_mille.py veille")
         print("AGENTS_MILLE_POSES_SANS_SERVICE : fichiers en place, aucun service.")
         return 0
     print(f"{SERVICE} cree et en marche (priorite basse : Nice=19, disque idle, 30 % d'un coeur au plus).")
     print("Premier passage : environ 4 a 10 minutes (une centaine de demandes a Kraken, espacees). Ensuite un passage par heure.")
     print("Lire le compte rendu : python3 agents_mille.py rapport")
-    print("AGENTS_MILLE_INSTALLES : 1000 agents en observation. Aucun ne peut ouvrir de position.")
+    print("Les 70 veilleurs (n° 1001 a 1070) font un releve apres chaque passage ; en demander un tout de suite : python3 agents_mille.py veille")
+    print("Revenir a la version d'avant : python3 installer_agents_mille.py precedent")
+    print("AGENTS_MILLE_INSTALLES : 1000 agents et 70 veilleurs en observation. Aucun ne peut ouvrir de position.")
     return 0
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args and args[0] == "precedent":
+        sys.exit(precedent())
     if args and args[0] == "annuler":
         sys.exit(annuler(tout=(len(args) > 1 and args[1] == "tout")))
     sys.exit(installer(args[0].strip().lower() if args else ""))

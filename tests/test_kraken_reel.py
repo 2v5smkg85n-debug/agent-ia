@@ -569,9 +569,20 @@ def test_module_autonome_bibliotheque_standard_seule_et_jamais_importe_par_le_bo
     importes |= {n.module.split(".")[0] for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom)}
     assert importes <= {"base64", "fcntl", "getpass", "hashlib", "hmac", "json", "math", "os", "re", "statistics", "sys",
                         "time", "urllib"}
+    # 9/12 : l'inventaire et les veilleurs LISENT les fichiers d'etat du mode reel (kraken_reel_etat.json...) sans jamais
+    # importer le module ; pour eux le controle porte donc sur les imports et sur l'absence de tout appel au module.
+    lecteurs = {"inventaire_veilleurs.py", "agents_veille_metiers.py"}
     for nom in os.listdir(RACINE):
         if nom.endswith(".py") and nom != "kraken_reel.py":
-            assert "kraken_reel" not in open(os.path.join(RACINE, nom), encoding="utf-8", errors="replace").read(), nom
+            texte = open(os.path.join(RACINE, nom), encoding="utf-8", errors="replace").read()
+            if nom not in lecteurs:
+                assert "kraken_reel" not in texte, nom
+                continue
+            a = ast.parse(texte)
+            noms = {x.name.split(".")[0] for n in ast.walk(a) if isinstance(n, ast.Import) for x in n.names}
+            noms |= {(n.module or "").split(".")[0] for n in ast.walk(a) if isinstance(n, ast.ImportFrom)}
+            assert "kraken_reel" not in noms and "kraken_reel.py" not in texte and "import_module" not in texte, nom
+            assert "__import__" not in texte and "kraken_reel." not in texte.replace("kraken_reel.py", ""), nom
     assert base64.b64decode(SECRET)
 
 

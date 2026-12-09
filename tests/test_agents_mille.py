@@ -167,7 +167,8 @@ def _imports(chemin):
 def test_aucun_modele_d_ia_aucune_dependance_nouvelle():
     permis = {"json", "os", "re", "sys", "textwrap", "time", "math", "random", "collections", "calendar", "hashlib", "fcntl",
               "getpass", "shutil", "subprocess", "urllib",
-              "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte"}
+              "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte",
+              "agents_veille"}                    # 9/12 : les 70 veilleurs, lances par le meme service (tests/test_agents_veille.py)
     for nom in MODULES + ["installer_agents_mille.py"]:
         en_trop = _imports(os.path.join(RACINE, nom)) - permis
         assert not en_trop, f"{nom} importe {sorted(en_trop)}"
@@ -644,6 +645,26 @@ def test_commandes(bruit, monkeypatch, capsys):
     assert A.main(["x", "agent", "abc"]) == 1 and A.main(["x", "nimporte"]) == 1
 
 
+def test_veilleurs_dans_le_compte_rendu_des_1000(bruit, monkeypatch):
+    """9/12 : les 70 veilleurs (n° 1001 a 1070) ajoutent une section au compte rendu, sans rien changer au reste."""
+    monkeypatch.setattr(A, "ETAT", str(bruit["dossier"] / "agents_mille_etat"))
+    monkeypatch.setattr(A, "RACINE", str(bruit["dossier"]))
+    assert "CE QUE LES VEILLEURS SIGNALENT" in bruit["rapport"] and "pas encore fait de relevé" in bruit["rapport"]
+    etat = A.veille(maintenant=FIN + 3600)
+    assert etat and len(etat["verdicts"]) == 70 and not [r["erreur"] for r in etat["verdicts"].values() if r["erreur"]]
+    texte = A.rapport(maintenant=FIN + 3600)
+    assert texte.index("SUIVI DES PROPOSITIONS") < texte.index("CE QUE LES VEILLEURS SIGNALENT") < texte.index("POUR ALLER PLUS LOIN")
+    assert "70 veilleurs" in texte and "python3 agents_mille.py veille" in texte
+    lignes = texte.splitlines()
+    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 150
+    sans = texte[:texte.index("CE QUE LES VEILLEURS")] + texte[texte.index("POUR ALLER PLUS LOIN"):]
+    avant = bruit["rapport"]
+    assert sans == avant[:avant.index("CE QUE LES VEILLEURS")] + avant[avant.index("POUR ALLER PLUS LOIN"):]
+    ecrits = sorted(os.path.relpath(os.path.join(b, f), str(bruit["dossier"])) for b, _, fs in os.walk(str(bruit["dossier"])) for f in fs)
+    assert all(f.startswith("agents_mille_etat" + os.sep) for f in ecrits)
+    assert A.main(["x", "agent", "0"]) == 1
+
+
 def test_commandes_sans_aucun_tour(etat, capsys):
     assert A.main(["x", "etat"]) == 0 and A.main(["x", "rapport"]) == 0
     assert A.main(["x", "reunion"]) == 0 and A.main(["x", "generale"]) == 0
@@ -672,7 +693,7 @@ def test_installateur_pose_puis_annule(tmp_path):
     (tmp_path / "paper_trading.json").write_text("{}", encoding="utf-8")
     r = _installateur(tmp_path)
     assert r.returncode == 0 and "AGENTS_MILLE_POSES_SANS_SERVICE" in r.stdout and "SERVICE NON CREE" in r.stdout
-    for nom in MODULES:
+    for nom in INST.FICHIERS:
         assert (tmp_path / nom).read_bytes() == open(os.path.join(RACINE, nom), "rb").read()
     assert (tmp_path / "paper_trading.py").read_text(encoding="utf-8") == "# bot\n"
     r = _installateur(tmp_path)                                  # relance : meme resultat
@@ -696,12 +717,12 @@ def test_installateur_refuse_sans_rien_changer(tmp_path):
     assert r.returncode == 1 and "40 caracteres" in r.stdout
     mauvais = tmp_path / "mauvais"
     mauvais.mkdir()
-    for nom in MODULES:
+    for nom in INST.FICHIERS:
         (mauvais / nom).write_text("x = (\n" + "# " * 2000, encoding="utf-8")
     r = _installateur(tmp_path, SOURCE=str(mauvais))             # fichiers qui ne se compilent pas
     assert r.returncode == 1 and "ne se compile pas" in r.stdout
     assert sorted(os.listdir(str(tmp_path))) == ["agents_mille_etat", "mauvais", "paper_trading.py", "source_kraken.py"]
-    assert not any((tmp_path / nom).exists() for nom in MODULES)
+    assert not any((tmp_path / nom).exists() for nom in INST.FICHIERS)
 
 
 def _faux_systeme(dossier):
@@ -746,11 +767,11 @@ def test_installateur_service_retour_arriere_et_annulation(tmp_path):
 
     casse = tmp_path / "casse"
     casse.mkdir()
-    for nom in MODULES:
+    for nom in INST.FICHIERS:
         (casse / nom).write_bytes(open(os.path.join(RACINE, nom), "rb").read() + b"\n# autre version\n")
     r = _installateur(bot, SOURCE=str(casse), FAUX_SERVICE_CASSE="1", **commun)   # relance qui echoue
     assert r.returncode == 1 and "RETOUR ARRIERE" in r.stdout and "la version precedente a ete remise" in r.stdout
-    for nom in MODULES:
+    for nom in INST.FICHIERS:
         assert (bot / nom).read_bytes() == open(os.path.join(RACINE, nom), "rb").read()
     assert unite.exists()
 
@@ -761,6 +782,50 @@ def test_installateur_service_retour_arriere_et_annulation(tmp_path):
     assert not unite.exists() and not (tmp_path / "service_actif").exists()
     assert sorted(os.listdir(str(bot))) == ["agents_mille_etat", "paper_trading.py", "source_kraken.py"]
     assert (bot / "paper_trading.py").read_text(encoding="utf-8") == "# bot\n"
+
+
+def test_installateur_version_precedente(tmp_path):
+    """9/12 : « precedent » remet les fichiers d'avant la derniere installation (ici : les 1000 agents sans les veilleurs)."""
+    bot = tmp_path / "bot"
+    bot.mkdir()
+    (tmp_path / "unites").mkdir()
+    for nom in ("paper_trading.py", "source_kraken.py"):
+        (bot / nom).write_text("# bot\n", encoding="utf-8")
+    commun = dict(PATH=_faux_systeme(tmp_path), SANS_SERVICE="", DOSSIER_UNITES=str(tmp_path / "unites"))
+    assert "Rien a remettre" in _installateur(bot, "precedent", **commun).stdout
+    ancien = {}
+    for nom in MODULES:                                # une installation du 6/12 : trois fichiers, pas de veilleurs
+        ancien[nom] = open(os.path.join(RACINE, nom), "rb").read() + b"\n# version du 6/12\n"
+        (bot / nom).write_bytes(ancien[nom])
+    etat = bot / "agents_mille_etat" / "installation"
+    etat.mkdir(parents=True)
+    (etat / "fiche.json").write_text(json.dumps({"avant": [], "service_avant": False, "version": "5b17aaf"}), encoding="utf-8")
+
+    r = _installateur(bot, **commun)
+    assert r.returncode == 0 and "AGENTS_MILLE_INSTALLES" in r.stdout and "70 veilleurs differents" in r.stdout
+    assert (bot / "agents_veille.py").exists() and (bot / "agents_veille_metiers.py").exists()
+    fiche = json.loads((etat / "fiche.json").read_text(encoding="utf-8"))
+    assert fiche["precedent"] == MODULES and fiche["version_precedente"] == "5b17aaf" and fiche["avant"] == []
+    (bot / "agents_mille_etat" / "veilleurs").mkdir(exist_ok=True)
+    (bot / "agents_mille_etat" / "veilleurs" / "rapport.txt").write_text("releve", encoding="utf-8")
+
+    r = _installateur(bot, "precedent", FAUX_SUDO_REFUSE="1", **commun)      # relance impossible : c'est dit
+    assert r.returncode == 1 and "sudo systemctl restart agents_mille.service" in r.stdout
+    r = _installateur(bot, "precedent", **commun)
+    assert r.returncode == 0 and "AGENTS_MILLE_VERSION_PRECEDENTE" in r.stdout and "relance et en marche" in r.stdout
+    for nom in MODULES:
+        assert (bot / nom).read_bytes() == ancien[nom]
+    assert not (bot / "agents_veille.py").exists() and not (bot / "agents_veille_metiers.py").exists()
+    assert (bot / "agents_mille_etat" / "veilleurs" / "rapport.txt").read_text(encoding="utf-8") == "releve"
+    assert json.loads((etat / "fiche.json").read_text(encoding="utf-8"))["version"] == "5b17aaf"
+    assert (tmp_path / "service_actif").exists() and (bot / "paper_trading.py").read_text(encoding="utf-8") == "# bot\n"
+    r = subprocess.run([sys.executable, "-B", str(bot / "agents_mille.py"), "liste"], cwd=str(bot), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "1000 agents" in r.stdout
+
+    r = _installateur(bot, **commun)                                         # on peut reinstaller ensuite
+    assert r.returncode == 0 and (bot / "agents_veille.py").exists()
+    r = _installateur(bot, "annuler", **commun)
+    assert r.returncode == 0 and sorted(os.listdir(str(bot))) == ["agents_mille_etat", "paper_trading.py", "source_kraken.py"]
 
 
 def test_francais_des_intitules_et_aucun_fichier_compile():

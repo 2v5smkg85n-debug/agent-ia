@@ -30,6 +30,9 @@ Commandes (depuis ~/agent-ia) :
   python3 agents_mille.py generale          la reunion generale et le compte rendu
   python3 agents_mille.py rapport           le dernier compte rendu
   python3 agents_mille.py boucle            le service (tour chaque heure, reunions, compte rendu quotidien)
+  python3 agents_mille.py veille            un releve des 70 veilleurs (agents n° 1001 a 1070) et leur compte rendu
+  python3 agents_mille.py liste veilleurs   leurs 70 metiers ;  agent 1019 : la fiche d'un veilleur
+  python3 agents_mille.py vu 1019           « j'ai vu » : ce point n'est plus mis en avant tant qu'il dure
 Reglages (variables d'environnement) : AGENTS_TELEGRAM=1 (envoi du compte rendu par Telegram, coupe par defaut),
 AGENTS_TOUR_MIN (60), AGENTS_REUNION_H (4), AGENTS_GENERALE_HEURE_UTC (6), AGENTS_PAUSE_S (2 : pause entre deux
 demandes a Kraken), AGENTS_ETAT (dossier d'etat), LABO_N_MIN (60), LABO_JOURS_MIN (10).
@@ -45,6 +48,11 @@ sys.dont_write_bytecode = True     # aucun fichier .pyc ecrit dans le dossier du
 
 import agents_mille_calculs as K
 import agents_mille_metiers as MT
+
+try:                                # les 70 veilleurs (agents n° 1001 a 1070) : s'ils manquent, les 1000 tournent quand meme
+    import agents_veille as AV
+except Exception:                   # pragma: no cover
+    AV = None
 
 RACINE = os.environ.get("AGENTS_RACINE") or os.path.dirname(os.path.abspath(__file__))
 ETAT = os.environ.get("AGENTS_ETAT") or os.path.join(RACINE, "agents_mille_etat")
@@ -901,6 +909,34 @@ def verdicts_bureau(etat, pv, generale):
 
 
 # ------------------------------------------------------------------ compte rendu
+# ------------------------------------------------------------------ les 70 veilleurs (agents n° 1001 a 1070)
+def _veilleurs():
+    """Le module des veilleurs, regle sur le meme dossier que les 1000 agents ; None s'il n'est pas installe."""
+    if AV is None:
+        return None
+    AV.RACINE, AV.ETAT, AV.DOSSIER = RACINE, ETAT, os.path.join(ETAT, "veilleurs")
+    return AV
+
+
+def veille(dire=None, maintenant=None):
+    """Un releve des veilleurs. Une panne de leur cote est notee et ne gene jamais les 1000 agents."""
+    try:
+        v = _veilleurs()
+        return v.passage(dire=dire, maintenant=maintenant) if v else None
+    except Exception as e:
+        if dire:
+            dire(f"Veilleurs : relevé impossible ({type(e).__name__}), les 1000 agents continuent.")
+        return None
+
+
+def _lignes_veilleurs(maintenant=None):
+    try:
+        v = _veilleurs()
+        return v.resume(maintenant) if v else []
+    except Exception:
+        return ["- Le relevé des veilleurs ne se lit pas pour l'instant."]
+
+
 def _fr(texte):
     """Virgule francaise dans les nombres (1.60 devient 1,60)."""
     return re.sub(r"(?<=\d)\.(?=\d)", ",", texte)
@@ -1014,6 +1050,9 @@ def rapport(ecrire=False, maintenant=None):
     for code, s in list(suivi.items())[-10:]:
         eff = "—" if s.get("effet") is None else f"{s['effet']:+.2f}"
         l.append(f"- n° {s['id']} {s['intitule']} : {s['statut']} ; {s.get('n', 0)}/{LABO_N_MIN} cas nouveaux, {s.get('jours', 0)}/{LABO_JOURS_MIN} jours, effet {eff}")
+    veilleurs = _lignes_veilleurs(now)
+    if veilleurs:
+        l += ["", "CE QUE LES VEILLEURS SIGNALENT"] + veilleurs
     l += ["", "POUR ALLER PLUS LOIN",
           "- python3 agents_mille.py liste : les familles et leurs métiers",
           "- python3 agents_mille.py agent 123 : la fiche d'un agent",
@@ -1030,10 +1069,14 @@ def cmd_liste(args):
     cat = MT.catalogue()
     etat = lire_verdicts() or {"verdicts": {}}
     choix = (args[0].lower() if args else "")
+    if choix in ("veilleurs", "veilleur") and _veilleurs():
+        return _veilleurs().cmd_liste(args[1:])
     if not choix:
         print(f"{len(cat)} agents, un métier chacun, rangés en {len(MT.FAMILLES)} familles :")
         for f, nom in MT.FAMILLES:
             print(f"  {f:10s} {MT.EFFECTIFS[f]:4d}  {nom}")
+        if _veilleurs():
+            print("  veilleurs    70  Veilleurs du bot (n° 1001 à 1070)")
         print("Voir une famille : python3 agents_mille.py liste crypto")
         print("Voir les 1000    : python3 agents_mille.py liste tout")
         return 0
@@ -1048,7 +1091,11 @@ def cmd_liste(args):
 
 
 def cmd_agent(args):
+    if args and str(args[0]).isdigit() and int(args[0]) > 1000 and _veilleurs():
+        return _veilleurs().cmd_agent(args)
     try:
+        if int(args[0]) < 1:
+            raise ValueError
         ag = MT.catalogue()[int(args[0]) - 1]
     except Exception:
         print("Donner un numéro d'agent entre 1 et 1000 : python3 agents_mille.py agent 123")
@@ -1096,6 +1143,11 @@ def cmd_etat():
     if b:
         print(f"Service : dernier passage {b.get('date', '?')} UTC ; {b.get('requetes', 0)} demandes à Kraken au dernier tour"
               + (f" ; note : {b['note']}" if b.get("note") else ""))
+    try:
+        if _veilleurs():
+            print(_veilleurs().ligne_etat())
+    except Exception:
+        print("Veilleurs : état illisible pour l'instant.")
     taille = 0
     for base, _, fichiers in os.walk(ETAT):
         taille += sum(os.path.getsize(os.path.join(base, f)) for f in fichiers)
@@ -1135,6 +1187,7 @@ def boucle():
                 _, maj = cmd_tour(dire=lambda x: print(x, flush=True))
                 b.update({"tour": now, "date": _date(now), "requetes": maj["requetes"], "note": maj["arret"]})
                 _ecrire_json(_chemin("boucle.json"), b)
+                veille(dire=lambda x: print(x, flush=True))
                 if now - float(b.get("reunion") or 0) >= REUNION_H * 3600:
                     reunion_familles(dire=lambda x: print(x, flush=True))
                     b["reunion"] = now
@@ -1180,7 +1233,13 @@ def main(argv):
         return 0
     if cmd == "boucle":
         return boucle()
-    print("Commandes : etat, liste [famille|tout], agent N, tour, reunion, generale, rapport, boucle")
+    if cmd in ("veille", "vu"):
+        v = _veilleurs()
+        if not v:
+            print("Les veilleurs ne sont pas installés ici (agents_veille.py manque).")
+            return 1
+        return v.cmd_veille() if cmd == "veille" else v.cmd_vu(argv[2:])
+    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, tour, reunion, generale, rapport, boucle, veille, vu N")
     return 1
 
 
