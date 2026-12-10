@@ -1,0 +1,120 @@
+{
+ "source": "rejeu sur huit ans du bot : bougies Kraken 1 h en euros, 37 cryptos, du 2018-01-01 au 2026-10-01, 459 105 trades virtuels",
+ "date": "2026-12-10",
+ "frais_aller_retour_pct": 0.2,
+ "regle": "n >= 300 et borne haute de l'intervalle a 95 % du R net < 0 : la strategie n'ouvre pas",
+ "strategies": {
+  "pattern_reversal": {
+   "n": 64022,
+   "r": -0.116,
+   "bas": -0.142,
+   "haut": -0.091,
+   "brut": -0.002,
+   "verdict": "PERDANTE"
+  },
+  "macd_cross": {
+   "n": 54846,
+   "r": -0.098,
+   "bas": -0.129,
+   "haut": -0.067,
+   "brut": 0.017,
+   "verdict": "PERDANTE"
+  },
+  "vwap_bounce": {
+   "n": 53726,
+   "r": -0.099,
+   "bas": -0.129,
+   "haut": -0.069,
+   "brut": 0.017,
+   "verdict": "PERDANTE"
+  },
+  "volume_spike": {
+   "n": 49884,
+   "r": -0.12,
+   "bas": -0.148,
+   "haut": -0.092,
+   "brut": -0.003,
+   "verdict": "PERDANTE"
+  },
+  "breakout": {
+   "n": 44641,
+   "r": -0.12,
+   "bas": -0.152,
+   "haut": -0.088,
+   "brut": 0.005,
+   "verdict": "PERDANTE"
+  },
+  "bollinger_bounce": {
+   "n": 40170,
+   "r": -0.152,
+   "bas": -0.184,
+   "haut": -0.119,
+   "brut": -0.035,
+   "verdict": "PERDANTE"
+  },
+  "sma_trend": {
+   "n": 39960,
+   "r": -0.102,
+   "bas": -0.134,
+   "haut": -0.071,
+   "brut": 0.013,
+   "verdict": "PERDANTE"
+  },
+  "rsi_oversold": {
+   "n": 38254,
+   "r": -0.158,
+   "bas": -0.191,
+   "haut": -0.124,
+   "brut": -0.039,
+   "verdict": "PERDANTE"
+  },
+  "momentum": {
+   "n": 32384,
+   "r": -0.11,
+   "bas": -0.144,
+   "haut": -0.076,
+   "brut": 0.007,
+   "verdict": "PERDANTE"
+  },
+  "divergence_rsi": {
+   "n": 29534,
+   "r": -0.106,
+   "bas": -0.138,
+   "haut": -0.075,
+   "brut": 0.004,
+   "verdict": "PERDANTE"
+  },
+  "donchian_breakout": {
+   "n": 6526,
+   "r": -0.003,
+   "bas": -0.072,
+   "haut": 0.066,
+   "brut": 0.087,
+   "verdict": "pas de preuve"
+  },
+  "tsmom": {
+   "n": 2756,
+   "r": -0.128,
+   "bas": -0.223,
+   "haut": -0.032,
+   "brut": -0.027,
+   "verdict": "PERDANTE"
+  },
+  "tendance_multi": {
+   "n": 1805,
+   "r": -0.009,
+   "bas": -0.122,
+   "haut": 0.104,
+   "brut": 0.092,
+   "verdict": "pas de preuve"
+  },
+  "technique": {
+   "n": 597,
+   "r": -0.18,
+   "bas": -0.29,
+   "haut": -0.069,
+   "brut": -0.076,
+   "verdict": "PERDANTE"
+  }
+ }
+}

@@ -401,9 +401,13 @@ def candidats():
     promos = reg.get("promotions_labo") or {}
     fiches = reg.get("strategies") or {}
     noms = {str(e.get("strategie")) for e in _juges()}
+    try:
+        longues = rs.perdantes_longues()    # 10/12/2026 : perdante sur huit ans, 60 trades virtuels recents ne suffisent pas
+    except Exception:
+        longues = set()
     out = []
     for k in sorted(noms):
-        if k in forces or int((promos.get(k) or {}).get("n", 0)) >= PROMOS_MAX:
+        if k in forces or k.lower() in longues or int((promos.get(k) or {}).get("n", 0)) >= PROMOS_MAX:
             continue
         fiche = fiches.get(k) or {}
         statut = fiche.get("statut") or "candidate"

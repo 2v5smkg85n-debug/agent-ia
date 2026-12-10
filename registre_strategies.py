@@ -196,11 +196,104 @@ def promotion_labo(strat, reprise=False, motif=""):
     return mettre_a_jour()
 
 
-def droits_supplementaires():
+# ---------------------------------------------------------------- preuve longue (10/12/2026)
+# Le rejeu sur huit ans (bougies Kraken 1 h en euros, 37 cryptos, 2018 -> 2026, frais deduits) mesure chaque
+# strategie sur des dizaines de milliers de trades virtuels. Jusqu'au 10/12 ce resultat n'etait lu par personne : une
+# strategie perdante 9 annees sur 9 pouvait recevoir le droit d'ouvrir (remise en service, ou 60 trades virtuels recents
+# au laboratoire), perdre ses 15 a 30 trades de probation, etre retiree, puis revenir. Bilan des 508 trades du bot au
+# 06/12 : environ +21 EUR avant frais, -109 EUR apres : les frais (0,2 % par aller-retour) mangent tout.
+# Regle : une strategie dont la borne HAUTE de l'intervalle a 95 % du R net est sous zero sur >= PREUVE_N_MIN trades
+# virtuels n'ouvre pas, meme si un droit lui a ete accorde. Elle reste observee (laboratoire, professeurs) et nourrit
+# l'IA. Le droit accorde n'est pas efface : il rejoue des qu'un nouveau rejeu ne la donne plus perdante (nouveau
+# preuve_longue.json) ou si PREUVE_LONGUE=0 dans .env. Les vehicules (ia_autonome...) ne sont jamais concernes.
+PREUVE_FICHIER = os.path.join(DOSSIER, "preuve_longue.json")
+PREUVE_N_MIN = 300
+_PREUVE = {"cle": None, "d": {}}
+
+
+def _preuve_active():
+    v = None
+    try:
+        from config_env import lire
+        v = lire("PREUVE_LONGUE", None)
+    except Exception:
+        v = None
+    if v in (None, ""):
+        v = os.environ.get("PREUVE_LONGUE", "1")
+    return str(v).strip().lower() not in ("0", "non", "off", "false")
+
+
+def preuve_longue():
+    """{strategie en minuscules: fiche} du rejeu sur huit ans. Vide si preuve_longue.json manque ou est illisible."""
+    try:
+        cle = os.path.getmtime(PREUVE_FICHIER)
+    except OSError:
+        return {}
+    if _PREUVE["cle"] != cle:
+        try:
+            with open(PREUVE_FICHIER, encoding="utf-8") as f:
+                brut = json.load(f).get("strategies") or {}
+            _PREUVE["d"] = {str(k).lower(): v for k, v in brut.items() if isinstance(v, dict)}
+        except Exception:
+            _PREUVE["d"] = {}
+        _PREUVE["cle"] = cle
+    return _PREUVE["d"]
+
+
+def perdantes_longues():
+    """Strategies (en minuscules) mesurees perdantes sur des annees : >= PREUVE_N_MIN trades et borne haute < 0."""
+    if not _preuve_active():
+        return set()
+    out = set()
+    for k, v in preuve_longue().items():
+        try:
+            if int(v.get("n", 0)) >= PREUVE_N_MIN and float(v["haut"]) < 0 and not any(x in k for x in VEHICULES):
+                out.add(k)
+        except Exception:
+            continue
+    return out
+
+
+def droits_accordes():
+    """Droits d'ouverture inscrits au registre (par l'utilisateur ou le laboratoire), sans la preuve longue."""
     try:
         return set(_charger().get("droits", []))
     except Exception:
         return set()
+
+
+def droits_supplementaires():
+    """Droits accordes MOINS les strategies mesurees perdantes sur des annees (preuve longue)."""
+    droits = droits_accordes()
+    if not droits:
+        return droits
+    try:
+        longues = perdantes_longues()
+    except Exception:
+        longues = set()
+    return {x for x in droits if str(x).lower() not in longues}
+
+
+def rapport_preuve():
+    """Texte : les verdicts du rejeu sur huit ans et ce qu'ils changent aux droits d'ouverture."""
+    p, longues, droits = preuve_longue(), perdantes_longues(), droits_accordes()
+    l = ["=== PREUVE LONGUE (rejeu sur huit ans, frais deduits) ==="]
+    if not p:
+        return "\n".join(l + ["  preuve_longue.json absent ou illisible : la regle ne joue pas."])
+    if not _preuve_active():
+        l.append("  PREUVE_LONGUE=0 : la regle est coupee, les droits accordes jouent tous.")
+    for k, v in sorted(p.items(), key=lambda kv: -int(kv[1].get("n", 0))):
+        try:
+            mesure = "%6d trades  R net %+.3f [%+.3f ; %+.3f]" % (int(v["n"]), float(v["r"]), float(v["bas"]), float(v["haut"]))
+        except Exception:
+            mesure = "fiche illisible"
+        l.append("  %-18s %s  %s" % (k[:18], mesure, "n'ouvre pas" if k in longues else "pas de preuve contre elle"))
+    bloques = sorted(x for x in droits if str(x).lower() in longues)
+    jouent = sorted(x for x in droits if str(x).lower() not in longues)
+    l.append("  Droits accordes mais suspendus par la preuve : " + (", ".join(bloques) or "aucun"))
+    l.append("  Droits accordes qui jouent : " + (", ".join(jouent) or "aucun"))
+    l.append("  Ouvrent toujours : ia_autonome et le chat (vehicules, juges sur leurs vrais trades).")
+    return "\n".join(l)
 
 
 def a_le_droit(strat):
