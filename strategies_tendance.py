@@ -39,7 +39,7 @@ import time
 
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 
-TENDANCE = ("donchian_breakout", "tsmom")
+TENDANCE = ("donchian_breakout", "tsmom", "hausse_hebdo")
 REVERSION = ("rsi_oversold", "consensus_reversion", "pattern_reversal", "bollinger_bounce", "divergence_rsi", "vwap_bounce")
 
 
@@ -70,6 +70,13 @@ TP_RATIO = float(_env("TENDANCE_TP_RATIO", "3.0"))
 BARRIERE_H = int(_env("TENDANCE_BARRIERE_H", "168"))
 ADX_RANGE_MAX = float(_env("ADX_RANGE_MAX", "25"))
 HORIZONS_SCORE = (5, 10, 20, 30, 60, 90, 150, 250, 360)
+# Hausse hebdomadaire (10/12/2026, demande de l'utilisateur : « le momentum hebdomadaire sans condition bitcoin »).
+HEBDO_JOURS = int(_env("HAUSSE_HEBDO_JOURS", "28"))            # hausse mesuree sur 4 semaines de bougies journalieres terminees
+HEBDO_ATR_J = int(_env("HAUSSE_HEBDO_ATR_J", "14"))            # stop large : HEBDO_ATR_MULT x ATR sur 14 jours
+HEBDO_ATR_MULT = float(_env("HAUSSE_HEBDO_ATR_MULT", "2.0"))
+HEBDO_SL_MIN = float(_env("HAUSSE_HEBDO_SL_MIN", "3.0"))       # bornes du stop large, en %
+HEBDO_SL_MAX = float(_env("HAUSSE_HEBDO_SL_MAX", "30.0"))
+HEBDO_PAUSE_J = int(_env("HAUSSE_HEBDO_PAUSE_J", "7"))         # un essai par crypto par 7 jours
 
 _CACHE = {}          # (sym, "4h"/"1d") -> (ts, bougies)
 _TTL = {"4h": 900, "1d": 3600}
@@ -239,6 +246,108 @@ def sortie_tsmom(sym, b1d=None):
     return False, f"rendement {TSMOM_COURT} j {r * 100:+.1f} %"
 
 
+# ------------------------------------------------------------------ hausse hebdomadaire (10/12/2026)
+# Mesure sur huit ans (rejeu_candidates.py, 37 cryptos, bougies Kraken en euros, frais 0,2 %) : acheter une crypto en
+# hausse sur 4 semaines closes et la tenir 7 jours rend +1,88 % net par trade [+0,27 ; +3,48] (n = 4 395) ; avec un stop
+# large de 2 x ATR 14 jours : +0,107 R [-0,010 ; +0,224]. Quand le bitcoin est sous sa moyenne de 84 jours, la meme
+# regle donne -0,85 % [-3,27 ; +1,57] : l'utilisateur a choisi de NE PAS mettre de condition sur le bitcoin.
+# Regle : derniere bougie journaliere TERMINEE au-dessus de la cloture d'il y a HEBDO_JOURS jours. Tenue 7 jours (barriere
+# de temps des strategies de tendance), stop large, pas de sortie propre. Un essai par crypto par HEBDO_PAUSE_J jours.
+# HAUSSE_HEBDO=0 dans .env coupe cette strategie seule ; TENDANCE=0 coupe les trois.
+def hausse_hebdo_active():
+    return actif() and str(_env("HAUSSE_HEBDO", "1")).strip().lower() not in ("0", "false", "non", "off")
+
+
+def _indice_termine(b1d):
+    return len(b1d) - 2 if _bougie_en_cours(b1d, "1d") else len(b1d) - 1
+
+
+def _stop_large_pct(c, h, l, i):
+    """Stop large en % : HEBDO_ATR_MULT x moyenne des amplitudes vraies des HEBDO_ATR_J derniers jours termines,
+    rapportee a la derniere cloture, bornee entre HEBDO_SL_MIN et HEBDO_SL_MAX. None si une bougie manque."""
+    if i < HEBDO_ATR_J or not c[i]:
+        return None
+    tr = []
+    for k in range(i - HEBDO_ATR_J + 1, i + 1):
+        if h[k] is None or l[k] is None or c[k - 1] is None:
+            return None
+        tr.append(max(h[k] - l[k], abs(h[k] - c[k - 1]), abs(l[k] - c[k - 1])))
+    pct = HEBDO_ATR_MULT * (sum(tr) / len(tr)) / c[i] * 100.0
+    return round(min(HEBDO_SL_MAX, max(HEBDO_SL_MIN, pct)), 2)
+
+
+def stop_large(sym, b1d=None):
+    """Stop large (en %) d'une position hausse_hebdo sur cette crypto, ou None si les bougies journalieres manquent."""
+    b1d = b1d or _bougies(sym, "1d", HEBDO_JOURS + HEBDO_ATR_J + 20)
+    c, h, l, _v = _series(b1d)
+    i = _indice_termine(b1d)
+    return _stop_large_pct(c, h, l, i) if i >= 0 else None
+
+
+def _essai_recent(sym, maintenant=None):
+    """Date d'ouverture du dernier essai hausse_hebdo sur cette crypto s'il a moins de HEBDO_PAUSE_J jours (position
+    ouverte ou trade ferme), sinon None. Portefeuille illisible : 'portefeuille illisible' (pas d'achat ce cycle)."""
+    import json
+    from datetime import datetime, timedelta
+    chemin = os.path.join(DOSSIER, "paper_trading.json")
+    if not os.path.isfile(chemin):
+        return None
+    try:
+        with open(chemin) as f:
+            pf = json.load(f)
+    except Exception:
+        return "portefeuille illisible"
+    limite = (maintenant or datetime.now()) - timedelta(days=HEBDO_PAUSE_J)
+    dernier = None
+    for t in list(pf.get("positions") or []) + list(pf.get("historique") or []):
+        if str(t.get("strategie") or "").lower() != "hausse_hebdo" or t.get("symbole") != sym:
+            continue
+        try:
+            d = datetime.strptime(str(t.get("date_ouverture")), "%Y-%m-%d %H:%M")
+        except Exception:
+            continue
+        if d > limite and (dernier is None or d > dernier):
+            dernier = d
+    return dernier.strftime("%Y-%m-%d %H:%M") if dernier else None
+
+
+def hausse_hebdo(sym, b1d=None):
+    """dict signal/raison/r_pct/sl_pct. Aucune condition sur le bitcoin (choix de l'utilisateur, 10/12/2026)."""
+    out = {"signal": False, "raison": "", "r_pct": None, "sl_pct": None}
+    b1d = b1d or _bougies(sym, "1d", HEBDO_JOURS + HEBDO_ATR_J + 20)
+    c, h, l, v = _series(b1d)
+    i = _indice_termine(b1d)
+    if i < max(HEBDO_JOURS, HEBDO_ATR_J) or not c[i] or not c[i - HEBDO_JOURS]:
+        out["raison"] = "bougies journalieres insuffisantes"
+        return out
+    t = _f(b1d[i], "temps")
+    if t:
+        t = t / 1000.0 if t > 1e11 else t
+        if time.time() - t > 3 * 86400:
+            out["raison"] = "bougies journalieres trop anciennes"
+            return out
+    r = c[i] / c[i - HEBDO_JOURS] - 1.0
+    out["r_pct"] = round(r * 100, 2)
+    out["sl_pct"] = _stop_large_pct(c, h, l, i)
+    if r <= 0:
+        out["raison"] = f"rendement {HEBDO_JOURS} j {r * 100:+.1f} % <= 0"
+        return out
+    if any(x > 0 for x in v) and sum(1 for x in v[i - 6:i + 1] if x > 0) < 6:
+        out["raison"] = "volume absent sur la derniere semaine"
+        return out
+    if out["sl_pct"] is None:
+        out["raison"] = "stop large incalculable"
+        return out
+    essai = _essai_recent(sym)
+    if essai:
+        out["raison"] = f"deja essayee ({essai}) : un essai par crypto par {HEBDO_PAUSE_J} jours"
+        return out
+    out["signal"] = True
+    out["raison"] = (f"hausse de {r * 100:+.1f} % sur {HEBDO_JOURS} jours (bougie journaliere terminee) ; tenue 7 jours, "
+                     f"stop large {out['sl_pct']} % ({HEBDO_ATR_MULT:g} x ATR {HEBDO_ATR_J} j)")
+    return out
+
+
 # ------------------------------------------------------------------ interface pour paper_trading
 def signaux(sym, prix, nom=None, marche="crypto"):
     """Liste de signaux (format paper_trading) pour ce symbole. Vide si rien ou TENDANCE=0."""
@@ -255,6 +364,11 @@ def signaux(sym, prix, nom=None, marche="crypto"):
         if t.get("signal"):
             out.append({"symbole": sym, "prix_entree": prix, "nom": nom or sym, "marche": marche, "source": "tendance",
                         "strategie": "tsmom", "score": 2, "raison": t["raison"]})
+        if hausse_hebdo_active():
+            hh = hausse_hebdo(sym, b1d=b1d)
+            if hh.get("signal"):
+                out.append({"symbole": sym, "prix_entree": prix, "nom": nom or sym, "marche": marche, "source": "tendance",
+                            "strategie": "hausse_hebdo", "score": 2, "raison": hh["raison"], "sl_large": hh.get("sl_pct")})
     except Exception as e:
         print(f"  [TENDANCE] {sym}: erreur {str(e)[:80]}")
     return out
@@ -277,6 +391,8 @@ def sortie(pos):
         return sortie_donchian(sym)
     if s == "tsmom":
         return sortie_tsmom(sym)
+    if s == "hausse_hebdo":
+        return False, "tenue 7 jours : stop large ou barriere de temps, pas de sortie propre"
     return False, "pas une strategie de tendance"
 
 

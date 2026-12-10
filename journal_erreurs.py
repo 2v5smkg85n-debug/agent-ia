@@ -264,6 +264,43 @@ def preparer_entree(sym, prix, montant_prevu, liquidites, liquidite_min=200.0, s
             raison_sl += f" | Thompson x{_f}"
     except Exception:
         pass
+    # --- hausse hebdomadaire (10/12/2026) : la mesure sur huit ans tient 7 jours avec un stop LARGE (2 x ATR 14 jours,
+    # 15 % en moyenne), pas le stop 2 x ATR 1 h plafonne a 3 % des autres strategies (le bruit d'une semaine le toucherait
+    # presque a chaque fois). La taille reste risque / (stop + frais) ; si elle tombe sous le minimum du bot, elle est
+    # portee au minimum et c'est le risque REEL (un peu plus grand) qui est annonce a la porte. Le plafond de risque
+    # (RISQUE_MAX_PCT) est verifie ici. Aucun filtre n'est saute.
+    if _tendance and str(strategie or "").lower() == "hausse_hebdo":
+        _refus_h = {"ok": False, "ctx": ctx, "montant": 0, "sl_pct": None, "tp_pct": None, "barriere_h": None}
+        try:
+            _sl_large = _st.stop_large(sym)
+        except Exception:
+            _sl_large = None
+        if not _sl_large:
+            return dict(_refus_h, raison="hausse_hebdo: stop large incalculable (bougies journalieres manquantes)")
+        try:
+            import stop_atr as _sa_h
+            _frais_h = float(_sa_h.FRAIS_AR_PCT)
+            _plafond_h = max(float(_sa_h.RISQUE_EUR), float(liquidites) * float(_sa_h.RISQUE_MAX_PCT) / 100.0)
+        except Exception:
+            _frais_h, _plafond_h = 0.2, max(float(RISQUE_EUR), float(liquidites) * 0.01)
+        sl = float(_sl_large)
+        tp = round(sl * float(_st.TP_RATIO), 2)
+        barriere = int(_st.BARRIERE_H)
+        montant = float(risque_eur) / ((sl + _frais_h) / 100.0)
+        try:
+            import registre_strategies as _rs_h
+            montant = montant * float(_rs_h.facteur_taille(strategie, regime) or 1.0)
+        except Exception:
+            pass
+        _note_h = ""
+        if montant < MONTANT_MIN:
+            montant, _note_h = float(MONTANT_MIN), f" (taille portee au minimum de {MONTANT_MIN:.0f} EUR)"
+        montant = round(min(montant, max(0.0, liquidites - liquidite_min)), 2)
+        risque_eur = round(montant * (sl + _frais_h) / 100.0, 2)
+        if risque_eur > _plafond_h:
+            return dict(_refus_h, raison=f"hausse_hebdo: perte au stop {risque_eur:.2f} EUR > plafond {_plafond_h:.2f} EUR", sl_pct=sl, tp_pct=tp, barriere_h=barriere)
+        raison_sl = (f"hausse_hebdo: stop large {sl}% (2 x ATR 14 j) | objectif {tp}% | barriere {barriere} h | montant {montant:.2f} EUR"
+                     f"{_note_h} = perte au stop {risque_eur:.2f} EUR frais compris | regime {regime}")
     # Taille minimale : avec 1 EUR de risque, montant = 1 / (stop + frais) -> 100 EUR a 0.8 % de stop mais 31 EUR a 3 %.
     # L'ancien plancher de 50 EUR refusait donc toute entree des que le stop depassait 1.8 % (session US x2.5 ATR,
     # alts volatiles) avec le message trompeur "liquidites insuffisantes".

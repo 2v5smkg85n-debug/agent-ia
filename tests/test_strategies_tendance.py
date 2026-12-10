@@ -114,7 +114,8 @@ def test_signaux_format_et_familles(monkeypatch):
     _patch(monkeypatch, _bougies(c4, v4), _bougies(c1d, duree_s=86400))
     monkeypatch.setattr(st, "actif", lambda: True)
     sigs = st.signaux("XUSDT", 110.0, nom="X")
-    assert [x["strategie"] for x in sigs] == ["donchian_breakout"]
+    # depuis le 10/12/2026 la hausse hebdomadaire signale aussi sur cette serie journaliere qui monte (voir test_hausse_hebdo.py)
+    assert [x["strategie"] for x in sigs] == ["donchian_breakout", "hausse_hebdo"]
     s0 = sigs[0]
     assert s0["source"] == "tendance" and s0["score"] == 2 and s0["prix_entree"] == 110.0 and s0["niveau_sortie"]
     monkeypatch.setattr(st, "actif", lambda: False)
