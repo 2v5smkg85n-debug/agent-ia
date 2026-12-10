@@ -54,3 +54,38 @@ Frais des contrats : 0,02 % pour un ordre posé, 0,05 % pour un ordre exécuté 
 ## Ce qui n'a pas été fait
 
 Aucune vente à la baisse n'est installée, ni en réel ni en virtuel. La décision reste à prendre.
+
+## Suite du 10 décembre : le créneau 12 h - 16 h et les stops d'urgence
+
+### Le rapport du VPS
+
+508 trades fermés du 24/09 au 06/12/2026 : −109,37 €, 49 % de gagnants, gain moyen 1,00 €, perte moyenne 1,37 €. Les stops d'urgence (27 trades) coûtent −52,54 €, soit −1,95 € par trade contre −1,07 € pour un stop normal. Le créneau 12 h - 16 h UTC ressort à −51,43 € sur 103 trades.
+
+### Le créneau rejoué sur huit ans
+
+Règle écrite avant de regarder : le créneau est déclaré mauvais seulement si son écart avec les autres heures a un intervalle à 95 % entièrement sous zéro (rééchantillonnage par journées) et s'il fait moins bien au moins 6 années sur 9.
+
+Données : bougies d'une heure de Kraken en euros, 37 cryptos, du 01/01/2018 au 30/09/2026, 459 105 trades virtuels (même total que le rejeu du 27/11), dont 448 018 pour les stratégies courtes. Script : `recherche/creneaux_horaires.py`, lancé après `python3 rejeu_historique.py telecharger` puis `tout`.
+
+| Créneau d'entrée (UTC) | Trades | R net moyen [intervalle 95 %] | R avant frais |
+|---|---|---|---|
+| 00 h - 04 h | 70 314 | −0,107 [−0,142 ; −0,073] | +0,006 |
+| 04 h - 08 h | 68 318 | −0,135 [−0,170 ; −0,102] | −0,013 |
+| 08 h - 12 h | 77 123 | −0,137 [−0,171 ; −0,104] | −0,009 |
+| 12 h - 16 h | 81 310 | −0,133 [−0,165 ; −0,100] | −0,021 |
+| 16 h - 20 h | 78 944 | −0,104 [−0,141 ; −0,068] | +0,008 |
+| 20 h - 24 h | 72 009 | −0,086 [−0,125 ; −0,052] | +0,027 |
+
+Écart du créneau 12 h - 16 h avec le reste : −0,019 R [−0,043 ; +0,005], moins bien 6 années sur 9. En ne gardant qu'un trade par signal : −0,008 R [−0,041 ; +0,029], 5 années sur 9. Aucune stratégie prise seule n'a un écart dont l'intervalle exclut zéro. Contrôle sur la session américaine du code (13 h - 17 h) : +0,007 R [−0,019 ; +0,034].
+
+Verdict selon la règle : la première condition n'est pas remplie, donc bruit. Le créneau n'est pas pire que les autres de façon démontrable ; tous les créneaux perdent après frais et sont proches de zéro avant frais.
+
+Limites : stratégies nues (ni la porte d'entrée ni les sorties réelles du bot), `ia_autonome` et `essai_bougies` non rejouables, prix Kraken et non Revolut X, heure UTC alors que l'ouverture américaine se déplace d'une heure avec l'heure d'été.
+
+### La commande des stops d'urgence
+
+`python3 ou_part_l_argent.py urgence` : lecture seule, comme le reste du script. Elle affiche la comparaison urgence contre stop normal (mise, perte en %, seuil), le classement « seuil plus loin que le stop prévu / plus serré / stop non noté », les répartitions par crypto, stratégie, mois, heure, durée, la liste un par un, puis les mises et les frais estimés (0,2 % aller-retour) pour tous les trades.
+
+Ce que dit le code (`paper_trading.py`) : le stop d'urgence est testé avant le stop normal, à `stop prévu + 0,3 %` (ou 0,8 % sans stop noté, plafonné à 1,3 % hors tendance), et ferme à ce seuil avec 0,1 % de glissement ; le stop normal ferme au prix du stop avec 0,05 %. La boucle passe toutes les 60 secondes. Deux causes possibles, à départager avec la sortie de la commande : le prix traverse le stop et les 0,3 % entre deux passages, ou le plafond de 1,3 % coupe avant un stop prévu plus large.
+
+Tests : 9 pour ce script (2 nouveaux), 429 pour la suite complète. Rien n'est changé dans le bot.

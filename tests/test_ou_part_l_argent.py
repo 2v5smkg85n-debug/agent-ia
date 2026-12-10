@@ -29,10 +29,10 @@ def _base(dossier, trades):
     co = sqlite3.connect(chemin)
     co.execute(SCHEMA)
     for i, t in enumerate(trades):
-        co.execute("insert into trades (cle, symbole, strategie, source, date_ouverture, date_fermeture, montant_eur, gain_eur, variation_pct, raison)"
-                   " values (?,?,?,?,?,?,?,?,?,?)",
+        co.execute("insert into trades (cle, symbole, strategie, source, date_ouverture, date_fermeture, montant_eur, gain_eur, variation_pct, raison, sl_risque)"
+                   " values (?,?,?,?,?,?,?,?,?,?,?)",
                    ("c%d" % i, t.get("symbole"), t.get("strategie"), t.get("source"), t.get("date_ouverture"), t.get("date_fermeture"),
-                    t.get("montant_eur"), t.get("gain_eur"), t.get("variation_pct"), t.get("raison")))
+                    t.get("montant_eur"), t.get("gain_eur"), t.get("variation_pct"), t.get("raison"), t.get("sl_risque")))
     co.commit()
     co.close()
     return chemin
@@ -156,3 +156,46 @@ def test_aucun_module_du_bot_aucun_reseau_aucune_ecriture_dans_le_code(tmp_path,
     monkeypatch.setattr(socket.socket, "connect", _refus)
     monkeypatch.setattr(socket, "create_connection", _refus)
     assert "fin du rapport" in OA.rapport(OA.lire(_base(tmp_path, _jeu(30))))
+
+
+def _jeu_urgence():
+    base = {"source": "PAPER", "date_ouverture": "2026-11-03 13:05", "date_fermeture": "2026-11-03 13:40"}
+    jeu = [dict(base, symbole="LDOUSDT", strategie="macd_cross", montant_eur=200.0, gain_eur=-2.6, variation_pct=-1.2,
+                raison="SL-URGENCE-ABSOLU (perte -1.2%, seuil -1.1%)", sl_risque=0.8),
+           dict(base, symbole="LDOUSDT", strategie="macd_cross", montant_eur=100.0, gain_eur=-1.0, variation_pct=-0.9,
+                raison="SL-URGENCE-ABSOLU (perte -0.9%, seuil -0.8%)", date_fermeture="2026-11-03 17:40"),
+           dict(base, symbole="SOLUSDT", strategie="rsi_oversold", montant_eur=100.0, gain_eur=-0.7, variation_pct=-0.55,
+                raison="SL-EXEC (perte -0.6%, SL=0.5%)"),
+           dict(base, symbole="SOLUSDT", strategie="rsi_oversold", montant_eur=100.0, gain_eur=-0.5, variation_pct=-0.35,
+                raison="SL-EXEC (perte -0.4%, SL=0.3%)"),
+           dict(base, symbole="SOLUSDT", strategie="rsi_oversold", montant_eur=100.0, gain_eur=0.4, variation_pct=0.6,
+                raison="SL-EXEC (gain +0.6%, SL=0.5%)"),
+           dict(base, symbole="ETHUSDT", strategie="rsi_oversold", montant_eur=100.0, gain_eur=1.1, variation_pct=1.3, raison="TP (+1.3%)")]
+    return jeu
+
+
+def test_stops_d_urgence_compares_aux_stops_normaux_et_frais(tmp_path):
+    trades = OA.lire(_base(tmp_path, _jeu_urgence()))
+    assert OA.seuil(trades[0]) in (1.1, 0.8) and OA.seuil({"raison": "SL-EXEC (perte -0.6%, SL=0.5%)"}) == 0.5
+    assert OA.seuil({"raison": "TP (+1.3%)"}) is None and OA.seuil({"raison": None}) is None
+    texte = OA.rapport_urgence(trades)
+    assert "Stops d'urgence : 2, pour -3.60 EUR" in texte
+    assert "stops d'urgence       2 trades  mise 150.00 EUR  perte -1.05 %  seuil 0.95 %  -1.80 EUR / trade" in texte
+    assert "stops normaux         2 trades  mise 100.00 EUR  perte -0.45 %  seuil 0.40 %  -0.60 EUR / trade" in texte   # le stop gagnant n'y est pas
+    assert "mise x 1.50, perte en % x 2.33" in texte
+    assert "(le prix a saute le stop)      : 1" in texte and "(coupe avant le stop) : 0" in texte and "non note a l'ouverture                                : 1" in texte
+    assert "-1.20 %   1.1 %   0.8 %   -2.60 EUR    35 min" in texte and "-0.90 %   0.8 %     ? %   -1.00 EUR   275 min" in texte
+    assert "LDOUSDT" in texte and "UN PAR UN" in texte and texte.count(" min") >= 2 and "  35 min" in texte and " 275 min" in texte
+    assert "Mise moyenne : 116.67 EUR sur 6 trades" in texte and "Frais estimes (0,2 % aller-retour) : 1.40 EUR" in texte
+    assert "Resultat : -3.30 EUR ; avant frais, environ -1.90 EUR" in texte and texte.endswith("fin du rapport")
+    assert max(len(l) for l in texte.splitlines()) <= 100
+    sans = OA.rapport_urgence([t for t in trades if "URGENCE" not in t["raison"]])
+    assert "Aucun stop d'urgence" in sans
+
+
+def test_commande_urgence_en_lecture_seule(tmp_path):
+    chemin = _base(tmp_path, _jeu_urgence())
+    avant, fichiers = _empreinte(chemin), sorted(os.listdir(str(tmp_path)))
+    r = subprocess.run([sys.executable, SCRIPT, "urgence"], capture_output=True, text=True, env=dict(os.environ, ARGENT_BASE=chemin), timeout=60)
+    assert r.returncode == 0 and "LES STOPS D'URGENCE" in r.stdout and "fin du rapport" in r.stdout and r.stderr == ""
+    assert _empreinte(chemin) == avant and sorted(os.listdir(str(tmp_path))) == fichiers

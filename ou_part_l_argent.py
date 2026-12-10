@@ -11,6 +11,7 @@ Il decoupe tous les trades fermes de la base (table « trades ») :
 
 Usage :  python3 ou_part_l_argent.py            tout l'historique
          python3 ou_part_l_argent.py 2026-10-17 seulement les trades fermes depuis cette date
+         python3 ou_part_l_argent.py urgence    les stops d'urgence un par un, compares aux stops normaux, et les frais
 """
 import os
 import re
@@ -224,6 +225,82 @@ def rapport(trades, depuis=None):
     return "\n".join(L)
 
 
+def _nombre(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _moy(valeurs):
+    v = [x for x in valeurs if x is not None]
+    return sum(v) / len(v) if v else None
+
+
+def seuil(t):
+    """Seuil ecrit dans la raison de sortie : « seuil -1.1% » (urgence) ou « SL=0.5% » (stop normal). None si absent."""
+    m = re.search(r"(?:seuil -|SL=)(\d+(?:\.\d+)?)", str(t.get("raison") or ""))
+    return float(m.group(1)) if m else None
+
+
+def _f(x, forme="%.2f", vide="?"):
+    return forme % x if x is not None else vide
+
+
+def _bloc_stops(nom, tr):
+    return "  %-18s %4d trades  mise %s EUR  perte %s %%  seuil %s %%  %s EUR / trade" % (
+        nom, len(tr), _f(_moy(_nombre(t.get("montant_eur")) for t in tr)), _f(_moy(_nombre(t.get("variation_pct")) for t in tr)),
+        _f(_moy(seuil(t) for t in tr)), _f(_moy(t["gain_eur"] for t in tr)))
+
+
+def rapport_urgence(trades):
+    L = ["=== LES STOPS D'URGENCE — bot papier ===",
+         "Base lue en lecture seule. Rien n'est ecrit, rien n'est modifie."]
+    urg = [t for t in trades if sortie(t).startswith("SL-URGENCE")]
+    norm = [t for t in trades if sortie(t) == "SL-EXEC" and t["gain_eur"] < 0]
+    if not urg:
+        return "\n".join(L + ["Aucun stop d'urgence dans la base.", "fin du rapport"])
+    L += ["Stops d'urgence : %d, pour %+.2f EUR" % (len(urg), sum(t["gain_eur"] for t in urg)), "",
+          "URGENCE CONTRE STOP NORMAL (moyennes)", _bloc_stops("stops d'urgence", urg)]
+    if norm:
+        L.append(_bloc_stops("stops normaux", norm))
+        mu, mn = _moy(_nombre(t.get("montant_eur")) for t in urg), _moy(_nombre(t.get("montant_eur")) for t in norm)
+        vu, vn = _moy(_nombre(t.get("variation_pct")) for t in urg), _moy(_nombre(t.get("variation_pct")) for t in norm)
+        if mu and mn and vu and vn:
+            L.append("  L'urgence coute plus cher : mise x %.2f, perte en %% x %.2f" % (mu / mn, vu / vn))
+    ecarts = [(seuil(t), _nombre(t.get("sl_risque"))) for t in urg]
+    saut = sum(1 for se, sl in ecarts if se is not None and sl and se > sl + 0.001)
+    serre = sum(1 for se, sl in ecarts if se is not None and sl and se <= sl + 0.001)
+    L += ["", "SEUIL D'URGENCE CONTRE STOP PREVU A L'OUVERTURE",
+          "  seuil plus loin que le stop prevu (le prix a saute le stop)      : %d" % saut,
+          "  seuil egal ou plus serre que le stop prevu (coupe avant le stop) : %d" % serre,
+          "  stop prevu non note a l'ouverture                                : %d" % (len(urg) - saut - serre)]
+    L += tableau("PAR CRYPTO", grouper(urg, lambda t: str(t.get("symbole") or "?"), n_min=2))
+    L += tableau("PAR STRATEGIE", grouper(urg, strategie, n_min=1))
+    pm = grouper(urg, mois, n_min=1)
+    L += tableau("PAR MOIS", pm, ordre=sorted(pm))
+    ph = grouper(urg, classe_heure, n_min=1)
+    L += tableau("PAR HEURE D'OUVERTURE", ph, ordre=sorted(ph))
+    L += tableau("PAR DUREE DU TRADE", grouper(urg, classe_duree, n_min=1),
+                 ordre=["moins de 15 min", "15 min a 1 h", "1 h a 4 h", "4 h a 24 h", "plus de 24 h", "inconnue"])
+    L += ["", "UN PAR UN (sortie UTC, crypto, strategie, mise, perte %, seuil %, stop prevu %, EUR, duree)"]
+    for t in sorted(urg, key=lambda t: str(t.get("date_fermeture") or "")):
+        d = duree_min(t)
+        L.append("  %s %-9s %-16s %7s EUR %6s %% %5s %% %5s %% %+7.2f EUR %5s min" % (
+            str(t.get("date_fermeture"))[5:16], str(t.get("symbole") or "?")[:9], strategie(t)[:16],
+            _f(_nombre(t.get("montant_eur"))), _f(_nombre(t.get("variation_pct"))), _f(seuil(t), "%.1f"),
+            _f(_nombre(t.get("sl_risque")) or None, "%.1f"), t["gain_eur"], _f(d, "%.0f")))
+    mises = [m for m in (_nombre(t.get("montant_eur")) for t in trades) if m is not None and m > 0]
+    if mises:
+        frais = sum(mises) * FRAIS_AR_PCT / 100.0
+        net = sum(t["gain_eur"] for t in trades)
+        L += ["", "MISES ET FRAIS (tous les trades, estimation)",
+              "  Mise moyenne : %.2f EUR sur %d trades" % (sum(mises) / len(mises), len(mises)),
+              "  Frais estimes (0,2 %% aller-retour) : %.2f EUR" % frais,
+              "  Resultat : %+.2f EUR ; avant frais, environ %+.2f EUR" % (net, net + frais)]
+    return "\n".join(L + ["fin du rapport"])
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     depuis = argv[0] if argv and re.match(r"^\d{4}-\d{2}-\d{2}$", argv[0]) else None
@@ -235,7 +312,7 @@ def main(argv=None):
     except sqlite3.Error as e:
         print("Base illisible : %s" % e)
         return 1
-    print(rapport(trades, depuis))
+    print(rapport_urgence(trades) if argv[:1] == ["urgence"] else rapport(trades, depuis))
     return 0
 
 
