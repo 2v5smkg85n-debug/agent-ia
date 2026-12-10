@@ -15,7 +15,7 @@ Méthode : cinq familles choisies dans des publications, règles écrites avant 
 | Cassure de volatilité de Larry Williams | 0,00 % | −0,16 à +0,15 | Les frais mangent tout. Ne pas ajouter |
 | Bitcoin acheté à 21 h UTC, vendu à 23 h UTC | −0,13 % | −0,17 à −0,10 | Perdant après frais. Ne pas ajouter |
 
-Pour comparer : dans la preuve longue, les douze stratégies techniques du bot sont entre −0,098 et −0,180 R, et la cassure Donchian à −0,003 R.
+Pour comparer : dans la preuve longue, les douze stratégies du bot classées perdantes sont entre −0,098 et −0,180 R, et la cassure Donchian à −0,003 R.
 
 Le point le plus important : aucune de ces stratégies ne gagne quand le bitcoin est sous sa moyenne de 84 jours, ce qui est le cas aujourd'hui. Je n'ai donc pas trouvé de stratégie au comptant, acheteuse seule, qui gagne pendant une baisse.
 
