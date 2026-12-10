@@ -47,7 +47,13 @@ GROQ_MODELE = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODELES = [m.strip() for m in os.getenv(
     "OPENROUTER_MODELS",
-    "nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free,nvidia/nemotron-3-super-120b-a12b:free").split(",") if m.strip()]
+    "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
+# 10/12/2026 : nemotron-3-super-120b-a12b:free n'est plus gratuit (HTTP 404) -> remplace par nemotron-3.5-super-vl:free.
+# Modeles "raisonneurs" : la reflexion est prise sur max_tokens. Avec 500 tokens, gpt-oss-120b (Groq) reflechissait
+# jusqu'a ne plus avoir de place pour ecrire sa reponse -> HTTP 400 json_validate_failed a chaque decision.
+GROQ_EFFORT = os.getenv("GROQ_REASONING_EFFORT", "low")          # low | medium | high ; vide = ne rien envoyer
+MARGE_REFLEXION = int(os.getenv("LLM_MARGE_REFLEXION", "700"))   # tokens ajoutes pour la reflexion (Groq, OpenRouter)
+PAUSE_LIEU_S = 6 * 3600   # Gemini "User location is not supported" : refus lie a l'adresse du serveur, inutile d'insister
 GEMINI_MODELE = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
 MODELE_LOCAL = os.getenv("LLM_MODELE_LOCAL", "qwen3.5:4b")
@@ -227,7 +233,49 @@ def _tronquer(prompt):
     return "[...debut du contexte coupe pour respecter le quota de tokens...]\n" + prompt[-MAX_CHARS_PROMPT:]
 
 
-def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tokens, timeout, extra_headers=None):
+class ErreurHTTP(RuntimeError):
+    """Refus d'un fournisseur : le message reste court, le corps complet est garde a part (jamais journalise entier)."""
+    def __init__(self, code, corps):
+        RuntimeError.__init__(self, f"HTTP {code}: {(corps or '')[:200]}")
+        self.code = code
+        self.corps = corps or ""
+
+
+class ErreurDetail(RuntimeError):
+    """Echec dont le journal garde un detail en plus du message (le message seul decide des pauses)."""
+    def __init__(self, message, detail=""):
+        RuntimeError.__init__(self, message)
+        self.detail = detail
+
+
+def _raisonneur(modele):
+    m = (modele or "").lower()
+    return any(k in m for k in ("gpt-oss", "qwen", "deepseek", "nemotron", "gemma-4", "muse", "flint", "reason", "think"))
+
+
+def _json_lisible(texte):
+    """Le premier objet JSON complet contenu dans `texte`, ou None."""
+    if not isinstance(texte, str):
+        return None
+    m = re.search(r"\{.*\}", texte, re.DOTALL)
+    if not m:
+        return None
+    try:
+        return m.group() if isinstance(json.loads(m.group()), dict) else None
+    except Exception:
+        return None
+
+
+def _ecrit_par_le_modele(corps):
+    """Groq joint a un refus json_validate_failed ce que le modele avait ecrit (champ failed_generation)."""
+    try:
+        fg = (json.loads(corps).get("error") or {}).get("failed_generation")
+    except Exception:
+        return ""
+    return fg if isinstance(fg, str) else (json.dumps(fg) if fg else "")
+
+
+def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tokens, timeout, extra_headers=None, extra_payload=None):
     headers = {"Content-Type": "application/json"}
     if cle:                                   # les points d'acces anonymes refusent un en-tete Authorization
         headers["Authorization"] = f"Bearer {cle}"
@@ -237,9 +285,11 @@ def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tok
                "temperature": temperature, "max_tokens": max_tokens}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    if extra_payload:
+        payload.update(extra_payload)
     r = requests.post(url, headers=headers, json=payload, timeout=timeout)
     if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        raise ErreurHTTP(r.status_code, r.text)
     j = r.json()
     texte = (j["choices"][0]["message"].get("content") or "").strip()
     usage = j.get("usage", {}) or {}
@@ -260,7 +310,33 @@ def _groq(prompt, json_mode, temperature, max_tokens):
     cle = cle_groq()
     if not cle:
         raise RuntimeError("pas de cle GROQ_KEY")
-    return _openai_compatible(GROQ_URL, cle, GROQ_MODELE, prompt, json_mode, temperature, max_tokens, 40), GROQ_MODELE
+    mt = max_tokens + (MARGE_REFLEXION if _raisonneur(GROQ_MODELE) else 0)
+    extra = {"reasoning_effort": GROQ_EFFORT} if (GROQ_EFFORT and "gpt-oss" in GROQ_MODELE.lower()) else None
+    try:
+        try:
+            return _openai_compatible(GROQ_URL, cle, GROQ_MODELE, prompt, json_mode, temperature, mt, 40, extra_payload=extra), GROQ_MODELE
+        except ErreurHTTP as e:
+            if e.code != 413 or mt == max_tokens:
+                raise
+            mt = max_tokens              # question + place demandee au-dessus de la limite par minute : on redemande sans la place en plus
+            return _openai_compatible(GROQ_URL, cle, GROQ_MODELE, prompt, json_mode, temperature, mt, 40, extra_payload=extra), GROQ_MODELE
+    except ErreurHTTP as e:
+        if not (json_mode and e.code == 400 and "json_validate_failed" in e.corps):
+            raise
+        # Groq a refuse la reponse parce qu'elle n'etait pas un JSON valide.
+        ecrit = _ecrit_par_le_modele(e.corps)
+        lisible = _json_lisible(ecrit)
+        if lisible:                      # 1. un objet JSON complet s'y trouve (texte autour, balises...) : on le prend
+            return (lisible, len(prompt) // 4 + len(ecrit) // 4), GROQ_MODELE
+        try:                             # 2. une seule nouvelle tentative, sans le mode JSON strict
+            res = _openai_compatible(GROQ_URL, cle, GROQ_MODELE, prompt, False, temperature, mt, 40, extra_payload=extra)
+            if res[0]:
+                return res, GROQ_MODELE
+        except Exception:
+            pass
+        apercu = " ".join(ecrit.split())[:120]
+        raise ErreurDetail(f"HTTP 400 json_validate_failed (reflexion {GROQ_EFFORT or 'par defaut'}, max_tokens {mt})",
+                           f"ecrit par le modele : {len(ecrit)} car. {apercu}")
 
 
 def _openrouter(prompt, json_mode, temperature, max_tokens):
@@ -268,16 +344,19 @@ def _openrouter(prompt, json_mode, temperature, max_tokens):
     if not cle:
         raise RuntimeError("pas de cle OPENROUTER_KEY")
     derniere = None
+    detail = []
     for modele in OPENROUTER_MODELES:
+        mt = max_tokens + (MARGE_REFLEXION if _raisonneur(modele) else 0)
         try:
-            res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, max_tokens, 60,
+            res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60,
                                      {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"})
             if res[0]:
                 return res, modele
+            derniere = RuntimeError("reponse vide (reflexion trop longue ?)")   # avant le 10/12 : passait sans laisser de trace
         except Exception as e:  # modele retire / 429 / 404 -> on essaie le suivant
             derniere = e
-            continue
-    raise RuntimeError(f"aucun modele OpenRouter n'a repondu ({derniere})")
+        detail.append(f"{modele} : {' '.join(str(derniere).split())[:90]}")
+    raise ErreurDetail(f"aucun modele OpenRouter n'a repondu ({derniere})", " | ".join(detail))
 
 
 def _gemini(prompt, json_mode, temperature, max_tokens):
@@ -338,7 +417,7 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
             continue                                   # pas de cle : on saute sans compter d'echec
         if base in LIBRES and not LIBRE_ACTIF:
             continue
-        if not _quota_ok(base, tokens_est):
+        if not _quota_ok(base, tokens_est + (MARGE_REFLEXION if base == "groq" and _raisonneur(GROQ_MODELE) else 0)):
             continue
         t0 = time.time()
         try:
@@ -364,10 +443,13 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
                 pause = 180 if base in LIBRES else 1800
             elif base in LIBRES and any(k in msg for k in ("HTTP 5", "HTTP 404", "HTTP 401", "HTTP 403", "resolve", "Connection")):
                 pause = 600
+            elif base == "gemini" and "User location is not supported" in msg:
+                pause = PAUSE_LIEU_S
             else:
                 pause = 0
             _noter(base, False, pause_s=pause)
-            _log(f"{f} echec ({role}, {len(prompt)} car.): {msg[:200]}")
+            detail = getattr(e, "detail", "")
+            _log(f"{f} echec ({role}, {len(prompt)} car.): {msg[:200]}" + (f" | {detail[:400]}" if detail else ""))
             continue
     return None, None
 
