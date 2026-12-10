@@ -16,6 +16,10 @@ Ce qu'il fait :
 
 Lancer (depuis ~/agent-ia)        : python3 diagnostic_modeles.py
 Sans aucun appel vers l'exterieur : python3 diagnostic_modeles.py journal
+Question LONGUE, modele par modele : python3 diagnostic_modeles.py long
+  (ajoute le 10/12 au soir : apres la reparation, Groq repond a une question longue mais aucun modele OpenRouter.
+   Ce mode pose une question d'environ 15 000 caracteres, sur des cryptos inventees, a Groq et a CHAQUE modele
+   OpenRouter, et dit pour chacun : reponse lisible, reponse vide, raison de l'arret, tokens partis en reflexion.)
 
 Il n'ecrit dans aucun fichier, ne relance aucun service et ne compte rien dans les quotas du routeur.
 """
@@ -139,7 +143,7 @@ def section_journal(masque):
     print(f"  taille des questions qui ont echoue : {', '.join(str(t) for t in tailles)} caracteres (environ {tailles[-1] // 3} a {tailles[-1] // 2} tokens pour la plus longue)")
     print("  les derniers :")
     for e in echecs[-12:]:
-        print(f"     {e['date'][5:16]} {e['fournisseur']:11s} [{e['role']}] {propre(e['message'], masque)}")
+        print(f"     {e['date'][5:16]} {e['fournisseur']:11s} [{e['role']}] {propre(e['message'], masque, 620)}")
     return echecs
 
 
@@ -282,6 +286,77 @@ def lecture(echecs, res):
     print("  Rien n'a ete modifie. Aucune cle n'est affichee : colle cette sortie telle quelle.")
 
 
+def question_longue():
+    """Une question de la taille de celle du cerveau (environ 15 000 caracteres), sur des cryptos inventees."""
+    lignes = ["%s%dUSDT | prix %.4f | RSI %d | ADX %d | volume x%.1f | tendance 4h %s | ecart moyenne 84j %+.1f %% | score %d"
+              % ("ABCDEFGH"[i % 8], i, 0.5 + i * 0.37, 20 + (i * 7) % 60, 10 + (i * 5) % 40, 0.5 + (i % 9) * 0.3,
+                 ("hausse", "baisse", "plate")[i % 3], -30 + (i * 3) % 45, (i * 11) % 100) for i in range(128)]
+    return ("Tu es l'analyste d'un portefeuille VIRTUEL d'essai. Voici 128 cryptos inventees et leurs indicateurs.\n" + "\n".join(lignes)
+            + '\nChoisis au plus une crypto a acheter, ou aucune. Reponds uniquement en JSON : '
+              '{"action": "ACHAT" ou "RIEN", "symbole": "...", "confiance": 0 a 100, "raison": "une phrase"}')
+
+
+def demande_longue(url, cle, modele, prompt, max_tokens, masque, delai=75, extra=None, entetes=None):
+    """(reussi, texte) : la meme demande que le routeur (mode JSON), en gardant la raison de l'arret et les tokens."""
+    import requests
+    t0 = time.time()
+    try:
+        payload = {"model": modele, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2,
+                   "max_tokens": max_tokens, "response_format": {"type": "json_object"}}
+        payload.update(extra or {})
+        h = {"Content-Type": "application/json", "Authorization": "Bearer " + cle}
+        h.update(entetes or {})
+        r = requests.post(url, headers=h, json=payload, timeout=delai)
+        duree = time.time() - t0
+        if r.status_code != 200:
+            return False, f"ECHEC en {duree:.1f} s : HTTP {r.status_code}: {propre(r.text, masque, 230)}"
+        j = r.json()
+        choix = (j.get("choices") or [{}])[0]
+        texte = ((choix.get("message") or {}).get("content") or "").strip()
+        u = j.get("usage") or {}
+        reflexion = (u.get("completion_tokens_details") or {}).get("reasoning_tokens")
+        suite = (f"arret : {choix.get('finish_reason')} | question {u.get('prompt_tokens', '?')} tokens, reponse {u.get('completion_tokens', '?')} tokens"
+                 + (f" dont {reflexion} de reflexion" if reflexion is not None else "") + f" (place accordee : {max_tokens})")
+        m = re.search(r"\{.*\}", texte, re.S)
+        try:
+            lisible = bool(m) and isinstance(json.loads(m.group()), dict)
+        except ValueError:
+            lisible = False
+        if lisible:
+            return True, f"REPOND, JSON lisible en {duree:.1f} s | {suite}"
+        if not texte:
+            return False, f"REPONSE VIDE en {duree:.1f} s | {suite}"
+        return False, f"JSON ILLISIBLE en {duree:.1f} s | {suite} | debut : {propre(texte, masque, 80)}"
+    except Exception as e:
+        return False, f"ECHEC en {time.time() - t0:.1f} s : {propre(e, masque, 230)}"
+
+
+def section_longue(lr, masque):
+    """Liste (nom, reussi, texte). Groq et chaque modele OpenRouter, en parallele. Rien n'est compte dans les quotas du routeur."""
+    prompt = question_longue()
+    marge = getattr(lr, "MARGE_REFLEXION", 0)
+    print(f"\n4. Question LONGUE ({len(prompt)} caracteres, mode JSON, 500 tokens de reponse + {marge} de place), modele par modele")
+    print("-----------------------------------------------------------------------------------------------------------")
+    sys.stdout.flush()
+    taches = []
+    if lr.cle_groq():
+        effort = getattr(lr, "GROQ_EFFORT", "")
+        extra = {"reasoning_effort": effort} if effort and "gpt-oss" in lr.GROQ_MODELE.lower() else None
+        taches.append(("groq " + lr.GROQ_MODELE, lambda: demande_longue(lr.GROQ_URL, lr.cle_groq(), lr.GROQ_MODELE, prompt, 500 + marge, masque, 45, extra)))
+    for m in lr.OPENROUTER_MODELES if lr.cle_openrouter() else []:
+        taches.append(("openrouter " + m, (lambda m=m: demande_longue(
+            lr.OPENROUTER_URL, lr.cle_openrouter(), m, prompt, 500 + marge, masque, 75, None,
+            {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"}))))
+    if not taches:
+        print("  aucune cle Groq ni OpenRouter : rien a essayer.")
+        return []
+    with ThreadPoolExecutor(max_workers=len(taches)) as ex:
+        res = [(nom, ok, texte) for (nom, _), (ok, texte) in zip(taches, ex.map(lambda t: t[1](), taches))]
+    for nom, _, texte in res:
+        print(f"  {nom:48s} {texte}")
+    return res
+
+
 def main(argv):
     env = lire_env()
     masque = secrets(env)
@@ -290,7 +365,13 @@ def main(argv):
     lr = section_reglages(env)
     section_derniere_reponse()
     res = None
-    if lr is not None and (len(argv) < 2 or argv[1] != "journal") and os.environ.get("SANS_ESSAI") != "1":
+    mode = argv[1] if len(argv) > 1 else ""
+    if mode == "long":
+        if lr is not None:
+            section_longue(lr, masque)
+        print("\n  Rien n'a ete modifie. Aucune cle n'est affichee : colle cette sortie telle quelle.")
+        return 0
+    if lr is not None and mode != "journal" and os.environ.get("SANS_ESSAI") != "1":
         res = section_essais(lr, masque)
     lecture(echecs, res)
     return 0

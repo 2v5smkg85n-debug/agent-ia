@@ -136,3 +136,56 @@ def test_essais_passent_par_le_nettoyage_et_ne_comptent_pas_dans_les_quotas(tmp_
     assert not d["gemini gm"][0] and "INATTENDUE" in d["gemini gm"][1]
     assert not d["local loc"][0] and "Read timed out" in d["local loc"][1]
     assert Faux.notes == []
+
+
+def test_question_longue_modele_par_modele(tmp_path, monkeypatch, capsys):
+    """Le mode « long » dit, pour Groq et pour chaque modele OpenRouter : lisible, vide (et pourquoi), ou refuse."""
+    import requests
+
+    class Rep:
+        def __init__(self, code, corps):
+            self.status_code, self.text = code, corps if isinstance(corps, str) else json.dumps(corps)
+
+        def json(self):
+            return json.loads(self.text)
+
+    vus = []
+
+    def post(url, headers=None, json=None, timeout=None):
+        vus.append((url, headers, json))
+        m = json["model"]
+        if m == "modele-vide":
+            return Rep(200, {"choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+                             "usage": {"prompt_tokens": 6000, "completion_tokens": 1200, "completion_tokens_details": {"reasoning_tokens": 1200}}})
+        if m == "modele-refuse":
+            return Rep(429, '{"error": {"message": "limite", "cle": "Bearer ' + FAUSSE + '"}}')
+        return Rep(200, {"choices": [{"message": {"content": '{"action": "RIEN"}'}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 6000, "completion_tokens": 90}})
+    monkeypatch.setattr(requests, "post", post)
+
+    class LR:
+        MARGE_REFLEXION, GROQ_EFFORT = 700, "low"
+        GROQ_URL, GROQ_MODELE = "https://groq.invalid", "openai/gpt-oss-120b"
+        OPENROUTER_URL, OPENROUTER_MODELES = "https://openrouter.invalid", ["modele-vide", "modele-refuse"]
+        cle_groq = staticmethod(lambda: FAUSSE)
+        cle_openrouter = staticmethod(lambda: FAUSSE)
+    q = DM.question_longue()
+    assert 14000 < len(q) < 16500
+    res = DM.section_longue(LR, [FAUSSE])
+    sortie = capsys.readouterr().out
+    assert FAUSSE not in sortie
+    assert [ok for _, ok, _ in res] == [True, False, False]
+    assert "REPOND, JSON lisible" in res[0][2] and "arret : stop" in res[0][2]
+    assert "REPONSE VIDE" in res[1][2] and "arret : length" in res[1][2] and "dont 1200 de reflexion" in res[1][2] and "place accordee : 1200" in res[1][2]
+    assert "HTTP 429" in res[2][2]
+    groq = [v for v in vus if v[0] == LR.GROQ_URL][0][2]
+    assert groq["reasoning_effort"] == "low" and groq["max_tokens"] == 1200 and groq["response_format"] == {"type": "json_object"}
+    assert all("reasoning_effort" not in v[2] for v in vus if v[0] == LR.OPENROUTER_URL)
+
+
+def test_journal_garde_le_detail_de_chaque_modele(tmp_path, monkeypatch, capsys):
+    detail = " | ".join("modele-%d:free : HTTP 429: limite atteinte pour ce modele gratuit" % i for i in range(3))
+    (tmp_path / "llm_router.log").write_text("2026-12-10 17:48:39 openrouter echec (critique, 3000 car.): aucun modele OpenRouter n'a repondu (HTTP 404: absent) | " + detail + "\n")
+    monkeypatch.setattr(DM, "JOURNAL", str(tmp_path / "llm_router.log"))
+    DM.section_journal([])
+    sortie = capsys.readouterr().out
+    assert all("modele-%d:free" % i in sortie for i in range(3))
