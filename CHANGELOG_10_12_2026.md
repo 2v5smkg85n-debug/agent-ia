@@ -89,3 +89,27 @@ Limites : stratégies nues (ni la porte d'entrée ni les sorties réelles du bot
 Ce que dit le code (`paper_trading.py`) : le stop d'urgence est testé avant le stop normal, à `stop prévu + 0,3 %` (ou 0,8 % sans stop noté, plafonné à 1,3 % hors tendance), et ferme à ce seuil avec 0,1 % de glissement ; le stop normal ferme au prix du stop avec 0,05 %. La boucle passe toutes les 60 secondes. Deux causes possibles, à départager avec la sortie de la commande : le prix traverse le stop et les 0,3 % entre deux passages, ou le plafond de 1,3 % coupe avant un stop prévu plus large.
 
 Tests : 9 pour ce script (2 nouveaux), 429 pour la suite complète. Rien n'est changé dans le bot.
+
+### Lecture de la sortie du VPS (stops d'urgence)
+
+Les 27 stops d'urgence se rangent en trois groupes :
+
+| Période | Trades | Perte | Seuil d'urgence | Stop prévu noté |
+|---|---|---|---|---|
+| 26/09 au 01/10 | 11 | −29,89 € | 1,5 % fixe | non |
+| 10/10 au 16/10 | 12 | −17,79 € | 0,8 % | non |
+| 29/10 au 03/12 | 4 | −4,85 € | stop prévu + 0,3 % | oui |
+
+- Fin septembre, le code fixait le stop normal à 1,0 % et l'urgence à 1,5 % (version du 02/10, commit `3069740`). Huit des onze trades tombent le 28/09 entre 03 h 25 et 09 h 02 UTC.
+- Du 10 au 16/10, l'urgence était à 0,8 %, soit le plafond du stop normal. Quand le stop réglé valait 0,8 %, l'urgence, testée en premier, a pris sa place : c'est alors un stop normal sous un autre nom. Les données ne disent pas quel était le stop réglé ces jours-là.
+- Depuis le nouveau départ du 17/10 : 4 stops d'urgence sur 108 trades. Le surcoût par rapport à un stop normal (0,35 % de la mise) fait environ 0,60 € au total.
+
+Correction : le surcoût réel des stops d'urgence par rapport à des stops normaux est d'environ 10 à 16 € sur les 52,54 €, pas 52,54 €. Le reste aurait été perdu aussi avec un stop normal. Dire que ces stops pesaient « 48 % de la perte » était trompeur.
+
+Correction : le bot ne regarde pas les stops toutes les 60 secondes seulement. Un contrôle rapide des prix tourne entre deux passages depuis le 15/09 (commit `4a46af7`).
+
+### Les frais
+
+Mise moyenne 128,51 € sur 508 trades, soit environ 65 280 € échangés avec un capital de 1 000 €. Frais estimés à 0,2 % aller-retour : 130,57 €. Résultat : −109,37 € ; avant frais : environ +21,20 €, soit +0,03 % par trade. L'estimation est cohérente avec les lignes : une perte de 3,63 € sur 202,38 € correspond à 1,6 % de baisse plus 0,2 % de frais.
+
+Trois mesures disent la même chose : les 508 trades du bot, le rejeu de huit ans et le rejeu par créneau horaire. Avant frais, les stratégies courtes sont à zéro ; après frais, elles perdent les frais.
