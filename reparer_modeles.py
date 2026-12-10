@@ -28,6 +28,10 @@ Ce qui change dans llm_router.py :
     si Groq trouve la demande trop grosse pour sa limite par minute (HTTP 413), elle est refaite sans la place en plus ;
   - OpenRouter : meme place en plus ; le modele devenu payant est remplace par nvidia/nemotron-3.5-super-vl:free ; le
     journal garde la raison de l'echec de chaque modele ;
+  - OpenRouter, deuxieme reparation (10/12 soir) : mesure sur le VPS, les deux modeles Nemotron depensaient toute la
+    place en reflexion et ne redigeaient rien. La reflexion est coupee chez OpenRouter (OPENROUTER_REASONING=off, que
+    ces modeles acceptent) et un 4e modele gratuit est ajoute (google/gemma-4-26b-a4b-it:free). Si la premiere
+    reparation est deja en place, seule la deuxieme est posee ; « annuler » revient alors a la premiere ;
   - Gemini : pause de 6 heures quand Google refuse l'adresse du serveur (au lieu d'un essai perdu a chaque question).
 Aucune regle de trading, aucun filtre, aucun seuil, aucune securite n'est touche. LLM_LIBRE n'est pas modifie.
 
@@ -204,6 +208,58 @@ def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tok
 '''),
 ]
 
+# Deuxieme reparation (10/12 soir) : appliquee apres la premiere, ou seule si la premiere est deja en place.
+BLOCS2 = [
+    # 1. OpenRouter : un 4e modele, et le reglage qui coupe la reflexion
+    (r'''    "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
+''', r'''    "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free").split(",") if m.strip()]
+# 10/12/2026 soir, mesure sur le VPS avec une question longue : les deux modeles Nemotron depensaient les 1 200 tokens
+# accordes en reflexion (arret « length », reponse vide) et gemma-4-31b etait limite (HTTP 429). La reflexion est donc
+# coupee chez OpenRouter (reglage « reasoning », accepte par ces modeles : elle n'y est pas obligatoire) et un 4e modele
+# est ajoute. OPENROUTER_REASONING : off (defaut) | minimal | low | medium | high | vide = ne rien envoyer.
+OPENROUTER_REFLEXION = os.getenv("OPENROUTER_REASONING", "off").strip().lower()
+'''),
+    # 2. le champ « reasoning » joint aux demandes OpenRouter
+    (r'''def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tokens, timeout, extra_headers=None, extra_payload=None):
+''', r'''def _reflexion_openrouter():
+    """Le champ a joindre a une demande OpenRouter pour regler la reflexion du modele, ou None."""
+    if not OPENROUTER_REFLEXION:
+        return None
+    if OPENROUTER_REFLEXION in ("off", "none", "non", "0"):
+        return {"reasoning": {"enabled": False}}
+    return {"reasoning": {"effort": OPENROUTER_REFLEXION}}
+
+
+def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tokens, timeout, extra_headers=None, extra_payload=None):
+'''),
+    # 3. OpenRouter : demande sans reflexion ; si le modele refuse ce reglage, la meme demande sans lui
+    (r'''    derniere = None
+    detail = []
+    for modele in OPENROUTER_MODELES:
+        mt = max_tokens + (MARGE_REFLEXION if _raisonneur(modele) else 0)
+        try:
+            res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60,
+                                     {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"})
+            if res[0]:
+''', r'''    derniere = None
+    detail = []
+    extra = _reflexion_openrouter()
+    entetes = {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"}
+    for modele in OPENROUTER_MODELES:
+        mt = max_tokens + (MARGE_REFLEXION if _raisonneur(modele) else 0)
+        try:
+            try:
+                res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60, entetes, extra)
+            except ErreurHTTP as e:
+                if e.code != 400 or not extra:
+                    raise
+                # le modele refuse ce reglage de reflexion : la meme demande, sans lui
+                res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60, entetes)
+            if res[0]:
+'''),
+]
+MARQUE2 = "def _reflexion_openrouter("
+
 
 # Essai sans reseau, lance dans un dossier a part : le routeur corrige doit envoyer la bonne demande et rattraper un refus.
 ESSAI = r"""
@@ -250,13 +306,18 @@ try:
     raise SystemExit("le double echec devait lever une erreur")
 except lr.ErreurDetail as e:
     assert "429" not in str(e) and "json_validate_failed" in str(e) and "ecrit par le modele" in e.detail, str(e)
-# 5. OpenRouter : une reponse vide n'est plus muette, le modele suivant repond
+# 5. OpenRouter : une reponse vide n'est plus muette, le modele suivant repond ; la reflexion est coupee
 file[:] = [bon(""), bon('{"action": "RIEN"}')]
 (t, n), m = lr._openrouter("q", True, 0.2, 500)
 assert t == '{"action": "RIEN"}' and m == lr.OPENROUTER_MODELES[1], m
-assert not any("nemotron-3-super-120b" in x for x in lr.OPENROUTER_MODELES), lr.OPENROUTER_MODELES
+assert vus[-1]["reasoning"] == {"enabled": False} and vus[-2]["reasoning"] == {"enabled": False}, vus[-1]
+assert len(lr.OPENROUTER_MODELES) == 4 and not any("nemotron-3-super-120b" in x for x in lr.OPENROUTER_MODELES), lr.OPENROUTER_MODELES
+# 5 bis. OpenRouter : le modele refuse le reglage de reflexion (400) -> la meme demande sans lui
+file[:] = [Rep(400, "reasoning non accepte"), bon('{"action": "RIEN"}')]
+(t, n), m = lr._openrouter("q", True, 0.2, 500)
+assert t == '{"action": "RIEN"}' and m == lr.OPENROUTER_MODELES[0] and "reasoning" not in vus[-1] and "reasoning" in vus[-2], vus[-1]
 # 6. OpenRouter : tout echoue -> le detail nomme chaque modele, le message garde la derniere erreur
-file[:] = [Rep(429, "limite"), bon(""), Rep(404, "absent")]
+file[:] = [Rep(429, "limite"), bon(""), Rep(503, "panne"), Rep(404, "absent")]
 try:
     lr._openrouter("q", True, 0.2, 500)
     raise SystemExit("l'echec general devait lever une erreur")
@@ -276,7 +337,7 @@ import llm_router as lr
 try:
     import diagnostic_modeles as dm
     masque = dm.secrets(dm.lire_env())
-    propre = lambda m: dm.propre(m, masque, 200)
+    propre = lambda m: dm.propre(m, masque, 640)
 except Exception:
     propre = lambda m: " ".join(re.findall(r"HTTP \d+|json_validate_failed|timed out|reponse vide", str(m))) or "erreur (message non affiche)"
 lignes = ["%s%dUSDT | prix %.4f | RSI %d | ADX %d | volume x%.1f | tendance 4h %s | ecart moyenne 84j %+.1f %% | score %d"
@@ -299,7 +360,7 @@ for nom, fn in (("groq", lr._groq), ("openrouter", lr._openrouter)):
             ok = False
         print("  %-11s %s en %.1f s (%s, %d tokens)" % (nom, "REPOND, JSON lisible" if ok else "repond, mais JSON ILLISIBLE", time.time() - t0, modele, tokens))
     except Exception as e:
-        print("  %-11s ECHEC en %.1f s : %s" % (nom, time.time() - t0, propre(str(e) + " | " + getattr(e, "detail", ""))))
+        print("  %-11s ECHEC en %.1f s : %s" % (nom, time.time() - t0, propre(getattr(e, "detail", "") or str(e))))
 print("VRAIE_QUESTION_FAITE")
 """
 
@@ -309,16 +370,21 @@ def empreinte(texte):
 
 
 def corriger(texte):
-    """(nouveau_texte, etat). etat : 'pose', 'deja', ou un message d'arret (le texte rendu est alors inchange)."""
-    if MARQUE in texte and all(texte.count(nouveau) == 1 for _, nouveau in BLOCS):
-        return texte, "deja"
-    if MARQUE in texte:
+    """(nouveau_texte, etat). etat : 'pose', 'deja', ou un message d'arret (le texte rendu est alors inchange).
+    Trois fichiers connus : celui d'avant (les deux reparations sont posees), celui de la premiere reparation (seule
+    la deuxieme est posee), celui des deux reparations (rien a faire)."""
+    if MARQUE2 in texte:
+        if MARQUE in texte and all(texte.count(nouveau) == 1 for _, nouveau in BLOCS2):
+            return texte, "deja"
         return texte, "une autre version de la reparation est deja dans le fichier"
+    etapes = [("2-%d" % i, b) for i, b in enumerate(BLOCS2, 1)]
+    if MARQUE not in texte:
+        etapes = [("1-%d" % i, b) for i, b in enumerate(BLOCS, 1)] + etapes
     out = texte
-    for i, (ancien, nouveau) in enumerate(BLOCS, 1):
+    for nom, (ancien, nouveau) in etapes:
         n = out.count(ancien)
         if n != 1:
-            return texte, "le bloc attendu n° %d est present %d fois au lieu d'une" % (i, n)
+            return texte, "le bloc attendu n° %s est present %d fois au lieu d'une" % (nom, n)
         out = out.replace(ancien, nouveau)
     return out, "pose"
 
@@ -428,7 +494,7 @@ def etat():
     if e == "deja":
         print("La reparation des modeles est en place dans llm_router.py.")
     elif e == "pose":
-        print("La reparation des modeles n'est PAS en place (llm_router.py est la version d'avant, connue).")
+        print("La reparation des modeles n'est PAS complete (llm_router.py est " + ("celui de la premiere reparation" if MARQUE in _lire(MODULE) else "la version d'avant") + ", connu).")
     else:
         print("llm_router.py n'est pas une version connue : " + e + ".")
     print("Sauvegarde de l'ancien fichier : " + ("presente" if os.path.isfile(os.path.join(DOSSIER_SAUVEGARDE, "llm_router.py")) else "absente"))
@@ -504,7 +570,7 @@ def installer():
     _dire_relance(e, relances, en_panne, "la reparation")
     vraie_question()
     print("Reste en panne, hors de portee de ce script : Gemini (Google refuse l'adresse du serveur) et le modele local (trop lent sur une question de 16 000 caracteres).")
-    print("REPARER_MODELES_POSE : Groq et OpenRouter ont plus de place pour repondre, le journal garde la raison de chaque echec.")
+    print("REPARER_MODELES_POSE : Groq a plus de place pour repondre, OpenRouter repond sans reflexion, le journal garde la raison de chaque echec.")
     print("Pour revenir en arriere : python3 reparer_modeles.py annuler")
     return 0
 

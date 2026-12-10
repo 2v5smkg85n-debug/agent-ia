@@ -179,7 +179,12 @@ def test_question_longue_modele_par_modele(tmp_path, monkeypatch, capsys):
     assert "HTTP 429" in res[2][2]
     groq = [v for v in vus if v[0] == LR.GROQ_URL][0][2]
     assert groq["reasoning_effort"] == "low" and groq["max_tokens"] == 1200 and groq["response_format"] == {"type": "json_object"}
-    assert all("reasoning_effort" not in v[2] for v in vus if v[0] == LR.OPENROUTER_URL)
+    assert all("reasoning_effort" not in v[2] and "reasoning" not in v[2] for v in vus if v[0] == LR.OPENROUTER_URL)
+    LR._reflexion_openrouter = staticmethod(lambda: {"reasoning": {"enabled": False}})       # le routeur repare : meme reglage que lui
+    del vus[:]
+    DM.section_longue(LR, [FAUSSE])
+    assert all(v[2]["reasoning"] == {"enabled": False} for v in vus if v[0] == LR.OPENROUTER_URL)
+    assert all("reasoning" not in v[2] for v in vus if v[0] == LR.GROQ_URL)
 
 
 def test_journal_garde_le_detail_de_chaque_modele(tmp_path, monkeypatch, capsys):

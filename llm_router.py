@@ -47,7 +47,12 @@ GROQ_MODELE = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODELES = [m.strip() for m in os.getenv(
     "OPENROUTER_MODELS",
-    "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
+    "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free").split(",") if m.strip()]
+# 10/12/2026 soir, mesure sur le VPS avec une question longue : les deux modeles Nemotron depensaient les 1 200 tokens
+# accordes en reflexion (arret « length », reponse vide) et gemma-4-31b etait limite (HTTP 429). La reflexion est donc
+# coupee chez OpenRouter (reglage « reasoning », accepte par ces modeles : elle n'y est pas obligatoire) et un 4e modele
+# est ajoute. OPENROUTER_REASONING : off (defaut) | minimal | low | medium | high | vide = ne rien envoyer.
+OPENROUTER_REFLEXION = os.getenv("OPENROUTER_REASONING", "off").strip().lower()
 # 10/12/2026 : nemotron-3-super-120b-a12b:free n'est plus gratuit (HTTP 404) -> remplace par nemotron-3.5-super-vl:free.
 # Modeles "raisonneurs" : la reflexion est prise sur max_tokens. Avec 500 tokens, gpt-oss-120b (Groq) reflechissait
 # jusqu'a ne plus avoir de place pour ecrire sa reponse -> HTTP 400 json_validate_failed a chaque decision.
@@ -275,6 +280,15 @@ def _ecrit_par_le_modele(corps):
     return fg if isinstance(fg, str) else (json.dumps(fg) if fg else "")
 
 
+def _reflexion_openrouter():
+    """Le champ a joindre a une demande OpenRouter pour regler la reflexion du modele, ou None."""
+    if not OPENROUTER_REFLEXION:
+        return None
+    if OPENROUTER_REFLEXION in ("off", "none", "non", "0"):
+        return {"reasoning": {"enabled": False}}
+    return {"reasoning": {"effort": OPENROUTER_REFLEXION}}
+
+
 def _openai_compatible(url, cle, modele, prompt, json_mode, temperature, max_tokens, timeout, extra_headers=None, extra_payload=None):
     headers = {"Content-Type": "application/json"}
     if cle:                                   # les points d'acces anonymes refusent un en-tete Authorization
@@ -345,11 +359,18 @@ def _openrouter(prompt, json_mode, temperature, max_tokens):
         raise RuntimeError("pas de cle OPENROUTER_KEY")
     derniere = None
     detail = []
+    extra = _reflexion_openrouter()
+    entetes = {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"}
     for modele in OPENROUTER_MODELES:
         mt = max_tokens + (MARGE_REFLEXION if _raisonneur(modele) else 0)
         try:
-            res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60,
-                                     {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"})
+            try:
+                res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60, entetes, extra)
+            except ErreurHTTP as e:
+                if e.code != 400 or not extra:
+                    raise
+                # le modele refuse ce reglage de reflexion : la meme demande, sans lui
+                res = _openai_compatible(OPENROUTER_URL, cle, modele, prompt, json_mode, temperature, mt, 60, entetes)
             if res[0]:
                 return res, modele
             derniere = RuntimeError("reponse vide (reflexion trop longue ?)")   # avant le 10/12 : passait sans laisser de trace

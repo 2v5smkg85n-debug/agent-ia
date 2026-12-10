@@ -343,9 +343,10 @@ def section_longue(lr, masque):
         effort = getattr(lr, "GROQ_EFFORT", "")
         extra = {"reasoning_effort": effort} if effort and "gpt-oss" in lr.GROQ_MODELE.lower() else None
         taches.append(("groq " + lr.GROQ_MODELE, lambda: demande_longue(lr.GROQ_URL, lr.cle_groq(), lr.GROQ_MODELE, prompt, 500 + marge, masque, 45, extra)))
+    reflexion = lr._reflexion_openrouter() if hasattr(lr, "_reflexion_openrouter") else None   # le meme reglage que le routeur
     for m in lr.OPENROUTER_MODELES if lr.cle_openrouter() else []:
         taches.append(("openrouter " + m, (lambda m=m: demande_longue(
-            lr.OPENROUTER_URL, lr.cle_openrouter(), m, prompt, 500 + marge, masque, 75, None,
+            lr.OPENROUTER_URL, lr.cle_openrouter(), m, prompt, 500 + marge, masque, 75, reflexion,
             {"HTTP-Referer": "https://github.com/2v5smkg85n-debug/agent-ia", "X-Title": "agent-ia"}))))
     if not taches:
         print("  aucune cle Groq ni OpenRouter : rien a essayer.")

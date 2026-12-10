@@ -20,13 +20,21 @@ def _nouveau():
         return f.read()
 
 
-def _ancien():
-    """Le routeur d'avant la reparation, retrouve en defaisant chaque bloc."""
-    texte = _nouveau()
-    for ancien, nouveau in RM.BLOCS:
+def _defaire(texte, blocs):
+    for ancien, nouveau in reversed(blocs):
         assert texte.count(nouveau) == 1
         texte = texte.replace(nouveau, ancien)
     return texte
+
+
+def _premiere():
+    """Le routeur apres la premiere reparation seulement (celui du VPS le 10/12 a 17:27 UTC)."""
+    return _defaire(_nouveau(), RM.BLOCS2)
+
+
+def _ancien():
+    """Le routeur d'avant les deux reparations, retrouve en defaisant chaque bloc."""
+    return _defaire(_premiere(), RM.BLOCS)
 
 
 class Rep:
@@ -125,14 +133,42 @@ def test_openrouter_reponse_vide_passe_au_suivant(routeur):
     assert vus[0][1]["max_tokens"] == 500 + lr.MARGE_REFLEXION
 
 
+def test_openrouter_demande_sans_reflexion(routeur, monkeypatch):
+    """Mesure du 10/12 sur le VPS : les modeles Nemotron depensaient toute la place en reflexion et ne redigeaient rien."""
+    vus, file = routeur
+    file[:] = [_bon('{"action": "RIEN"}')]
+    lr._openrouter("q", True, 0.2, 500)
+    assert vus[-1][1]["reasoning"] == {"enabled": False}
+    monkeypatch.setattr(lr, "OPENROUTER_REFLEXION", "low")
+    file[:] = [_bon('{"action": "RIEN"}')]
+    lr._openrouter("q", True, 0.2, 500)
+    assert vus[-1][1]["reasoning"] == {"effort": "low"}
+    monkeypatch.setattr(lr, "OPENROUTER_REFLEXION", "")
+    file[:] = [_bon('{"action": "RIEN"}')]
+    lr._openrouter("q", True, 0.2, 500)
+    assert "reasoning" not in vus[-1][1]
+
+
+def test_openrouter_reglage_de_reflexion_refuse_meme_demande_sans_lui(routeur):
+    vus, file = routeur
+    file[:] = [Rep(400, "reasoning non accepte"), _bon('{"action": "RIEN"}')]
+    (texte, _), modele = lr._openrouter("q", True, 0.2, 500)
+    assert texte == '{"action": "RIEN"}' and modele == lr.OPENROUTER_MODELES[0] and len(vus) == 2
+    assert "reasoning" in vus[0][1] and "reasoning" not in vus[1][1]
+    assert vus[0][1]["max_tokens"] == vus[1][1]["max_tokens"]
+    file[:] = [Rep(429, "limite"), _bon('{"action": "RIEN"}')]             # un autre refus : pas de seconde demande au meme modele
+    (texte, _), modele = lr._openrouter("q", True, 0.2, 500)
+    assert modele == lr.OPENROUTER_MODELES[1] and len(vus) == 4
+
+
 def test_openrouter_le_modele_devenu_payant_n_est_plus_dans_la_liste():
-    assert len(lr.OPENROUTER_MODELES) == 3 and all(m.endswith(":free") for m in lr.OPENROUTER_MODELES)
+    assert len(lr.OPENROUTER_MODELES) == 4 and all(m.endswith(":free") for m in lr.OPENROUTER_MODELES)
     assert not any("nemotron-3-super-120b" in m for m in lr.OPENROUTER_MODELES)
 
 
 def test_openrouter_echec_general_le_detail_nomme_chaque_modele(routeur):
     vus, file = routeur
-    file[:] = [Rep(429, "limite"), _bon(""), Rep(404, "absent")]
+    file[:] = [Rep(429, "limite"), _bon(""), Rep(503, "panne"), Rep(404, "absent")]
     with pytest.raises(lr.ErreurDetail) as e:
         lr._openrouter("q", True, 0.2, 500)
     assert "HTTP 404" in str(e.value) and "429" not in str(e.value)      # seule la derniere erreur decide d'une pause
@@ -142,7 +178,7 @@ def test_openrouter_echec_general_le_detail_nomme_chaque_modele(routeur):
 def test_appeler_journal_avec_detail_et_pause_gemini_par_adresse(routeur, tmp_path):
     vus, file = routeur
     lieu = {"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}}
-    file[:] = [Rep(400, REFUS), Rep(400, REFUS), Rep(404, "a"), Rep(404, "b"), Rep(404, "c"), Rep(400, lieu)]
+    file[:] = [Rep(400, REFUS), Rep(400, REFUS), Rep(404, "a"), Rep(404, "b"), Rep(404, "c"), Rep(404, "d"), Rep(400, lieu)]
     assert lr.appeler("q", role="decision", max_tokens=500) == (None, None)
     journal = (tmp_path / "llm_router.log").read_text()
     assert "groq echec (decision, 1 car.): HTTP 400 json_validate_failed" in journal and "ecrit par le modele" in journal
@@ -163,10 +199,13 @@ def test_json_lisible():
 
 # ------------------------------------------------------------------ l'installeur
 def test_corriger_pose_deja_et_fichier_inconnu():
-    ancien, nouveau = _ancien(), _nouveau()
-    assert RM.MARQUE not in ancien
+    ancien, premiere, nouveau = _ancien(), _premiere(), _nouveau()
+    assert RM.MARQUE not in ancien and RM.MARQUE in premiere and RM.MARQUE2 not in premiere
     assert RM.corriger(ancien) == (nouveau, "pose")
+    assert RM.corriger(premiere) == (nouveau, "pose")                     # la premiere reparation est en place : seule la deuxieme est posee
     assert RM.corriger(nouveau) == (nouveau, "deja")
+    bizarre = premiere.replace("mt, 60,", "mt, 61,")
+    assert RM.corriger(bizarre)[0] == bizarre and "bloc attendu n° 2-" in RM.corriger(bizarre)[1]
     modifie = ancien.replace("max_tokens, 40), GROQ_MODELE", "max_tokens, 41), GROQ_MODELE")
     texte, etat = RM.corriger(modifie)
     assert texte == modifie and "bloc attendu" in etat
@@ -175,6 +214,7 @@ def test_corriger_pose_deja_et_fichier_inconnu():
 def test_essai_sans_reseau_du_routeur_corrige():
     assert RM._essai(_nouveau()) is None
     assert RM._essai(_ancien()) is not None                # l'ancien routeur ne passe pas l'essai
+    assert RM._essai(_premiere()) is not None              # ni celui de la premiere reparation seule
     assert "ne se compile pas" in RM._essai("def (")
 
 
@@ -228,3 +268,15 @@ def test_installer_retour_arriere_si_le_routeur_ne_se_charge_pas(dossier, capsys
 def test_annuler_sans_sauvegarde(dossier, capsys):
     assert RM.annuler() == 0 and "Rien a annuler" in capsys.readouterr().out
     assert (dossier / "llm_router.py").read_text(encoding="utf-8") == _ancien()
+
+
+def test_installer_par_dessus_la_premiere_reparation_puis_annuler(dossier, capsys):
+    """Le cas du VPS le 10/12 au soir : la premiere reparation est posee, seule la deuxieme s'ajoute."""
+    (dossier / "llm_router.py").write_text(_premiere(), encoding="utf-8")
+    assert RM.etat() == 1 and "premiere reparation" in capsys.readouterr().out
+    assert RM.installer() == 0
+    assert "REPARER_MODELES_POSE" in capsys.readouterr().out
+    assert (dossier / "llm_router.py").read_text(encoding="utf-8") == _nouveau()
+    assert (dossier / "sauvegardes" / "reparer_modeles" / "llm_router.py").read_text(encoding="utf-8") == _premiere()
+    assert RM.annuler() == 0
+    assert (dossier / "llm_router.py").read_text(encoding="utf-8") == _premiere()      # retour a la premiere reparation
