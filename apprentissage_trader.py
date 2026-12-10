@@ -24,6 +24,121 @@ def _trades_valides(trades_fermes):
             if str(t.get("date_ouverture", ""))[:16] >= DATE_DEBUT_APPRENTISSAGE]
 
 
+# ---------------------------------------------------------------- memoire et preuve (10/12/2026)
+# Memoire : l'apprentissage n'analysait que les trades du portefeuille courant. A chaque nouveau depart a 1000 EUR les
+# trades partent dans trades_archive.json : des le 5e nouveau trade, tout etait refait sur 5 trades et oublie.
+# Il lit maintenant archive + courant, sans doublon. APPRENTISSAGE_ARCHIVE=0 dans .env pour revenir en arriere.
+# Preuve : les bonus de score etaient donnes sur 5 a 8 trades (heure favorable, crypto gagnante, serie de gains).
+# Sur huit ans, ces ecarts sont du bruit. L'apprentissage peut toujours baisser un score ou bloquer ; il ne peut le
+# monter que pour une strategie prouvee gagnante sur ses vrais trades. APPRENTISSAGE_PREUVE=0 pour revenir en arriere.
+FICHIER_ARCHIVE = os.path.join(DOSSIER, "trades_archive.json")
+PREUVE_N_MIN = 30
+PREUVE_Z = 1.96
+
+
+def _reglage_actif(nom):
+    v = None
+    try:
+        from config_env import lire
+        v = lire(nom, None)
+    except Exception:
+        v = None
+    if v in (None, ""):
+        v = os.environ.get(nom, "1")
+    return str(v).strip().lower() not in ("0", "non", "off", "false")
+
+
+def avec_archive(trades_fermes):
+    """Trades de l'archive (nouveaux departs) + trades courants, sans doublon, du plus ancien au plus recent."""
+    courants = [t for t in (trades_fermes or []) if isinstance(t, dict)]
+    if not _reglage_actif("APPRENTISSAGE_ARCHIVE"):
+        return courants
+    try:
+        with open(FICHIER_ARCHIVE) as f:
+            archive = json.load(f).get("trades") or []
+    except Exception:
+        archive = []
+    vus, out = set(), []
+    for t in list(archive) + courants:
+        if not isinstance(t, dict) or t.get("strategie") == "nouveau_depart":
+            continue
+        try:
+            cle = (t.get("date_fermeture"), t.get("symbole"), round(float(t.get("gain_eur", 0) or 0), 4))
+        except Exception:
+            continue
+        if cle in vus:
+            continue
+        vus.add(cle)
+        out.append(t)
+    out.sort(key=lambda t: str(t.get("date_fermeture", "")))
+    return out
+
+
+def preuves_strategies(learning=None):
+    """{strategie: {n, net, moyenne, bas, haut, prouvee}} sur les trades analyses. prouvee : n >= PREUVE_N_MIN et bas > 0."""
+    learning = learning if learning is not None else charger_learning()
+    gains = defaultdict(list)
+    for t in learning.get("trades_analyses", []) or []:
+        try:
+            gains[str(t.get("strategie", ""))].append(float(t.get("gain_eur", 0) or 0))
+        except Exception:
+            continue
+    out = {}
+    for strat, g in gains.items():
+        n = len(g)
+        m = sum(g) / n
+        ecart = (sum((x - m) ** 2 for x in g) / (n - 1)) ** 0.5 if n > 1 else 0.0
+        marge = PREUVE_Z * ecart / (n ** 0.5) if n > 1 else float("inf")
+        out[strat] = {"n": n, "net": round(sum(g), 2), "moyenne": round(m, 4), "bas": m - marge, "haut": m + marge,
+                      "prouvee": bool(n >= PREUVE_N_MIN and m - marge > 0)}
+    return out
+
+
+def strategies_prouvees(learning=None):
+    """Strategies qui ont droit aux bonus de score. None = regle coupee (APPRENTISSAGE_PREUVE=0) : tout le monde y a droit."""
+    if not _reglage_actif("APPRENTISSAGE_PREUVE"):
+        return None
+    return {k for k, v in preuves_strategies(learning).items() if v["prouvee"]}
+
+
+def recalculer_avec_archive():
+    """Refait l'apprentissage sur archive + courant, sans compter les trades de l'archive comme des trades « nouveaux »."""
+    try:
+        with open(FICHIER_PORTFOLIO) as f:
+            courants = json.load(f).get("trades_fermes", []) or []
+    except Exception:
+        courants = []
+    valides = _trades_valides(avec_archive(courants))
+    if not valides:
+        return None
+    learning = charger_learning()
+    learning["_dernier_n_compte"] = len(valides)
+    sauver_learning(learning)
+    return analyser_trades(courants)
+
+
+def rapport_preuve():
+    """Texte : ce que l'apprentissage sait, sur combien de trades, et qui a droit aux bonus."""
+    learning = charger_learning()
+    recs = get_recommandations()
+    l = ["=== APPRENTISSAGE : MEMOIRE ET PREUVE ==="]
+    l.append("  Trades analyses : %d (archive + courant, depuis le %s)" % (len(learning.get("trades_analyses", []) or []), DATE_DEBUT_APPRENTISSAGE[:10]))
+    if not _reglage_actif("APPRENTISSAGE_ARCHIVE"):
+        l.append("  APPRENTISSAGE_ARCHIVE=0 : l'archive n'est pas lue.")
+    if not _reglage_actif("APPRENTISSAGE_PREUVE"):
+        l.append("  APPRENTISSAGE_PREUVE=0 : la regle de preuve est coupee, les bonus sont donnes comme avant.")
+    for strat, p in sorted(preuves_strategies(learning).items(), key=lambda kv: -kv[1]["n"]):
+        if p["n"] > 1:
+            mesure = "%4d trades  net %+8.2f EUR  moyenne %+.3f [%+.3f ; %+.3f]" % (p["n"], p["net"], p["moyenne"], p["bas"], p["haut"])
+        else:
+            mesure = "%4d trade   net %+8.2f EUR" % (p["n"], p["net"])
+        l.append("  %-20s %s  %s" % ((strat or "?")[:20], mesure, "bonus permis" if p["prouvee"] else "pas de preuve"))
+    l.append("  Strategies bloquees par l'apprentissage : " + (", ".join(sorted(recs["strategies_a_eviter"])) or "aucune"))
+    l.append("  Cryptos bloquees : " + (", ".join(sorted(recs["cryptos_a_eviter"])) or "aucune"))
+    l.append("  Heures bloquees (UTC) : " + (", ".join(str(h) for h in sorted(recs["heures_a_eviter"])) or "aucune"))
+    return "\n".join(l)
+
+
 def charger_learning():
     """Charge le fichier d'apprentissage. Cree s'il n'existe pas."""
     try:
@@ -72,7 +187,7 @@ def analyser_trades(trades_fermes):
     """Analyse TOUS les trades fermes pour extraire les patterns gagnants/perdants.
     Utilise un decay temporel: les 20 derniers trades comptent plus que les anciens.
     MERGE avec l'apprentissage existant: preserve les anciennes stats meme apres un reset."""
-    trades_fermes = _trades_valides(trades_fermes)
+    trades_fermes = _trades_valides(avec_archive(trades_fermes))    # 10/12/2026 : l'archive compte aussi
     if not trades_fermes:
         # Aucun trade propre encore: apprentissage vierge (rien n'est bloque)
         vierge = charger_learning()
@@ -514,9 +629,12 @@ def filtrer_signaux_avec_apprentissage(signaux):
     #     print(f"  [TEMPS] SKIP signaux normaux — {_jours_noms[_jour_actuel]} perdant (WR {_j_stats.get('win_rate',0):.0f}%, {_j_stats.get('n',0)} trades) — etoiles conservees")
     #     return _signaux_etoiles
 
+    _prouvees = strategies_prouvees(learning)    # 10/12/2026 : None = regle coupee
+    _bonus_retenus = 0
     for signal in signaux:
         sym = signal.get("symbole", "")
         strat = signal.get("strategie", "")
+        _score_avant, _mc_avant, _score_absent = signal.get("score", 0), signal.get("meta_confiance"), "score" not in signal
 
         # Booster le score pendant les heures et jours favorables
         if _heure_actuelle in recs.get("heures_favorables", []):
@@ -618,8 +736,31 @@ def filtrer_signaux_avec_apprentissage(signaux):
         if sl_opt:
             signal["sl_optimal"] = sl_opt
 
+        # 10/12/2026 : sans preuve sur les vrais trades de la strategie, l'apprentissage ne monte pas le score.
+        # Les baisses restent entieres : un bonus sans preuve ne compense pas une penalite.
+        if _prouvees is not None and strat not in _prouvees:
+            _baisse = min(0, _boost_val) + (-4 if _evo.get("tendance", 0) == -1 else 0) + (-2 if _streak_actuel <= -3 else 0)
+            _mc_base = 0.5 if _mc_avant is None else _mc_avant
+            _mc_plafond = _mc_base - 0.2 if _confiance < 35 else _mc_base
+            _retenu = False
+            if signal.get("score", 0) > _score_avant + _baisse:
+                if _score_absent and _baisse == 0:
+                    signal.pop("score", None)
+                else:
+                    signal["score"] = _score_avant + _baisse
+                _retenu = True
+            if signal.get("meta_confiance", 0.5) > _mc_plafond:
+                if _mc_avant is None and _mc_plafond == _mc_base:
+                    signal.pop("meta_confiance", None)
+                else:
+                    signal["meta_confiance"] = _mc_plafond
+                _retenu = True
+            _bonus_retenus += 1 if _retenu else 0
+
         signaux_filtres.append(signal)
 
+    if _bonus_retenus > 0:
+        print(f"  [PREUVE] {_bonus_retenus} bonus d'apprentissage retenus (strategie sans preuve sur {PREUVE_N_MIN} trades)")
     if signaux_bloques > 0:
         print(f"  [LEARNING] {signaux_bloques} signaux bloques par apprentissage")
 
