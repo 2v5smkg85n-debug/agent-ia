@@ -1926,8 +1926,10 @@ def ouvrir_position(pf, signal, prix_actuel):
         "haute_conviction": _haute_conviction if '_haute_conviction' in dir() else False,
         "pattern_bougie": _pattern_info,
         # Intelligence pro
-        "tp_adaptatif": _tp_etoile,
-        "sl_adaptatif": _sl_etoile,
+        # 11/12/2026 : l'objectif et le stop AFFICHES (tableau de bord, Telegram, chat) sont ceux que le bot applique
+        # vraiment (tp_risque / sl_risque). Avant, une position a stop large s'affichait « TP 2 % / SL 1 % ».
+        "tp_adaptatif": _tp_risque or _tp_etoile,
+        "sl_adaptatif": _sl_risque or _sl_etoile,
         "sl_risque": _sl_risque,
         "tp_risque": _tp_risque,          # objectif 2:1 fixe a l'ouverture (stop_atr) — prioritaire sur les caps
         "barriere_h": _barriere_h,        # barriere de temps (triple barriere)
