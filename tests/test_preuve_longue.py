@@ -114,6 +114,11 @@ def test_le_laboratoire_ne_promeut_plus_une_perdante_sur_huit_ans(tmp_path, monk
 def _anciens():
     reg = open(os.path.join(RACINE, "registre_strategies.py"), encoding="utf-8").read()
     lab = open(os.path.join(RACINE, "laboratoire.py"), encoding="utf-8").read()
+    # 11/12/2026 : le registre a recu depuis le reglage HAUSSE_HEBDO_MAX_POSITIONS (installer_univers_kraken.py) ;
+    # on le retire d'abord pour retrouver le fichier tel qu'il etait au moment de la reparation.
+    import installer_univers_kraken as univers
+    reg, etat = univers.retirer(reg, univers.BLOCS_REG)
+    assert etat == "retire"
     assert reg.count(INST.NOUVEAU_REGISTRE) == 1 and lab.count(INST.NOUVEAU_LABO) == 1
     return reg.replace(INST.NOUVEAU_REGISTRE, INST.ANCIEN_REGISTRE), reg, lab.replace(INST.NOUVEAU_LABO, INST.ANCIEN_LABO), lab
 

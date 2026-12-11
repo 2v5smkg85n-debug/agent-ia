@@ -96,6 +96,14 @@ def historique_ohlcv(symbole="BTCUSDT", intervalle="1h", limite=200):
         bougies = _historique_yahoo(symbole, intervalle, limite)
         if bougies:
             return bougies
+    # Univers Kraken (11/12/2026) : ces cryptos ne sont connues que de Kraken ; leurs bougies ne viennent jamais de
+    # KuCoin, CoinGecko ou Revolut X (un meme sigle peut y designer une autre monnaie).
+    try:
+        import univers_kraken as _uk
+        if _uk.est_univers(symbole):
+            return _historique_kraken(symbole, intervalle, min(int(limite), 720))
+    except Exception:
+        pass
     # Crypto -> KuCoin d'abord, puis CoinGecko, puis Kraken, puis Revolut X
     # Cache pour eviter le rate limit CoinGecko (40+ appels par cycle sinon)
     cache_key = (symbole, intervalle)

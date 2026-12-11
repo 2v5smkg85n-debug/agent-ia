@@ -570,6 +570,80 @@ def lister_symboles_disponibles():
     return sorted(SYMBOLES_REVOLUT.keys())
 
 
+# --- Univers Kraken (11/12/2026) ---------------------------------------------------------------------------------
+# Les cryptos ajoutees par univers_kraken.py ne sont connues que de Kraken. Leur prix ne doit jamais venir de KuCoin,
+# CoinGecko ou Revolut X : un meme sigle peut y designer une autre monnaie. Les fonctions de prix sont enveloppees :
+# pour ces cryptos seulement, la reponse vient de Kraken ; pour toutes les autres, rien ne change.
+_UNIVERS_KRAKEN_BRANCHE = False
+
+
+def _univers_kraken_brancher():
+    global _UNIVERS_KRAKEN_BRANCHE
+    if _UNIVERS_KRAKEN_BRANCHE:
+        return True
+    try:
+        import univers_kraken as _uk
+    except Exception:
+        return False
+    _g = globals()
+    _lot_kraken = _g["get_prix_kraken_batch"]
+
+    def _prix(symboles):
+        out = dict(_uk.prix_eur(symboles) or {})                       # paire en euros de Kraken
+        manquants = [s for s in symboles if not out.get(s)]
+        if manquants:                                                  # repli : paire en dollars x taux, toujours Kraken
+            out.update({s: p for s, p in (_lot_kraken(manquants) or {}).items() if p and p > 0})
+        return out
+
+    def _lot(nom):
+        origine = _g[nom]
+
+        def lot(symboles, *a, **k):
+            symboles = list(symboles or [])
+            u = [s for s in symboles if _uk.est_univers(s)]
+            if not u:
+                return origine(symboles, *a, **k)
+            reste = [s for s in symboles if s not in u]
+            out = dict((origine(reste, *a, **k) if reste else {}) or {})
+            if reste and not out:
+                return out                 # source en panne : l'appelant passe a la suivante, comme avant
+            for s in u:
+                out.pop(s, None)
+            out.update(_prix([str(s).upper() for s in u]))
+            return out
+        lot.__name__, lot.__doc__ = nom, origine.__doc__
+        _g[nom] = lot
+
+    def _un(nom):
+        origine = _g[nom]
+
+        def un(symbole, *a, **k):
+            if _uk.est_univers(symbole):
+                s = str(symbole).upper()
+                return _prix([s]).get(s) or 0
+            return origine(symbole, *a, **k)
+        un.__name__, un.__doc__ = nom, origine.__doc__
+        _g[nom] = un
+
+    for _nom in ("get_prix_kucoin_batch", "get_prix_coingecko_batch", "get_prix_batch"):
+        _lot(_nom)
+    for _nom in ("get_prix_revolut", "get_prix_secours"):
+        _un(_nom)
+    _ecart_revolut = _g["get_spread_pct"]
+
+    def get_spread_pct(symbole):
+        if _uk.est_univers(symbole):
+            return _uk.ecart_pct(symbole)  # ecart achat/vente de la paire en euros de Kraken
+        return _ecart_revolut(symbole)
+    get_spread_pct.__doc__ = _ecart_revolut.__doc__
+    _g["get_spread_pct"] = get_spread_pct
+    _UNIVERS_KRAKEN_BRANCHE = True
+    return True
+
+
+_univers_kraken_brancher()
+
+
 if __name__ == "__main__":
     # Test
     print("Test prix Revolut X:")

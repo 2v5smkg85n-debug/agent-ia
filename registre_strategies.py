@@ -546,6 +546,18 @@ def statut(strat):
     return s["statut"] if s else "candidate"
 
 
+def _max_probation(strat):
+    # Positions ouvertes a la fois pour une strategie en probation ou candidate : 1. Seule exception, sur reglage
+    # explicite de l'utilisateur dans .env (11/12/2026) : HAUSSE_HEBDO_MAX_POSITIONS=2 a 4, pour hausse_hebdo seulement.
+    if str(strat or "").lower() != "hausse_hebdo":
+        return 1
+    try:
+        from config_env import lire
+        return max(1, min(4, int(str(lire("HAUSSE_HEBDO_MAX_POSITIONS", "1")).strip())))
+    except Exception:
+        return 1
+
+
 def autorisee(strat, pf=None):
     """(ok, raison). retiree -> non. probation -> 1 position max de cette strategie."""
     st = statut(strat)
@@ -553,8 +565,9 @@ def autorisee(strat, pf=None):
         return False, f"strategie '{strat}' retiree du registre (perdante a vie)"
     if st in ("probation", "candidate") and pf is not None:
         n_ouv = sum(1 for p in pf.get("positions", []) if _nom_strat(p) == str(strat))
-        if n_ouv >= 1:
-            return False, f"strategie '{strat}' en probation: 1 position max (deja {n_ouv})"
+        _max = _max_probation(strat)
+        if n_ouv >= _max:
+            return False, f"strategie '{strat}' en probation: {_max} position{'s' if _max > 1 else ''} max (deja {n_ouv})"
     return True, st
 
 

@@ -525,6 +525,8 @@ def analyser_signaux_techniques(prix_actuels):
     for sym, config in MARCHES_PAPER.items():
         if sym not in prix_actuels:
             continue
+        if config.get("univers") == "kraken":
+            continue  # univers Kraken (11/12/2026) : regardee par hausse_hebdo seulement, pas par ce balayage
         # Filtre top cryptos: skip les cryptos hors top 10
         if _top_cryptos and config.get("marche") == "crypto" and sym not in _top_cryptos:
             continue
@@ -1378,10 +1380,16 @@ def ouvrir_position(pf, signal, prix_actuel):
                     return False
         except Exception:
             pass
+    # UNIVERS KRAKEN (11/12/2026) : une crypto ajoutee par univers_kraken.py ne s'ouvre que par hausse_hebdo. Elle n'est
+    # pas forcement sur Revolut X : elle saute ce seul filtre ; les portes de liquidite de Kraken restent devant elle.
+    _univers_k = MARCHES_PAPER.get(signal.get("symbole", ""), {}).get("univers") == "kraken"
+    if _univers_k and str(signal.get("strategie") or "").lower() != "hausse_hebdo":
+        print(f"  [UNIVERS KRAKEN] {signal.get('nom', signal.get('symbole', '?'))}: reservee a hausse_hebdo ({signal.get('strategie')} refusee) -> SKIP")
+        return False
     # FILTRE REVOLUT X: ne trade que les cryptos reellement disponibles sur Revolut X
     try:
         from prix_revolut import negociable as _negociable
-        if signal.get("marche") == "crypto" and not _negociable(signal["symbole"]):
+        if signal.get("marche") == "crypto" and not _univers_k and not _negociable(signal["symbole"]):
             print(f"  [REVOLUT-X] {signal.get('nom',signal['symbole'])}: pas negociable sur Revolut X (absente, prix micro ou spread > 10 %) -> SKIP")
             return False
     except Exception:
@@ -2543,6 +2551,14 @@ if _essai_actif():
     for _s, _c in MARCHES_MT_ESSAI.items():
         MARCHES_PAPER.setdefault(_s, {"nom": _c["nom"], "marche": _c["marche"], "source": _c["source"]})
 
+# Univers Kraken (11/12/2026) : au demarrage, les candidates d'hier et les positions ouvertes sur ces cryptos
+# retrouvent leur place dans la liste, sans appel reseau (sinon le controle rapide des stops ne les verrait pas).
+try:
+    import univers_kraken as _uk_demarrage
+    _uk_demarrage.rafraichir(MARCHES_PAPER, None, reseau=False)
+except Exception as _e_uk:
+    print(f"  [UNIVERS KRAKEN] Erreur au demarrage: {_e_uk}")
+
 
 def _tick_essai(pf):
     """Mode essai: verifie les sorties puis ouvre 1 trade toutes les 2 min
@@ -2724,6 +2740,13 @@ def tick():
         se.scanner_et_ajouter(MARCHES_PAPER, max_ajout=3)
     except Exception as e:
         print(f"  [SCANNER] Erreur: {e}")
+    # === UNIVERS KRAKEN (11/12/2026) : les autres cryptos de Kraken en hausse sur 28 jours, pour hausse_hebdo ===
+    # Un seul passage reseau par jour ; le reste du temps, aucun appel. Coupure : UNIVERS_KRAKEN=0 dans .env.
+    try:
+        import univers_kraken as _uk
+        _uk.rafraichir(MARCHES_PAPER, [_p.get("symbole") for _p in pf.get("positions", [])])
+    except Exception as e:
+        print(f"  [UNIVERS KRAKEN] Erreur: {e}")
     # === APPRENTISSAGE DES ERREURS: seed unique + verification des stops 2h apres ===
     try:
         import journal_erreurs as _je
