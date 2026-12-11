@@ -1,0 +1,59 @@
+cryptos : 37 | bougies 1 h du 2013-09-10 au 2026-09-30
+
+=== 1. Depart le lundi (comme la mesure qui a justifie la strategie) : 4395 positions, 354 grappes, stop large moyen 14.7 %
+    variante                                                     moy %   intervalle 95 % gagn.  stop  obj.  pire %  annees+ |   ecart   intervalle 95 % | ec.18-22 ec.23-26
+    part des positions dont le plus haut de la semaine atteint l'objectif de la regle actuelle (3 x stop) : 5.0 % ; parmi celles a stop >= 25 % (387 positions) : 2.1 %
+    part des positions qui passent par +2 % dans la semaine : 82 % ; dont finissent la semaine en perte (sans stop) : 42 %
+    REGLE ACTUELLE : stop 2 ATR, objectif 3 x stop puis suiveu   +1.09 [ -0.36 ;  +2.54]   45%   30%    0%   -30.2     5/8  |   +0.00 [ +0.00 ;  +0.00] |    +0.00    +0.00
+    aucun stop, aucun objectif (7 jours)                         +1.88 [ +0.27 ;  +3.48]   47%    0%    0%   -57.9     4/8  |   +0.78 [ +0.26 ;  +1.30] |    +0.82    +0.77
+    stop 2 ATR, objectif +2 %                                    -0.41 [ -0.91 ;  +0.09]   81%   12%   81%   -30.2     2/8  |   -1.50 [ -2.72 ;  -0.28] |    -2.11    -1.20
+    stop 2 ATR, objectif +3 %                                    -0.38 [ -0.98 ;  +0.22]   75%   16%   74%   -30.2     3/8  |   -1.47 [ -2.60 ;  -0.35] |    -1.96    -1.23
+    stop 2 ATR, objectif +5 %                                    -0.29 [ -1.02 ;  +0.44]   66%   19%   62%   -30.2     3/8  |   -1.38 [ -2.35 ;  -0.41] |    -1.96    -1.09
+    stop 2 ATR, objectif +8 %                                    -0.23 [ -1.13 ;  +0.66]   56%   22%   47%   -30.2     2/8  |   -1.32 [ -2.08 ;  -0.57] |    -1.73    -1.13
+    stop 2 ATR, objectif +12 %                                   -0.02 [ -1.08 ;  +1.04]   50%   24%   34%   -30.2     2/8  |   -1.11 [ -1.67 ;  -0.55] |    -1.55    -0.89
+    stop 2 ATR, objectif +20 %                                   +0.46 [ -0.78 ;  +1.71]   46%   25%   19%   -30.2     3/8  |   -0.63 [ -0.96 ;  -0.29] |    -0.87    -0.51
+    stop 2 ATR, objectif 0.5 x stop                              -0.29 [ -1.19 ;  +0.61]   58%   21%   53%   -30.2     2/8  |   -1.38 [ -2.17 ;  -0.59] |    -1.76    -1.19
+    stop 2 ATR, objectif 1.0 x stop                              +0.17 [ -0.96 ;  +1.30]   48%   24%   30%   -30.2     3/8  |   -0.92 [ -1.40 ;  -0.44] |    -1.07    -0.85
+    stop 2 ATR, objectif 2.0 x stop                              +0.86 [ -0.49 ;  +2.22]   46%   25%   11%   -30.2     4/8  |   -0.23 [ -0.40 ;  -0.06] |    -0.23    -0.22
+    stop 1 ATR, pas d'objectif                                   +1.02 [ -0.23 ;  +2.27]   36%   56%    0%   -30.2     5/8  |   -0.07 [ -0.66 ;  +0.52] |    -0.55    +0.17
+    stop 0,5 ATR, pas d'objectif                                 +0.20 [ -0.61 ;  +1.02]   20%   79%    0%   -15.8     4/8  |   -0.89 [ -1.87 ;  +0.09] |    -1.21    -0.73
+    stop 1 ATR, objectif 2 ATR                                   -0.07 [ -0.92 ;  +0.78]   39%   54%   25%   -30.2     3/8  |   -1.16 [ -1.98 ;  -0.34] |    -1.78    -0.85
+    stop 0,5 ATR, objectif 1 ATR                                 -0.43 [ -0.87 ;  +0.01]   32%   67%   31%   -15.8     3/8  |   -1.52 [ -2.78 ;  -0.26] |    -1.99    -1.29
+    stop 1 %, objectif 2 % (ce qu'affichait l'ecran)             -0.21 [ -0.34 ;  -0.07]   35%   65%   35%    -5.5     0/8  |   -1.30 [ -2.71 ;  +0.11] |    -1.87    -1.02
+    stop 2 ATR, remonte a l'entree apres +1 ATR                  +0.83 [ -0.51 ;  +2.16]   32%   48%    0%   -30.2     4/8  |   -0.26 [ -0.66 ;  +0.13] |    +0.04    -0.42
+    stop 2 ATR, remonte a l'entree apres +5 %                    +0.75 [ -0.40 ;  +1.90]   27%   58%    0%   -30.2     5/8  |   -0.34 [ -0.91 ;  +0.23] |    -0.10    -0.46
+    stop 2 ATR, puis suiveur a 1 ATR du plus haut apres +1 ATR   -0.18 [ -1.19 ;  +0.84]   56%   68%    0%   -30.2     3/8  |   -1.27 [ -1.93 ;  -0.61] |    -1.45    -1.18
+    stop suiveur a 2 ATR du plus haut des le depart              +0.22 [ -0.96 ;  +1.40]   42%   57%    0%   -30.2     4/8  |   -0.87 [ -1.35 ;  -0.39] |    -1.04    -0.79
+    MOITIE vendue a +5 %, le reste suit la regle actuelle        +0.40 [ -0.64 ;  +1.44]   53%   19%   62%   -30.2     3/8  |   -0.69 [ -1.18 ;  -0.20] |    -0.98    -0.55
+    MOITIE vendue a +1 ATR, le reste suit la regle actuelle      +0.41 [ -0.73 ;  +1.56]   53%   21%   53%   -30.2     3/8  |   -0.68 [ -1.07 ;  -0.29] |    -0.85    -0.60
+
+=== 2. Depart n'importe quel jour (plus proche du bot, qui entre tous les jours) ; grappes = semaines : 30954 positions, 375 grappes, stop large moyen 14.8 %
+    variante                                                     moy %   intervalle 95 % gagn.  stop  obj.  pire %  annees+ |   ecart   intervalle 95 % | ec.18-22 ec.23-26
+    part des positions dont le plus haut de la semaine atteint l'objectif de la regle actuelle (3 x stop) : 5.1 % ; parmi celles a stop >= 25 % (2824 positions) : 3.0 %
+    part des positions qui passent par +2 % dans la semaine : 84 % ; dont finissent la semaine en perte (sans stop) : 42 %
+    REGLE ACTUELLE : stop 2 ATR, objectif 3 x stop puis suiveu   +1.26 [ +0.17 ;  +2.35]   47%   28%    0%   -30.5     5/8  |   +0.00 [ +0.00 ;  +0.00] |    +0.00    +0.00
+    aucun stop, aucun objectif (7 jours)                         +2.12 [ +0.88 ;  +3.35]   48%    0%    0%   -63.5     5/8  |   +0.86 [ +0.50 ;  +1.21] |    +1.13    +0.72
+    stop 2 ATR, objectif +2 %                                    -0.19 [ -0.43 ;  +0.06]   83%   10%   83%   -30.2     3/8  |   -1.45 [ -2.37 ;  -0.52] |    -1.98    -1.19
+    stop 2 ATR, objectif +3 %                                    -0.13 [ -0.45 ;  +0.20]   77%   13%   76%   -30.2     3/8  |   -1.39 [ -2.25 ;  -0.53] |    -1.86    -1.16
+    stop 2 ATR, objectif +5 %                                    +0.03 [ -0.40 ;  +0.47]   67%   17%   63%   -30.2     3/8  |   -1.23 [ -1.99 ;  -0.47] |    -1.69    -1.01
+    stop 2 ATR, objectif +8 %                                    +0.20 [ -0.38 ;  +0.79]   58%   20%   49%   -30.2     3/8  |   -1.06 [ -1.67 ;  -0.45] |    -1.40    -0.89
+    stop 2 ATR, objectif +12 %                                   +0.48 [ -0.24 ;  +1.20]   52%   21%   35%   -30.5     3/8  |   -0.78 [ -1.25 ;  -0.32] |    -1.02    -0.67
+    stop 2 ATR, objectif +20 %                                   +0.81 [ -0.07 ;  +1.69]   48%   23%   19%   -30.5     5/8  |   -0.45 [ -0.74 ;  -0.16] |    -0.60    -0.38
+    stop 2 ATR, objectif 0.5 x stop                              +0.16 [ -0.42 ;  +0.75]   61%   19%   55%   -30.5     3/8  |   -1.10 [ -1.71 ;  -0.49] |    -1.40    -0.95
+    stop 2 ATR, objectif 1.0 x stop                              +0.54 [ -0.28 ;  +1.35]   50%   22%   30%   -30.5     3/8  |   -0.72 [ -1.08 ;  -0.37] |    -0.89    -0.65
+    stop 2 ATR, objectif 2.0 x stop                              +1.11 [ +0.09 ;  +2.13]   47%   23%   11%   -30.5     5/8  |   -0.15 [ -0.27 ;  -0.03] |    -0.16    -0.15
+    stop 1 ATR, pas d'objectif                                   +1.13 [ +0.18 ;  +2.08]   37%   54%    0%   -30.2     5/8  |   -0.13 [ -0.46 ;  +0.20] |    -0.08    -0.15
+    stop 0,5 ATR, pas d'objectif                                 +0.54 [ -0.09 ;  +1.17]   22%   77%    0%   -25.1     5/8  |   -0.72 [ -1.31 ;  -0.13] |    -0.96    -0.61
+    stop 1 ATR, objectif 2 ATR                                   +0.27 [ -0.36 ;  +0.90]   40%   51%   26%   -30.2     4/8  |   -1.00 [ -1.55 ;  -0.44] |    -1.26    -0.87
+    stop 0,5 ATR, objectif 1 ATR                                 -0.20 [ -0.46 ;  +0.05]   34%   65%   33%   -25.1     3/8  |   -1.46 [ -2.38 ;  -0.55] |    -1.96    -1.22
+    stop 1 %, objectif 2 % (ce qu'affichait l'ecran)             -0.22 [ -0.26 ;  -0.17]   35%   65%   34%    -8.2     0/8  |   -1.48 [ -2.55 ;  -0.40] |    -2.17    -1.14
+    stop 2 ATR, remonte a l'entree apres +1 ATR                  +1.16 [ +0.15 ;  +2.17]   33%   46%    0%   -30.5     5/8  |   -0.10 [ -0.34 ;  +0.14] |    +0.24    -0.27
+    stop 2 ATR, remonte a l'entree apres +5 %                    +0.97 [ +0.12 ;  +1.81]   27%   57%    0%   -30.2     5/8  |   -0.30 [ -0.67 ;  +0.08] |    -0.22    -0.33
+    stop 2 ATR, puis suiveur a 1 ATR du plus haut apres +1 ATR   +0.29 [ -0.43 ;  +1.00]   58%   67%    0%   -30.5     3/8  |   -0.98 [ -1.44 ;  -0.51] |    -1.15    -0.89
+    stop suiveur a 2 ATR du plus haut des le depart              +0.53 [ -0.35 ;  +1.41]   44%   56%    0%   -30.2     4/8  |   -0.73 [ -1.07 ;  -0.39] |    -0.86    -0.66
+    MOITIE vendue a +5 %, le reste suit la regle actuelle        +0.65 [ -0.09 ;  +1.39]   55%   17%   63%   -30.2     5/8  |   -0.61 [ -0.99 ;  -0.24] |    -0.84    -0.50
+    MOITIE vendue a +1 ATR, le reste suit la regle actuelle      +0.72 [ -0.11 ;  +1.54]   54%   19%   54%   -30.5     5/8  |   -0.54 [ -0.85 ;  -0.24] |    -0.70    -0.47
+
+=== 3. Verdict (regle ecrite avant la mesure : ecart positif, intervalle excluant zero, et positif sur les deux moities, dans les DEUX tableaux)
+    variantes qui font mieux que la regle actuelle : aucun stop, aucun objectif (7 jours)
+    variantes qui font moins bien (intervalle entierement negatif dans les deux tableaux) : stop 2 ATR, objectif +2 %; stop 2 ATR, objectif +3 %; stop 2 ATR, objectif +5 %; stop 2 ATR, objectif +8 %; stop 2 ATR, objectif +12 %; stop 2 ATR, objectif +20 %; stop 2 ATR, objectif 0.5 x stop; stop 2 ATR, objectif 1.0 x stop; stop 2 ATR, objectif 2.0 x stop; stop 1 ATR, objectif 2 ATR; stop 0,5 ATR, objectif 1 ATR; stop 2 ATR, puis suiveur a 1 ATR du plus haut apres +1 ATR; stop suiveur a 2 ATR du plus haut des le depart; MOITIE vendue a +5 %, le reste suit la regle actuelle; MOITIE vendue a +1 ATR, le reste suit la regle actuelle
