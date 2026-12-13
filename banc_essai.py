@@ -274,15 +274,21 @@ def tic(signaux, prix, maintenant=None, dire=print):
             restent, soldees = [], []
             hors = _prix_hors_liste({p.get("sym") for p in d["ouvertes"] if _prix(prix, p.get("sym")) is None})
             for p in d["ouvertes"]:
+                px = None
                 try:
-                    s = _solder(p, _prix(prix, p.get("sym")) or _prix(hors, p.get("sym")), now, limite)
+                    px = _prix(prix, p.get("sym")) or _prix(hors, p.get("sym"))
+                    s = _solder(p, px, now, limite)
                 except Exception:
                     s = None
                 if s is None:
+                    if px:
+                        p["vu"] = px             # dernier prix lu : la page du telephone montre ou en est la position
                     restent.append(p)
                 else:
+                    s.pop("vu", None)
                     soldees.append(s)
             d["ouvertes"] = restent
+            d["passage"] = round(now)            # dernier passage du bot au banc (la page dit s'il ne passe plus)
             d["total_fermees"] = int(d.get("total_fermees") or 0) + len(soldees)
             ouverte = None
             # Les echeances sont sur une grille (toutes les BANC_INTERVALLE_MIN minutes) : un cycle du bot ne dure jamais

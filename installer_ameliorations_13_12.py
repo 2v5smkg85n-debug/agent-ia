@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """installer_ameliorations_13_12.py — tout ce qui a ete demande le 13/12/2026, en une seule commande.
 
-Sept etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
+Huit etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
   1. AGENTS      met a jour les 1000 agents et les 70 veilleurs (installer_agents_mille.py, a la version exacte) :
                  la strategie « hausse_hebdo » a ses 33 agents et son controleur, une proposition ne reste plus
                  « en attente » pour toujours, la memoire du service passe de 500 Mo a 1 500 Mo.
@@ -22,12 +22,16 @@ Sept etapes independantes : si l'une echoue, elle est annulee et dite, les autre
                  dans un carnet a part, sans argent), l'appelle depuis le cycle du bot (deux ajouts dans
                  paper_trading.py), corrige le plafond de risque du cerveau (cerveau.py oubliait les liquidites),
                  relance le bot. N'est PAS dans les etapes par defaut : ETAPES=1,7.
+  8. PAGE        (13/12, nuit) pose la page /banc du tableau de bord (page_banc.py : le banc et les agents en direct, pour
+                 le telephone), l'ajoute a dashboard_premium.py, relance le tableau de bord et envoie l'adresse de la
+                 page sur Telegram. Demande l'etape 7. N'est PAS dans les etapes par defaut : ETAPES=1,7,8.
 Ce script ne lit jamais le contenu de .env, ne touche a aucun filtre, a aucun reglage de trading, ni au mode reel.
 
   python3 installer_ameliorations_13_12.py <version : 40 caracteres>
   python3 installer_ameliorations_13_12.py etat
   python3 installer_ameliorations_13_12.py annuler       (agents d'avant, kraken_paper.py d'avant, droits d'avant)
-  python3 installer_ameliorations_13_12.py retirer_banc  (seulement l'etape 7 : paper_trading.py et cerveau.py d'avant)
+  python3 installer_ameliorations_13_12.py retirer_banc  (seulement les etapes 7 et 8 : les fichiers du bot et du
+                                                          tableau de bord d'avant)
 Options : SANS_REDEMARRAGE=1 (ne relance aucun service), ETAPES=1,3 (seulement ces etapes).
 """
 import json
@@ -438,6 +442,112 @@ def etape_banc(version):
                    + ("le bot tourne." if ok else f"ATTENTION : le bot ne tourne pas (sudo systemctl status {SERVICE_BOT})."))
 
 
+# ------------------------------------------------------------------ 8. page du banc pour le telephone
+ANCRE_PAGE_ROUTE = """            self.wfile.write(b"Forbidden")
+            return
+"""
+POSE_PAGE_ROUTE = """        # Route /banc : le banc d'entrainement et les agents en direct, pour le telephone (page generee par page_banc.py)
+        if parsed.path in ('/banc', '/api/banc'):
+            try:
+                import page_banc
+                out = page_banc.json_etat() if parsed.path == '/api/banc' else page_banc.build_page()
+            except Exception as e:
+                out = f"<html><body style='background:#0d1117;color:#e6edf3;font-family:sans-serif;padding:20px'><h2>Erreur</h2><pre>{html.escape(str(e))}</pre></body></html>"
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8' if parsed.path == '/api/banc' else 'text/html; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(out.encode())
+            return
+"""
+ANCRE_PAGE_LIEN = """ · <a href="/cerveau?token={TOKEN}" style="color:#58a6ff;text-decoration:none">🧠 Cerveau</a>"""
+POSE_PAGE_LIEN = """ · <a href="/banc?token={TOKEN}" style="color:#58a6ff;text-decoration:none">Banc 2 min</a>"""
+GARDE_PAGE = "dashboard_premium.py.avant_banc"
+
+
+def poser_page(ancien):
+    """Le texte de dashboard_premium.py avec la page /banc. Rend (texte, etat) : 'deja', 'pose' ou le message d'arret.
+    Le lien en bas de l'accueil est pose seulement si la ligne attendue s'y trouve (sinon la page marche sans lui)."""
+    if "page_banc" in ancien:
+        return ancien, "deja"
+    if ancien.count(ANCRE_PAGE_ROUTE) != 1 or "parsed = urlparse(self.path)" not in ancien or "import html" not in ancien:
+        return ancien, "dashboard_premium.py du serveur n'a pas la forme attendue"
+    texte = ancien.replace(ANCRE_PAGE_ROUTE, ANCRE_PAGE_ROUTE + POSE_PAGE_ROUTE)
+    if texte.count(ANCRE_PAGE_LIEN) == 1:
+        texte = texte.replace(ANCRE_PAGE_LIEN, POSE_PAGE_LIEN + ANCRE_PAGE_LIEN)
+    try:
+        compile(texte, "dashboard_premium.py", "exec")
+    except Exception as e:
+        return ancien, f"dashboard_premium.py avec la page ne se compile pas ({str(e)[:80]})"
+    return texte, "pose"
+
+
+def service_tableau():
+    """Le service qui fait tourner dashboard_premium.py, ou None."""
+    try:
+        r = subprocess.run(["systemctl", "list-units", "--type=service", "--state=active", "--no-legend", "--plain"],
+                           timeout=20, capture_output=True, text=True)
+        noms = [(x.split() or [""])[0] for x in (r.stdout or "").splitlines()]
+    except Exception:
+        return None
+    for nom in noms:
+        if "dashboard" in nom.lower() and nom.endswith(".service") and "dashboard_premium.py" in _montre(nom, "ExecStart"):
+            return nom
+    for nom in noms:
+        if "dashboard" in nom.lower() and nom.endswith(".service"):
+            return nom
+    return None
+
+
+def etape_page(version):
+    tableau = os.path.join(RACINE, "dashboard_premium.py")
+    if not os.path.isfile(os.path.join(RACINE, "banc_essai.py")):
+        return False, "le banc n'est pas pose (etape 7) ; rien n'a ete change"
+    if not os.path.isfile(tableau):
+        return False, "dashboard_premium.py introuvable ; rien n'a ete change"
+    try:
+        banc = _telecharger(version, "banc_essai.py")
+        page = _telecharger(version, "page_banc.py")
+        compile(banc, "banc_essai.py", "exec")
+        compile(page, "page_banc.py", "exec")
+    except Exception as e:
+        return False, f"page_banc.py n'a pas pu etre telecharge ({str(e)[:100]}) ; rien n'a ete change"
+    avant = _lire(tableau)
+    texte, etat_page = poser_page(avant)
+    if etat_page not in ("deja", "pose"):
+        return False, etat_page + " ; rien n'a ete change"
+    os.makedirs(GARDE, exist_ok=True)
+    banc_avant = _lire(os.path.join(RACINE, "banc_essai.py"))
+    page_avant = _lire(os.path.join(RACINE, "page_banc.py")) if os.path.isfile(os.path.join(RACINE, "page_banc.py")) else None
+    if banc != banc_avant:                    # la page a besoin du banc de la meme version (dernier prix lu, passage du bot)
+        _ecrire(os.path.join(RACINE, "banc_essai.py"), banc)
+        if _actif(SERVICE_BOT) and _sudo("systemctl", "restart", SERVICE_BOT) and not _attendre_actif(SERVICE_BOT):
+            _ecrire(os.path.join(RACINE, "banc_essai.py"), banc_avant)
+            _sudo("systemctl", "restart", SERVICE_BOT)
+            return False, "RETOUR ARRIERE : le bot ne repartait pas avec le banc mis a jour, celui d'avant a ete remis ; page non posee"
+    _ecrire(os.path.join(RACINE, "page_banc.py"), page)
+    if etat_page == "pose":
+        if not os.path.isfile(os.path.join(GARDE, GARDE_PAGE)):
+            shutil.copy2(tableau, os.path.join(GARDE, GARDE_PAGE))
+        _ecrire(tableau, texte)
+    _noter(page_banc_posee=True)
+    lien = " ; accueil : lien « Banc 2 min » ajoute en bas" if POSE_PAGE_LIEN in _lire(tableau) else " ; pas de lien sur l'accueil (ligne attendue absente)"
+    service = service_tableau()
+    if not service:
+        return True, "page /banc posee" + lien + " ; aucun service de tableau de bord en marche : la page sera la a son prochain lancement"
+    if etat_page == "pose" or page != page_avant:
+        if not _sudo("systemctl", "restart", service):
+            return True, "page /banc posee" + lien + f" ; tableau de bord NON relance (sudo indisponible ou relances coupees) : sudo systemctl restart {service}"
+        if not _attendre_actif(service):
+            if etat_page == "pose":
+                _ecrire(tableau, avant)
+            _sudo("systemctl", "restart", service)
+            ok = _attendre_actif(service)
+            return False, ("RETOUR ARRIERE : le tableau de bord ne repartait pas, dashboard_premium.py d'avant a ete remis, "
+                           + ("il tourne." if ok else f"ATTENTION : il ne tourne pas (sudo systemctl status {service})."))
+    rc = _lancer(["page_banc.py", "lien"], 90)
+    return True, "page /banc posee" + lien + f" ; {service} relance ; " + ("adresse envoyee sur Telegram" if rc == 0 else "adresse NON envoyee sur Telegram (voir ci-dessus) : python3 page_banc.py lien")
+
+
 # ------------------------------------------------------------------ 4. programmes au code ancien
 def programmes_anciens():
     """[(script, service, fichiers modifies depuis le lancement)] d'apres les veilleurs. None s'ils sont absents."""
@@ -554,7 +664,8 @@ def installer(version):
     etapes = [(1, "AGENTS", lambda: etape_agents(version)), (2, "HISTORIQUE", etape_historique),
               (3, "KRAKEN VIRTUEL", lambda: etape_kraken(version)),
               (4, "PROGRAMMES", lambda: etape_programmes(deja=(SERVICE_AGENTS,))), (5, "REGLAGES", etape_reglages),
-              (6, "DONNEES DES AGENTS", etape_donnees), (7, "BANC D'ENTRAINEMENT", lambda: etape_banc(version))]
+              (6, "DONNEES DES AGENTS", etape_donnees), (7, "BANC D'ENTRAINEMENT", lambda: etape_banc(version)),
+              (8, "PAGE DU BANC SUR LE TELEPHONE", lambda: etape_page(version))]
     bilan = []
     for n, nom, faire in etapes:
         if n not in choix:
@@ -614,6 +725,15 @@ def retirer_banc():
             shutil.copy2(garde, os.path.join(RACINE, nom))
             os.remove(garde)
             remis.append(nom)
+    garde = os.path.join(GARDE, GARDE_PAGE)
+    if os.path.isfile(garde):
+        shutil.copy2(garde, os.path.join(RACINE, "dashboard_premium.py"))
+        os.remove(garde)
+        service = service_tableau()
+        relance = bool(service) and _sudo("systemctl", "restart", service) and _attendre_actif(service)
+        dire("--- page /banc retiree : dashboard_premium.py d'avant remis" + (" ; tableau de bord relance." if relance else " ; tableau de bord non relance."))
+        if not remis:
+            return 1
     if not remis:
         return 0
     relance = _sudo("systemctl", "restart", SERVICE_BOT) and _attendre_actif(SERVICE_BOT)

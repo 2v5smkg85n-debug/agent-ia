@@ -292,3 +292,157 @@ def test_la_hausse_hebdomadaire_garde_sa_vraie_sortie(tmp_path, monkeypatch):
     e = [x for x in B.lire_eval() if x["strategie"] == "hausse_hebdo"][0]
     assert e["sortie"] == "temps" and abs(e["brut"] - 12.0) < 1e-6 and abs(e["r"] - (12.0 - B.FRAIS_PAPIER) / 30.0) < 1e-4
     assert "sans objectif, tenue 7 j" in B._fin(o)
+
+
+# ------------------------------------------------------------------ page /banc pour le telephone (13/12, nuit)
+def _page(tmp_path, monkeypatch, B):
+    import page_banc as P
+    monkeypatch.setattr(P, "AGENTS", str(tmp_path / "agents_mille_etat"))
+    monkeypatch.setattr(P, "DOSSIER", str(tmp_path))
+    P._memoire.update(t=0.0, v=None)
+    return P
+
+
+def test_le_banc_note_le_dernier_prix_lu_et_son_passage(tmp_path, monkeypatch):
+    B = _banc(tmp_path, monkeypatch)
+    B.tic([{"symbole": "BTCUSDT", "strategie": "a", "sl_pct": 2.0}], PRIX, maintenant=T0, dire=None)
+    B.tic([], dict(PRIX, BTCUSDT=101.0), maintenant=T0 + 60, dire=None)
+    d = json.load(open(B.ETAT))
+    assert d["ouvertes"][0]["vu"] == 101.0 and d["passage"] == T0 + 60
+    B.tic([], dict(PRIX, BTCUSDT=90.0), maintenant=T0 + 90, dire=None)
+    assert "vu" not in B.lire_eval()[0] and B.lire_eval()[0]["sortie"] == "sl"
+
+
+def test_page_du_telephone(tmp_path, monkeypatch):
+    B = _banc(tmp_path, monkeypatch)
+    P = _page(tmp_path, monkeypatch, B)
+    vide = P.build_page(horloge=lambda: T0)
+    assert "aucune position" in vide and "Les agents n'ont pas encore fait de tour" in vide and "width=device-width" in vide
+    _remplir(B, 30, 1.0, 0.0)
+    fin = T0 + 30 * 86400
+    B.tic([{"symbole": "BTCUSDT", "strategie": "hausse_hebdo", "sl_large": 30.0}], PRIX, maintenant=fin, dire=None)
+    B.tic([], dict(PRIX, BTCUSDT=103.0), maintenant=fin + 120, dire=None)
+    os.makedirs(P.AGENTS)
+    with open(os.path.join(P.AGENTS, "verdicts.json"), "w") as f:
+        json.dump({"date": "2026-12-13 19:53", "duree_s": 989, "verdicts": {"1": {"verdict": "oui"}, "2": {"verdict": "non"},
+                                                                           "3": {"verdict": "pas assez de preuves"}, "4": {"verdict": "non"}}}, f)
+    with open(os.path.join(P.AGENTS, "generale.json"), "w") as f:
+        json.dump({"date": "2026-12-13 06:15"}, f)
+    with open(os.path.join(P.AGENTS, "rapport.txt"), "w", encoding="utf-8") as f:
+        f.write("COMPTE RENDU <b>\n\nBANC D'ENTRAÎNEMENT DU BOT (positions virtuelles, sans argent)\n- témoin : 1200 cas\n- signaux : 600 cas\n\nPOUR ALLER PLUS LOIN\n")
+    P._memoire.update(t=0.0, v=None)
+    v = P.etat(horloge=lambda: fin + 150)
+    assert v["installe"] and v["ouvertes"] == 2 and v["total"] == 2 and v["fermees"] == 1800 and abs(v["depuis_passage"] - 30) < 1
+    assert v["positions"][-1]["sym"] == "BTC" and abs(v["positions"][-1]["var"] - 3.0) < 1e-6 and v["positions"][-1]["jours"] == 7
+    assert v["en_gain"] == 1 and v["agents"]["oui"] == 1 and v["agents"]["non"] == 2 and v["agents"]["pas_assez"] == 1
+    assert v["agents"]["tour"] == "13/12 à 20:53" and v["agents"]["section"] == "- témoin : 1200 cas\n- signaux : 600 cas"   # UTC -> Paris
+    page = P.build_page(horloge=lambda: fin + 150)
+    for attendu in ("En marche : une position toutes les 2 minutes", "Témoin (achat sans raison)", "Signaux bruts (avant filtres)",
+                    "· hausse_hebdo", "Signaux contre témoin", "mieux que le témoin", "Ce que les agents disent du banc",
+                    "COMPTE RENDU &lt;b&gt;", "Ils ne promettent aucun gain", "+3,00\u00a0%", "stop −30\u00a0% · 7 j", "13/12 à 07:15"):
+        assert attendu in page, attendu
+    assert json.loads(P.json_etat(horloge=lambda: fin + 150))["total"] == 2 and "rapport" not in json.loads(P.json_etat(horloge=lambda: fin + 150))["agents"]
+    P._memoire.update(t=0.0, v=None)
+    assert "Le bot n'est pas passé au banc depuis" in P.build_page(horloge=lambda: fin + 3600)
+    monkeypatch.setenv("BANC", "0")
+    P._memoire.update(t=0.0, v=None)
+    assert "Banc coupé" in P.build_page(horloge=lambda: fin + 150)
+
+
+def test_la_page_ne_lit_que_des_fichiers_et_n_ecrit_rien():
+    texte = _lire("page_banc.py")
+    assert '"w"' not in texte and '"a"' not in texte and "os.remove" not in texte and "paper_trading" not in texte
+    assert "sauver" not in texte and "kraken_paper" not in texte and "requests" not in texte
+
+
+def test_lien_sur_telegram_sans_montrer_le_jeton(tmp_path, monkeypatch):
+    B = _banc(tmp_path, monkeypatch)
+    P = _page(tmp_path, monkeypatch, B)
+    env = {"DASHBOARD_PORT": "9999", "DASHBOARD_TOKEN": "jeton faux/à+coder"}
+    dit, envoye, appels = [], [], []
+
+    def repond(url):
+        appels.append(url)
+        return {}
+    assert P.cmd_lien(repond=repond, alerter=lambda t: envoye.append(t) or True, ecrire=dit.append, adresse="203.0.113.7", env=env) == 0
+    assert appels == ["http://127.0.0.1:9999/api/banc?token=jeton%20faux/%C3%A0%2Bcoder"]
+    assert envoye[0].endswith("http://203.0.113.7:9999/banc?token=jeton%20faux/%C3%A0%2Bcoder")
+    assert not any("jeton" in x.lower().replace("le jeton du tableau", "") for x in dit)          # jamais dans le terminal
+    dit.clear()
+    assert P.cmd_lien(repond=repond, alerter=lambda t: False, ecrire=dit.append, adresse="203.0.113.7", env=env) == 1
+    assert "token=JETON" in dit[-1] and "faux" not in " ".join(dit)
+
+    def muet(url):
+        raise OSError("refus sur " + url)
+    dit.clear()
+    assert P.cmd_lien(repond=muet, alerter=lambda t: True, ecrire=dit.append, dormir=lambda s: None, env=env) == 1
+    assert "ne répond pas sur le port 9999 (OSError)" in dit[0] and "faux" not in " ".join(dit)
+    dit.clear()
+    assert P.cmd_lien(repond=repond, alerter=lambda t: True, ecrire=dit.append, adresse="10.0.0.5", env=env) == 0
+    assert "adresse interne" in dit[0] and "DASHBOARD_HOTE" in dit[0]
+
+
+def test_le_tableau_de_bord_sert_la_page_derriere_son_jeton(tmp_path, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    B = _banc(tmp_path, monkeypatch)
+    P = _page(tmp_path, monkeypatch, B)
+    monkeypatch.chdir(tmp_path)
+    import dashboard_premium as D
+    monkeypatch.setattr(D, "TOKEN", "jeton-d-essai")
+    B.tic([], PRIX, maintenant=None, dire=None)
+    serveur = ThreadingHTTPServer(("127.0.0.1", 0), D.Handler)
+    monkeypatch.setattr(D.Handler, "log_message", lambda *a, **k: None)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{serveur.server_address[1]}"
+        page = urllib.request.urlopen(base + "/banc?token=jeton-d-essai", timeout=10).read().decode("utf-8")
+        assert "Banc d'entraînement" in page and "Positions ouvertes (1)" in page and "/?token=jeton-d-essai" in page
+        P._memoire.update(t=0.0, v=None)
+        assert json.loads(urllib.request.urlopen(base + "/api/banc?token=jeton-d-essai", timeout=10).read().decode("utf-8"))["total"] == 1
+        try:
+            urllib.request.urlopen(base + "/banc", timeout=10)
+            assert False, "la page doit rester derriere le jeton"
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+    finally:
+        serveur.shutdown()
+        serveur.server_close()
+
+
+def test_etape_8_pose_et_retrait(tmp_path, monkeypatch):
+    import installer_ameliorations_13_12 as INST
+    tableau = _lire("dashboard_premium.py")
+    assert tableau.count(INST.ANCRE_PAGE_ROUTE + INST.POSE_PAGE_ROUTE) == 1 and tableau.count(INST.POSE_PAGE_LIEN + INST.ANCRE_PAGE_LIEN) == 1
+    avant = tableau.replace(INST.POSE_PAGE_ROUTE, "").replace(INST.POSE_PAGE_LIEN, "")
+    assert "banc" not in avant.lower()
+    assert INST.poser_page(avant) == (tableau, "pose") and INST.poser_page(tableau) == (tableau, "deja")
+    sans_lien = avant.replace(INST.ANCRE_PAGE_LIEN, "")
+    texte, etat = INST.poser_page(sans_lien)                                            # accueil different : la page est posee sans le lien
+    assert etat == "pose" and INST.POSE_PAGE_ROUTE in texte and INST.POSE_PAGE_LIEN not in texte
+    assert INST.poser_page("print('autre')\n")[1] == "dashboard_premium.py du serveur n'a pas la forme attendue"
+    racine = tmp_path / "bot"
+    racine.mkdir()
+    (racine / "dashboard_premium.py").write_text(avant + "# particularite du serveur\n", encoding="utf-8")
+    monkeypatch.setattr(INST, "RACINE", str(racine))
+    monkeypatch.setattr(INST, "GARDE", str(racine / "sauvegardes_13_12"))
+    monkeypatch.setattr(INST, "FICHE", str(racine / "sauvegardes_13_12" / "fiche.json"))
+    monkeypatch.setattr(INST, "SANS_REDEMARRAGE", True)
+    monkeypatch.setattr(INST, "_actif", lambda service: False)
+    monkeypatch.setattr(INST, "service_tableau", lambda: None)
+    monkeypatch.setenv("SOURCE", RACINE)
+    ok, texte = INST.etape_page("x")
+    assert not ok and "etape 7" in texte and "page_banc" not in (racine / "dashboard_premium.py").read_text(encoding="utf-8")
+    (racine / "banc_essai.py").write_text("# banc d'une version plus ancienne\n", encoding="utf-8")
+    ok, texte = INST.etape_page("x")
+    assert ok and "page /banc posee" in texte and "lien « Banc 2 min » ajoute" in texte
+    pose = (racine / "dashboard_premium.py").read_text(encoding="utf-8")
+    assert INST.POSE_PAGE_ROUTE in pose and pose.endswith("# particularite du serveur\n")
+    assert (racine / "page_banc.py").read_text(encoding="utf-8") == _lire("page_banc.py")
+    assert (racine / "banc_essai.py").read_text(encoding="utf-8") == _lire("banc_essai.py")     # le banc suit la version de la page
+    ok, texte = INST.etape_page("x")
+    assert ok and (racine / "dashboard_premium.py").read_text(encoding="utf-8") == pose
+    assert INST.retirer_banc() == 1
+    assert (racine / "dashboard_premium.py").read_text(encoding="utf-8") == avant + "# particularite du serveur\n"
