@@ -168,7 +168,8 @@ def test_aucun_modele_d_ia_aucune_dependance_nouvelle():
     permis = {"json", "os", "re", "sys", "textwrap", "time", "math", "random", "collections", "calendar", "hashlib", "fcntl",
               "getpass", "shutil", "subprocess", "urllib",
               "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte",
-              "agents_veille"}                    # 9/12 : les 70 veilleurs, lances par le meme service (tests/test_agents_veille.py)
+              "agents_veille",                    # 9/12 : les 70 veilleurs, lances par le meme service (tests/test_agents_veille.py)
+              "agents_mille_donnees"}             # 13/12 : les releves (ecart, contrats a terme, univers large), via source_kraken
     for nom in MODULES + ["installer_agents_mille.py"]:
         en_trop = _imports(os.path.join(RACINE, nom)) - permis
         assert not en_trop, f"{nom} importe {sorted(en_trop)}"
@@ -571,7 +572,7 @@ def test_reunions_et_compte_rendu_sans_reseau(bruit):
         assert titre in rapport, titre
     assert "aucun agent ne peut ouvrir de position" in rapport
     lignes = rapport.splitlines()
-    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 140     # lisible sur un telephone
+    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 155     # lisible sur un telephone
     for f, nom in MT.FAMILLES:
         assert f"- {nom} ({MT.EFFECTIFS[f]})" in rapport
     bureau = [v for c, v in bruit["verdicts"].items() if c.startswith("bureau-")]
@@ -662,7 +663,7 @@ def test_veilleurs_dans_le_compte_rendu_des_1000(bruit, monkeypatch):
     assert texte.index("SUIVI DES PROPOSITIONS") < texte.index("CE QUE LES VEILLEURS SIGNALENT") < texte.index("POUR ALLER PLUS LOIN")
     assert "70 veilleurs" in texte and "python3 agents_mille.py veille" in texte
     lignes = texte.splitlines()
-    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 150
+    assert max(len(x) for x in lignes) <= A.LARGEUR + 12 and len(lignes) <= 165
     sans = texte[:texte.index("CE QUE LES VEILLEURS")] + texte[texte.index("POUR ALLER PLUS LOIN"):]
     avant = bruit["rapport"]
     assert sans == avant[:avant.index("CE QUE LES VEILLEURS")] + avant[avant.index("POUR ALLER PLUS LOIN"):]
@@ -877,9 +878,12 @@ def test_carnet_ne_compte_que_les_cas_arrives_apres_son_ouverture():
     # 80 cas gagnants sur 20 jours : confirme
     A._avancer_carnet(c, _mesure_carnet([2.0] * 100, gagnants * 2, t), stats, t)
     assert c["n"] == 80 and c["bas"] > 0 and c["statut"] == A.CARNET_CONFIRME
-    # 80 cas dont la moyenne est nulle ou negative : contredit, meme sans certitude statistique
-    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [5.0, -5.5] * 40, t), stats, t)
-    assert c["statut"] == A.CARNET_CONTREDIT
+    # 80 cas dont la moyenne est negative mais sans certitude : « en cours », plus « contredit » (13/12 soir : une
+    # moyenne negative arrive une fois sur deux par hasard ; seul un plafond sous zero contredit)
+    change = A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [5.0, -5.5] * 40, t), stats, t + 500)
+    assert c["effet"] < 0 and c["haut"] > 0 and c["statut"] == A.CARNET_COURS
+    assert change == (A.CARNET_CONFIRME, A.CARNET_COURS) and c["depuis"] == t + 500      # date du changement de statut
+    assert A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [5.0, -5.5] * 40, t), stats, t + 900) is None and c["depuis"] == t + 500
     # les frais et les temoins sont retires comme dans le calcul de l'agent
     m = _mesure_carnet([3.0] * 100, [3.0] * 40, t)
     m["fk"] = 1.6
@@ -953,3 +957,276 @@ def test_le_carnet_fait_tomber_une_proposition_en_reunion_generale(etat, capsys)
     assert A.main(["agents_mille.py", "carnets"]) == 0
     sortie = capsys.readouterr().out
     assert "n° 1 " in sortie and "confirmé" in sortie and "Il ne promet aucun gain" in sortie
+
+
+# ------------------------------------------------------------------ 13/12/2026 (soir) : marge, presque oui, memoire, donnees
+def test_marge_du_carnet_valable_a_chaque_lecture():
+    """Un carnet sans effet reel, relu chaque jour : la marge fixe de 2 erreurs types finit par se tromper, la marge
+    « toujours valable » presque jamais."""
+    assert K.marge_valable(1) is None and K.marge_valable(0) is None
+    marges = [K.marge_valable(k) for k in (2, 5, 10, 30, 60, 365)]
+    assert all(m > 2.4 for m in marges) and marges == sorted(marges, reverse=True)       # toujours plus severe que 2
+    assert K.bornes_valables([1.0], [0]) == (1.0, None, None, 1)
+    r = random.Random(7)
+    faux_fixe = faux_valable = 0
+    for _carnet in range(150):
+        valeurs, jours, fixe, valable = [], [], False, False
+        for jour in range(250):
+            valeurs.append(r.gauss(0.0, 3.0))
+            jours.append(jour)
+            if jour < 20:
+                continue
+            m, se, _k = K.moyenne_grappes(valeurs, jours)
+            fixe = fixe or m + 2 * se < 0 or (jour >= 60 and m - 2 * se > 0)
+            _m, bas, haut, _k = K.bornes_valables(valeurs, jours)
+            valable = valable or haut < 0 or (jour >= 60 and bas > 0)
+        faux_fixe += fixe
+        faux_valable += valable
+    assert faux_fixe >= 20 and faux_valable <= 8 and faux_fixe >= 3 * faux_valable, (faux_fixe, faux_valable)
+    # un vrai effet finit confirme
+    valeurs = [0.8 + r.gauss(0.0, 3.0) for _ in range(400)]
+    _m, bas, _haut, _k = K.bornes_valables(valeurs, list(range(400)))
+    assert bas > 0
+
+
+def test_carnet_grappes_de_la_mesure_et_delai_de_grace(etat):
+    ag, t = MT.catalogue()[0], 500 * 86400
+    # 80 cas gagnants en 20 jours, mais la regle se tient 28 jours : une seule grappe, rien n'est confirme
+    m = _mesure_carnet([2.0] * 100, [1.0 + (i % 3) * 0.2 for i in range(80)], t)
+    m["bloc_s"] = 28 * 86400
+    c = A._carnet_neuf(ag, t)
+    A._avancer_carnet(c, m, {"unite": "%"}, t)
+    assert c["n"] == 80 and c["jours"] >= 20 and c["grappes"] <= 2 and c["statut"] == A.CARNET_COURS
+    # contredit depuis moins de 3 jours : l'auditeur attend ; apres 3 jours, la proposition tombe
+    audit = {"t": 1796000000.0 + 86400, "audit": {"p_seuil_bonferroni": 1e-4, "fraicheur": {"60": 32, "240": 32, "1440": 32}}}
+    c = A._carnet_neuf(ag, 1795000000.0, promis=1.5)
+    c.update({"n": 45, "jours": 9, "effet": -0.8, "statut": A.CARNET_CONTREDIT, "depuis": 1796000000.0})
+    A._ecrire_json(A._chemin("carnets.json"), {ag["code"]: c})
+    ligne = [x for x in A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None) if x[0] == "carnet"][0]
+    assert ligne[1] == "attend" and "moins de 3 jours" in ligne[2]
+    audit["t"] += 3 * 86400
+    assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None))["carnet"] == "tombe"
+
+
+def _verdict_presque(p_val, **plus):
+    v = {"verdict": A.NON, "avec_frais": True, "unite": "%", "effet": 0.5, "eff_dec": 0.4, "eff_val": 0.6, "p_val": p_val, "ecart_temoin": 0.2}
+    v.update(plus)
+    return v
+
+
+def test_presque_oui_ouverts_plafonnes_fermes_et_ranges(etat, capsys):
+    pc = _par_code()
+    achats = [a for a in MT.catalogue() if a["nature"] == "entree" and a["type"] != "bureau"]
+    autre = next(a for a in MT.catalogue() if a["nature"] != "entree" and a["type"] != "bureau")
+    assert len(achats) > 40
+    verdicts = {a["code"]: _verdict_presque(0.01 + i * 0.001) for i, a in enumerate(achats[:30])}
+    verdicts[achats[30]["code"]] = _verdict_presque(0.0001, effet=-0.1)             # perd frais deduits
+    verdicts[achats[31]["code"]] = _verdict_presque(0.0001, eff_val=-0.2)           # perd en validation
+    verdicts[achats[32]["code"]] = _verdict_presque(0.0001, ecart_temoin=-0.1)      # pas mieux qu'un achat fait n'importe quand
+    verdicts[achats[33]["code"]] = _verdict_presque(0.0001, verdict=A.OUI)          # deja « oui » : carnet de « oui »
+    verdicts[achats[34]["code"]] = _verdict_presque(0.0001, verdict=A.PAS_ASSEZ)
+    verdicts[autre["code"]] = _verdict_presque(0.0001)                               # pas une regle d'achat
+    stats = {c: {"base": 0.0} for c in verdicts}
+    carnets = {}
+    now = 1797000000.0
+    ouverts = A._ouvrir_presque(carnets, verdicts, stats, pc, now)
+    assert ouverts == [a["code"] for a in achats[:20]] and len(carnets) == A.PRESQUE_MAX == 20      # les mieux confirmes d'abord
+    assert all(c["genre"] == "presque" and c["oui"] is False and c["promis"] == 0.5 and c["t"] == now for c in carnets.values())
+    assert A._ouvrir_presque(carnets, verdicts, stats, pc, now) == []                               # plafond atteint
+    # marge plus severe que pour un « oui » : les memes cas confirment un « oui », pas un « presque oui »
+    gagnants = [0.6 + (i % 5) * 0.5 - 1.0 for i in range(80)] + [1.2] * 4
+    m = _mesure_carnet([2.0] * 100, gagnants, now)
+    presque, oui = carnets[achats[0]["code"]], A._carnet_neuf(achats[0], now)
+    A._avancer_carnet(presque, m, {"unite": "%"}, now)
+    A._avancer_carnet(oui, m, {"unite": "%"}, now)
+    assert presque["bas"] < oui["bas"] and presque["haut"] > oui["haut"]
+    # contredit : ferme seulement apres 3 jours, garde dans carnets_fermes.json, pas rouvert avant 90 jours
+    A._avancer_carnet(presque, _mesure_carnet([2.0] * 100, [-1.0 - (i % 3) * 0.2 for i in range(60)], now), {"unite": "%"}, now)
+    assert presque["statut"] == A.CARNET_CONTREDIT and presque["depuis"] == now
+    assert A._ranger_carnets(carnets, pc, now + 2 * 86400) == [] and achats[0]["code"] in carnets
+    sortis = A._ranger_carnets(carnets, pc, now + 3 * 86400 + 1)
+    assert [x["code"] for x in sortis] == [achats[0]["code"]] and achats[0]["code"] not in carnets and "contredit" in sortis[0]["raison"]
+    assert [x["code"] for x in A.lire_carnets_fermes()] == [achats[0]["code"]]
+    assert A._ouvrir_presque(carnets, verdicts, stats, pc, now + 4 * 86400) == [achats[20]["code"]]   # la place libre va au suivant
+    assert A._ouvrir_presque(dict(list(carnets.items())[:5]), verdicts, stats, pc, now + 100 * 86400)[0] == achats[0]["code"]
+    # un carnet de « oui » contredit n'est jamais ferme ; un carnet dont le metier a disparu est range, pas jete
+    vieux = A._carnet_neuf(achats[35], now)
+    vieux.update({"statut": A.CARNET_CONTREDIT, "depuis": now - 30 * 86400, "n": 50})
+    carnets[achats[35]["code"]] = vieux
+    carnets["evt-metier-disparu"] = dict(A._carnet_neuf({"id": 77}, now), n=12, effet=0.4)
+    sortis = A._ranger_carnets(carnets, pc, now + 5 * 86400)
+    assert [x["code"] for x in sortis] == ["evt-metier-disparu"] and sortis[0]["raison"] == "métier remplacé" and achats[35]["code"] in carnets
+    assert len(A.lire_carnets_fermes()) == 2
+    A._ecrire_json(A._chemin("carnets.json"), carnets)
+    assert A.main(["agents_mille.py", "carnets", "tout"]) == 0
+    sortie = capsys.readouterr().out.replace("\n", " ")
+    assert "« PRESQUE OUI »" in sortie and "20 de « presque oui »" in sortie and "2 carnet(s) rangé(s)" in sortie
+    assert A.main(["agents_mille.py", "carnets", "fermes"]) == 0
+    sortie = capsys.readouterr().out.replace("\n", " ")
+    assert "métier remplacé" in sortie and "n° 77 (métier remplacé)" in sortie
+    assert "CARNETS DES « PRESQUE OUI »" in "\n".join(A._lignes_carnets(pc))
+
+
+def test_message_de_carnet_coupe_par_defaut(etat, monkeypatch):
+    pc = _par_code()
+    ag = MT.catalogue()[0]
+    c = dict(A._carnet_neuf(ag, 1797000000.0, promis=1.2), n=70, jours=30, effet=0.9, statut=A.CARNET_CONFIRME)
+    appels = []
+    monkeypatch.setattr(A, "_telegram", lambda texte: appels.append(texte))
+    monkeypatch.delenv("AGENTS_TELEGRAM_CARNETS", raising=False)
+    assert A._annoncer_carnets([(ag["code"], A.CARNET_JEUNE, A.CARNET_COURS, c)], pc) is None        # rien a dire
+    texte = A._annoncer_carnets([(ag["code"], A.CARNET_COURS, A.CARNET_CONFIRME, c)], pc)
+    assert "en cours → confirmé" in texte and "aucun ordre" in texte and appels == []                # coupe par defaut
+    monkeypatch.setenv("AGENTS_TELEGRAM_CARNETS", "1")
+    A._annoncer_carnets([(ag["code"], A.CARNET_COURS, A.CARNET_CONTREDIT, c)], pc)
+    assert len(appels) == 1 and "contredit" in appels[0]
+
+
+def _sans_duree(etat_tour):
+    return json.dumps({k: v for k, v in etat_tour.items() if k not in ("duree_s",)}, sort_keys=True, default=str)
+
+
+def test_memoire_des_calculs_memes_verdicts_qu_un_recalcul_complet(etat, monkeypatch):
+    paires = {s for s, _ in MT.PAIRES[:3]}
+    M, J = marche(21, derive=0.0003, paires=paires, jours=200, n1h=720), MT.Journal()
+    monkeypatch.setenv("AGENTS_CACHE", "0")
+    reference = A.tour(M, J, maintenant=FIN + 3600)
+    assert reference["audit"]["memoire"] == {"repris": 0, "calcules": 960} and not os.path.exists(A._chemin("cache_stats.json"))
+    os.remove(A._chemin("carnets.json"))
+    monkeypatch.delenv("AGENTS_CACHE")
+    premier = A.tour(M, J, maintenant=FIN + 3600)
+    assert premier["audit"]["memoire"]["repris"] == 0 and premier["verdicts"] == reference["verdicts"]
+    appels = []
+    vrai = MT.mesurer
+    monkeypatch.setattr(MT, "mesurer", lambda ag, *a, **k: (appels.append(ag["code"]), vrai(ag, *a, **k))[1])
+    second = A.tour(M, J, maintenant=FIN + 3600)
+    assert second["verdicts"] == reference["verdicts"]
+    carnets = A.lire_carnets()
+    cache = A._lire_json(A._chemin("cache_stats.json"))["agents"]
+    # jamais gardes en memoire : les agents dont une source est vide ici (univers large et contrats a terme absents)
+    sans_memoire = {a["code"] for a in MT.catalogue() if a["type"] != "bureau" and a["code"] not in cache}
+    assert sans_memoire and all(MT.catalogue()[0]["code"] != c for c in sans_memoire) and len(sans_memoire) == 36
+    assert second["audit"]["memoire"]["repris"] >= 900 and set(appels) <= set(carnets) | sans_memoire   # + les carnets tout neufs
+    troisieme = A.tour(M, J, maintenant=FIN + 3600)
+    assert troisieme["audit"]["memoire"]["repris"] == 960 - 36 and troisieme["verdicts"] == reference["verdicts"]
+    # une bougie d'une heure de plus pour une crypto : seuls les agents qui lisent les bougies d'une heure sont refaits
+    del appels[:]
+    sym = sorted(paires)[0]
+    S = M.s[(sym, 60)]
+    lignes = [[S.t[i], S.o[i], S.h[i], S.l[i], S.c[i], S.v[i]] for i in range(len(S))]
+    M.s[(sym, 60)] = K.Serie(sym, 60, lignes + [[S.t[-1] + 3600, S.c[-1], S.c[-1] * 1.01, S.c[-1] * 0.99, S.c[-1] * 1.005, 900.0]])
+    M.oublier()
+    quatrieme = A.tour(M, J, maintenant=FIN + 7200)
+    cache = A._lire_json(A._chemin("cache_stats.json"))["agents"]
+    assert appels and all("60" in cache[c]["sources"] for c in appels if c not in sans_memoire)
+    assert 36 < len(appels) < 400 and quatrieme["audit"]["memoire"]["calcules"] == len(appels)
+    monkeypatch.setenv("AGENTS_CACHE", "0")
+    assert A.tour(M, J, maintenant=FIN + 7200)["verdicts"] == quatrieme["verdicts"]            # recalcul complet : pareil
+    monkeypatch.delenv("AGENTS_CACHE")
+    # le fichier est jete si le code de calcul change
+    monkeypatch.setattr(A, "N_MIN_VALIDATION", A.N_MIN_VALIDATION + 1)
+    assert A._lire_cache() == {}
+
+
+def test_un_agent_sans_source_lue_n_est_jamais_repris(etat):
+    """Marche vide : rien n'est lu de fiable, donc rien n'est garde en memoire (sauf le journal du bot, vide mais lu)."""
+    A.tour(MT.Marche({}), MT.Journal(), maintenant=FIN)
+    cache = A._lire_json(A._chemin("cache_stats.json"))["agents"]
+    assert all(set(e["sources"]) == {"journal"} for e in cache.values()) and len(cache) < 200
+    e = A._empreintes(MT.Marche({}), MT.Journal())
+    assert e("60") is None and e("large") is None and e("ext") is None and e("inconnue") is None and e("journal")
+
+
+def test_contradicteur_des_frais_retire_l_ecart_mesure(etat, monkeypatch):
+    m = _mesure_gagnante()
+    ag = MT.catalogue()[0]
+
+    class Releves:
+        ecarts = {}
+
+        @staticmethod
+        def ecarts_habituels(*a, **k):
+            return Releves.ecarts
+    monkeypatch.setattr(A, "_donnees", lambda: Releves)
+    avant = [x for x in A.contredire(ag, m, None, None) if x[0] == "frais"][0]
+    assert avant[1] == "tient" and "0,1 % de glissement par ordre" in avant[2]
+    Releves.ecarts = {x: 0.1 for x in "ABCDEFGH"}                       # ecart etroit : le plancher de 0,1 % par ordre reste
+    etroit = [x for x in A.contredire(ag, m, None, None) if x[0] == "frais"][0]
+    assert etroit[2].split(" : ")[-1] == avant[2].split(" : ")[-1] and "glissement mesuré" in etroit[2]
+    Releves.ecarts = {x: 3.0 for x in "ABCDEFGH"}                       # ecart de 3 % : 1,5 % par ordre, la regle ne tient plus
+    large = [x for x in A.contredire(ag, m, None, None) if x[0] == "frais"][0]
+    assert large[1] == "tombe"
+    monkeypatch.setattr(A, "_donnees", lambda: None)                    # module absent : comme avant
+    assert [x for x in A.contredire(ag, m, None, None) if x[0] == "frais"][0] == avant
+
+
+def test_essai_note_la_demande_sans_rien_ouvrir(etat, capsys):
+    avant = sorted(os.listdir(str(etat)))
+    assert A.main(["agents_mille.py", "essai", "920"]) == 0
+    sortie = capsys.readouterr().out
+    assert "Essai demandé pour l'agent n° 920" in sortie and "ne lit pas encore ce fichier" in sortie and "Aucune position" in sortie
+    lignes = A._lire_lignes(A._chemin("essais_demandes.jsonl"))
+    assert len(lignes) == 1 and lignes[0]["id"] == 920 and lignes[0]["droit_ouverture"] is False
+    assert sorted(os.listdir(str(etat))) == sorted(set(avant) | {"agents_mille_etat"})           # rien hors du dossier d'etat
+    assert A.main(["agents_mille.py", "essai", "0"]) == 1 and A.main(["agents_mille.py", "essai"]) == 1
+    capsys.readouterr()
+    bureau = next(a["id"] for a in MT.catalogue() if a["type"] == "bureau")
+    assert A.main(["agents_mille.py", "essai", str(bureau)]) == 1
+
+
+def test_plus_aucune_regle_d_achat_sur_les_bougies_d_une_heure():
+    """13/12 (soir) : sur huit ans, une seule des 289 regles d'achat en bougies d'une heure gagnait frais deduits. Elles
+    ont ete remplacees, a effectif egal et sans changer le numero des autres agents."""
+    achats_1h = [a for a in MT.catalogue() if a["nature"] == "entree" and a["type"] in ("evt", "lien") and a["p"].get("itv") == 60]
+    assert achats_1h == []
+    genres = {a["type"] for a in MT.catalogue()}
+    assert "rang" in genres
+    assert sum(1 for a in MT.catalogue() if a["type"] == "rang") >= 40
+    assert sum(1 for a in MT.catalogue() if a["type"] == "evt" and a["p"].get("limite") is not None) == 48
+    assert sum(1 for a in MT.catalogue() if a["type"] == "evt" and a["p"].get("src") == "ext") == 24
+
+
+def test_ordre_limite_servi_seulement_si_le_prix_descend_dessous():
+    t0 = 1700000000 - 1700000000 % 86400
+    #            ouverture, haut, bas, cloture
+    bougies = [(100, 101, 99, 100),      # 0 : signal, cloture 100 -> limite a 99 (decote 1 %)
+               (100, 102, 99.5, 101),    # 1 : le bas reste au-dessus de 99 : pas servi
+               (101, 103, 100, 102),     # 2 : signal, cloture 102 -> limite 100,98
+               (102, 102, 98, 99),       # 3 : bas 98 < 100,98 : servi a 100,98
+               (99, 104, 99, 104),       # 4 : revente a la cloture (horizon 2) : 104
+               (104, 105, 103, 104),     # 5 : signal, cloture 104 -> limite 102,96
+               (101, 102, 100, 101),     # 6 : ouverture 101 deja sous la limite : servi a 101
+               (101, 110, 101, 110)]     # 7 : revente 110
+    S = K.Serie("X", 1440, [[t0 + i * 86400, o, h, b, c, 10.0] for i, (o, h, b, c) in enumerate(bougies)])
+    cas, tentes = K.cas_limite(S, [0, 2, 5], 2, 1.0)
+    assert tentes == 3 and len(cas) == 2
+    assert cas[0][0] == t0 + 3 * 86400 and abs(cas[0][1] - (104 / 100.98 - 1) * 100) < 1e-9
+    assert cas[1][0] == t0 + 6 * 86400 and abs(cas[1][1] - (110 / 101.0 - 1) * 100) < 1e-9
+    # limite touchee sans etre franchie (bas egal a la limite) : pas servi
+    S2 = K.Serie("X", 1440, [[t0, 100, 100, 100, 100, 1.0], [t0 + 86400, 100, 100, 99.0, 100, 1.0], [t0 + 2 * 86400, 100, 100, 100, 100, 1.0]] * 1)
+    assert K.cas_limite(S2, [0], 1, 1.0) == ([], 1)
+
+
+def test_classement_sans_regard_vers_le_futur():
+    r = random.Random(3)
+    t0 = 1700000000 - 1700000000 % 86400
+    feuilles = []
+    for k in range(25):
+        p, lignes = 10.0 + k, []
+        for i in range(200):
+            o = p
+            p *= math.exp(r.gauss(0.0, 0.04))
+            lignes.append([t0 + i * 86400, o, p, 1000.0 * (k + 1) * (1 + r.random())])
+        feuilles.append(K.Feuille("C%02d" % k, lignes))
+    coupe = t0 + 150 * 86400
+    courtes = [K.Feuille(F.sym, [[F.t[i], F.o[i], F.c[i], F.v[i]] for i in range(len(F)) if F.t[i] <= coupe]) for F in feuilles]
+    for critere in MT.CRITERES_RANG:
+        for univers in (None, 10):
+            long = K.classement(feuilles, critere, 28, univers=univers, minimum=5)
+            court = K.classement(courtes, critere, 28, univers=univers, minimum=5)
+            assert long and court, critere
+            for sym, jours in court.items():
+                for jour, rang in jours.items():
+                    assert long[sym][jour] == rang, (critere, univers, sym)       # ajouter le futur ne change aucun rang passe
+            if univers:
+                assert all(rang[1] <= univers for jours in long.values() for rang in jours.values())

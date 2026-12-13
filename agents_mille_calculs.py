@@ -18,6 +18,8 @@ FRAIS_VENTE_MARCHE = 0.80
 FRAIS_K_MARCHE = FRAIS_ACHAT + FRAIS_VENTE_MARCHE      # 1,60 % aller-retour
 FRAIS_K_LIMITE = FRAIS_ACHAT + FRAIS_VENTE_LIMITE      # 1,20 % aller-retour
 FRAIS_PAPIER = 0.20                                    # aller-retour du bot a blanc (stop_atr.FRAIS_AR_PCT)
+# 13/12/2026 : achat par ordre limite (0,40 %, meme palier que la vente par ordre limite) puis vente au marche (0,80 %).
+FRAIS_K_ACHAT_LIMITE = FRAIS_VENTE_LIMITE + FRAIS_VENTE_MARCHE   # 1,20 % aller-retour
 
 
 # ------------------------------------------------------------------ series de bougies
@@ -44,6 +46,23 @@ class Serie:
         if r is None:
             r = self._m[cle] = _INDICATEURS[nom](self, *a)
         return r
+
+
+class Feuille:
+    """Bougies journalieres legeres (instant, ouverture, cloture, volume en dollars) d'une crypto de l'univers large :
+    assez pour un classement, dix fois moins de memoire qu'une Serie. Les jours sans echange peuvent manquer."""
+    __slots__ = ("sym", "itv", "t", "o", "c", "v", "_m")
+
+    def __init__(self, sym, lignes):
+        self.sym, self.itv = sym, 1440
+        self.t = [int(x[0]) for x in lignes]
+        self.o = [float(x[1]) for x in lignes]
+        self.c = [float(x[2]) for x in lignes]
+        self.v = [float(x[3]) for x in lignes]
+        self._m = {}
+
+    def __len__(self):
+        return len(self.t)
 
 
 def sma(x, n):
@@ -491,6 +510,17 @@ def ev_scenario(S, nom, a=None, b=None):
     if nom == "rsi_bas_en_tendance":
         r, m = S.ind("rsi", 14), S.ind("sma", b)
         return [i for i in range(1, n) if r[i] is not None and m[i] is not None and r[i] < a <= (r[i - 1] if r[i - 1] is not None else 0) and c[i] > m[i]]
+    if nom == "sur_moyenne":      # etat : cloture au-dessus de sa moyenne a (13/12/2026)
+        m = S.ind("sma", a)
+        return [i for i in range(n) if m[i] is not None and c[i] > m[i]]
+    if nom == "croix_moyennes":   # la moyenne a passe au-dessus de la moyenne b
+        return _croise(S.ind("sma", a), S.ind("sma", b), True)
+    if nom == "double_hausse":    # etat : cloture au-dessus de celle d'il y a a bougies ET de celle d'il y a b bougies
+        va, vb = S.ind("var", a), S.ind("var", b)
+        return [i for i in range(n) if va[i] is not None and vb[i] is not None and va[i] > 0 and vb[i] > 0]
+    if nom == "accord":           # etat : au moins a signaux de tendance sur 5 (voir signaux_tendance)
+        k = signaux_tendance(S)
+        return [i for i in range(n) if k[i] is not None and k[i] >= a]
     if nom == "prix_sur_moyenne":
         return _croise(c, S.ind("sma", a), True)
     if nom == "prix_sous_moyenne":
@@ -507,10 +537,30 @@ def ev_scenario(S, nom, a=None, b=None):
     raise KeyError(nom)
 
 
+def signaux_tendance(S):
+    """Par bougie : combien de ces cinq signaux sont allumes (None tant que la moyenne 200 n'existe pas) :
+    cloture au-dessus de celle d'il y a 28 bougies, au-dessus de la moyenne 50, au-dessus de la moyenne 200,
+    moyenne 50 au-dessus de la moyenne 200, RSI 14 au-dessus de 50."""
+    def calcul():
+        c, v, m50, m200, r = S.c, S.ind("var", 28), S.ind("sma", 50), S.ind("sma", 200), S.ind("rsi", 14)
+        out = []
+        for i in range(len(c)):
+            if m200[i] is None or v[i] is None or r[i] is None:
+                out.append(None)
+            else:
+                out.append((v[i] > 0) + (c[i] > m50[i]) + (c[i] > m200[i]) + (m50[i] > m200[i]) + (r[i] > 50))
+        return out
+    cle = ("signaux_tendance",)
+    if cle not in S._m:
+        S._m[cle] = calcul()
+    return S._m[cle]
+
+
 # ------------------------------------------------------------------ cas : ce qui se passe apres un evenement
-def cas_apres(S, indices, horizon, retard=0):
+def cas_apres(S, indices, horizon, retard=0, pas=None):
     """Achat a l'ouverture de la bougie qui suit l'evenement (aucune information du futur), revente a la cloture
-    `horizon` bougies plus tard. Un seul achat a la fois par crypto. Rend [(instant, variation brute en %, crypto)]."""
+    `horizon` bougies plus tard. Un seul achat a la fois par crypto. Rend [(instant, variation brute en %, crypto)].
+    `pas` (secondes par bougie) : si donne, un cas dont les bougies ne se suivent pas sans trou est ecarte."""
     out, libre, n = [], -1, len(S.c)
     o, c, t = S.o, S.c, S.t
     for i in indices:
@@ -519,10 +569,37 @@ def cas_apres(S, indices, horizon, retard=0):
         e, s = i + 1 + retard, i + retard + horizon
         if s >= n:
             break
+        if pas is not None and t[s] - t[i] != (s - i) * pas:
+            continue
         if o[e] > 0:
             out.append((t[e], (c[s] / o[e] - 1.0) * 100.0, S.sym))
             libre = s
     return out
+
+
+def cas_limite(S, indices, horizon, decote, retard=0):
+    """Comme cas_apres, mais l'achat est un ordre limite pose a `decote` % sous la cloture de la bougie du signal et
+    valable pendant la seule bougie suivante. Il n'est servi que si le prix descend SOUS la limite (bas strictement
+    inferieur) ; servi au prix limite, ou a l'ouverture si elle est deja plus basse. Non servi : aucun cas (et la
+    crypto reste libre pour le signal suivant). Revente a la cloture `horizon` bougies apres le signal, comme
+    cas_apres. Rend ([(instant, variation brute en %, crypto)], nombre de signaux tentes)."""
+    out, libre, n, tentes = [], -1, len(S.c), 0
+    o, l, c, t = S.o, S.l, S.c, S.t
+    for i in indices:
+        if i < libre:
+            continue
+        e, s = i + 1 + retard, i + retard + horizon
+        if s >= n:
+            break
+        limite = c[e - 1] * (1.0 - decote / 100.0)
+        if limite <= 0:
+            continue
+        tentes += 1
+        if l[e] < limite:
+            prix = min(limite, o[e]) if o[e] > 0 else limite
+            out.append((t[e], (c[s] / prix - 1.0) * 100.0, S.sym))
+            libre = s
+    return out, tentes
 
 
 def cas_temoins(S, horizon):
@@ -699,3 +776,99 @@ def p_permutation(valeurs, grappes, tirages=2000, graine=0):
         if sum(v if alea.random() < 0.5 else -v for v in s) >= reel:
             mieux += 1
     return (mieux + 1.0) / (tirages + 1.0)
+
+
+# ------------------------------------------------------------------ suivi lu tous les jours (13/12/2026)
+MARGE_ALPHA = 0.05     # risque total de se tromper, tous les jours de lecture confondus (les deux sens ensemble)
+MARGE_R = 1.0 / 30.0   # reglage du melange : la marge est la plus serree autour de 30 grappes
+
+
+def marge_valable(grappes, alpha=MARGE_ALPHA, r=MARGE_R):
+    """Nombre d'erreurs types a retirer (ou ajouter) a la moyenne pour que la conclusion reste vraie MEME si on
+    regarde le resultat tous les jours et qu'on s'arrete des qu'il plait (frontiere « melange normal » des tests
+    sequentiels). Une marge fixe de 2 erreurs types n'est juste que pour UNE lecture : lue chaque jour pendant un an,
+    elle finit par dire « confirme » ou « contredit » par pur hasard. Mesure par simulation (1000 carnets sans effet
+    reel, lus chaque jour pendant un an, valeurs a queues epaisses, cas groupes) : « confirme » a tort moins de 2 %,
+    « contredit » a tort moins de 3 %. None s'il y a moins de 2 grappes."""
+    k = int(grappes or 0)
+    if k < 2:
+        return None
+    return math.sqrt(((1.0 + k * r) / (k * r)) * (2.0 * math.log(1.0 / alpha) + math.log(1.0 + k * r)))
+
+
+def bornes_valables(valeurs, grappes, alpha=MARGE_ALPHA):
+    """(moyenne, borne basse, borne haute, nombre de grappes) avec la marge de marge_valable."""
+    m, se, k = moyenne_grappes(valeurs, grappes)
+    c = marge_valable(k, alpha)
+    if m is None or se is None or c is None:
+        return m, None, None, k
+    return m, m - c * se, m + c * se, k
+
+
+# ------------------------------------------------------------------ classement entre cryptos (13/12/2026)
+JOUR_S = 86400
+
+
+def _score(F, i, idx, critere, L):
+    """Note de la crypto a la bougie i, calculee avec les seules bougies deja fermees. None si une bougie manque."""
+    t, c = F.t, F.c
+    if critere in ("elan", "elan_saute"):
+        j = idx.get(t[i] - L * JOUR_S)
+        k = i if critere == "elan" else idx.get(t[i] - 7 * JOUR_S)
+        if j is None or k is None or c[j] <= 0:
+            return None
+        return c[k] / c[j] - 1.0
+    if i < L or t[i] - t[i - L] != L * JOUR_S:
+        return None                                   # fenetre trouee : pas de note
+    if critere == "pres_sommet":
+        haut = max(c[i - L + 1:i + 1])
+        return c[i] / haut if haut > 0 else None
+    if critere == "volume_monte":
+        court, long_ = sum(F.v[i - 6:i + 1]) / 7.0, sum(F.v[i - L + 1:i + 1]) / float(L)
+        return court / long_ if long_ > 0 else None
+    if critere == "calme":                            # la moins agitee d'abord
+        r = [c[k] / c[k - 1] - 1.0 for k in range(i - L + 1, i + 1) if c[k - 1] > 0]
+        if len(r) < L:
+            return None
+        m = sum(r) / len(r)
+        return -math.sqrt(sum((x - m) ** 2 for x in r) / len(r))
+    raise KeyError(critere)
+
+
+def classement(feuilles, critere, L, univers=None, jours_volume=30, minimum=10):
+    """{crypto: {instant: (rang, nombre de classees)}} ; rang 1 = la mieux notee. Point dans le temps : la note d'un
+    jour n'utilise que les clotures jusqu'a ce jour. `feuilles` : objets avec sym, t, c (et v, en dollars, si
+    `univers` est donne). `univers` = N : seules les N cryptos les plus echangees des `jours_volume` derniers jours
+    (a cette date, cryptos retirees de la cote depuis comprises) sont classees. Un jour ou moins de `minimum` cryptos
+    ont une note n'est pas classe."""
+    par_jour = {}
+    for F in feuilles:
+        idx = {t: i for i, t in enumerate(F.t)}
+        vol, somme = None, 0.0
+        if univers:
+            vol = [None] * len(F.t)
+            for i in range(len(F.t)):
+                somme += F.v[i]
+                if i >= jours_volume:
+                    somme -= F.v[i - jours_volume]
+                if i >= jours_volume - 1 and F.t[i] - F.t[i - jours_volume + 1] <= 1.5 * jours_volume * JOUR_S:
+                    vol[i] = somme / jours_volume
+        for i in range(len(F.t)):
+            if univers and (vol[i] is None or vol[i] <= 0):
+                continue
+            x = _score(F, i, idx, critere, L)
+            if x is None:
+                continue
+            par_jour.setdefault(F.t[i], []).append((x, vol[i] if univers else 0.0, F.sym))
+    out = {}
+    for t, lignes in par_jour.items():
+        if univers and len(lignes) > univers:
+            lignes = sorted(lignes, key=lambda z: (-z[1], z[2]))[:univers]
+        if len(lignes) < minimum:
+            continue
+        lignes.sort(key=lambda z: (-z[0], z[2]))
+        nb = len(lignes)
+        for rang, (_, _, sym) in enumerate(lignes, 1):
+            out.setdefault(sym, {})[t] = (rang, nb)
+    return out
+

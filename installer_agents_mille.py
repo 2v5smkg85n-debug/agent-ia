@@ -36,7 +36,8 @@ import urllib.request
 RACINE = os.environ.get("CIBLE") or os.path.dirname(os.path.abspath(__file__))
 DEPOT = "https://raw.githubusercontent.com/2v5smkg85n-debug/agent-ia"
 FICHIERS = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py",
-            "agents_veille.py", "agents_veille_metiers.py", "agents_mille_archive.py"]
+            "agents_veille.py", "agents_veille_metiers.py", "agents_mille_archive.py",
+            "agents_mille_donnees.py"]           # 13/12/2026 (soir) : ecart achat-vente, contrats a terme, univers large
 REQUIS = ["paper_trading.py", "source_kraken.py"]
 ETAT = os.path.join(RACINE, "agents_mille_etat")
 POSE = os.path.join(ETAT, "installation")

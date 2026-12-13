@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """installer_ameliorations_13_12.py — tout ce qui a ete demande le 13/12/2026, en une seule commande.
 
-Cinq etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
+Six etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
   1. AGENTS      met a jour les 1000 agents et les 70 veilleurs (installer_agents_mille.py, a la version exacte) :
                  la strategie « hausse_hebdo » a ses 33 agents et son controleur, une proposition ne reste plus
                  « en attente » pour toujours, la memoire du service passe de 500 Mo a 1 500 Mo.
@@ -14,6 +14,10 @@ Cinq etapes independantes : si l'une echoue, elle est annulee et dite, les autre
                  (apres controle que le code se compile).
   5. REGLAGES    ferme le fichier .env aux autres comptes du serveur (droits 600), si tout ce qui tourne dans le
                  dossier tourne bien sous le compte proprietaire.
+  6. DONNEES     (13/12 au soir) arrete le service des agents, pose l'univers large (bougies d'un jour de toutes les
+                 cryptos en dollars de Kraken, retirees de la cote comprises : agents_mille_donnees.py poser), fait un
+                 premier releve (ecart achat-vente, contrat a terme Bitcoin), active le message Telegram des carnets
+                 dans agents_mille_etat/reglages.env, relance le service.
 Ce script ne lit jamais le contenu de .env, ne touche a aucun filtre, a aucun reglage de trading, ni au mode reel.
 
   python3 installer_ameliorations_13_12.py <version : 40 caracteres>
@@ -197,6 +201,48 @@ def etape_historique():
     if rc != 0:
         return False, "aucun historique colle (voir les lignes ci-dessus) ; les agents continuent comme avant"
     return True, "huit ans de bougies colles ; le premier tour qui suit dure environ dix minutes"
+
+
+# ------------------------------------------------------------------ 6. donnees des agents (13/12 au soir)
+REGLAGE_CARNETS = "AGENTS_TELEGRAM_CARNETS"
+
+
+def regler_message_carnets():
+    """Ajoute AGENTS_TELEGRAM_CARNETS=1 a agents_mille_etat/reglages.env si la ligne n'y est pas. Un choix deja ecrit
+    (0 ou 1) n'est jamais change. Rend 'ajoute', 'deja' ou 'echec'."""
+    chemin = os.path.join(RACINE, "agents_mille_etat", "reglages.env")
+    try:
+        lignes = _lire(chemin).splitlines() if os.path.isfile(chemin) else []
+        if any(x.strip().startswith(REGLAGE_CARNETS + "=") for x in lignes):
+            return "deja"
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        _ecrire(chemin, "\n".join(lignes + [REGLAGE_CARNETS + "=1"]) + "\n")
+        _noter(message_carnets_pose=True)
+        return "ajoute"
+    except Exception:
+        return "echec"
+
+
+def etape_donnees():
+    if not os.path.isfile(os.path.join(RACINE, "agents_mille_donnees.py")):
+        return False, "agents_mille_donnees.py absent (l'etape 1 n'a pas abouti) ; rien n'a ete change"
+    tournait = _actif(SERVICE_AGENTS)
+    if tournait and not _sudo("systemctl", "stop", SERVICE_AGENTS):
+        return False, "le service des agents n'a pas pu etre arrete (sudo) ; rien n'a ete change"
+    try:
+        rc = _lancer(["agents_mille_donnees.py", "poser"], 1800)
+        releve = _lancer(["agents_mille_donnees.py", "releve"], 600)
+        message = regler_message_carnets()
+    finally:
+        if tournait:
+            _sudo("systemctl", "start", SERVICE_AGENTS)
+    if tournait and not _attendre_actif(SERVICE_AGENTS):
+        return False, f"ATTENTION : {SERVICE_AGENTS} ne tourne pas apres la pose (sudo systemctl status {SERVICE_AGENTS})"
+    notes = ["univers large pose" if rc == 0 else "univers large NON pose (les agents du classement large attendent)",
+             "premier releve fait" if releve == 0 else "premier releve reporte au prochain tour",
+             {"ajoute": "message Telegram des carnets active", "deja": "reglage Telegram des carnets deja ecrit, laisse tel quel",
+              "echec": "reglage Telegram des carnets non ecrit"}[message]]
+    return rc == 0, " ; ".join(notes)
 
 
 # ------------------------------------------------------------------ 3. portefeuille Kraken virtuel
@@ -390,11 +436,12 @@ def installer(version):
     if not os.path.isfile(os.path.join(RACINE, "paper_trading.py")):
         dire(f"ARRET : paper_trading.py introuvable dans {RACINE}. Ce n'est pas le dossier du bot. Rien n'a ete change.")
         return 1
-    choix = {int(x) for x in os.environ.get("ETAPES", "1,2,3,4,5").split(",") if x.strip().isdigit()}
+    choix = {int(x) for x in os.environ.get("ETAPES", "1,2,3,4,5,6").split(",") if x.strip().isdigit()}
     bot_avant = _actif(SERVICE_BOT)
     etapes = [(1, "AGENTS", lambda: etape_agents(version)), (2, "HISTORIQUE", etape_historique),
               (3, "KRAKEN VIRTUEL", lambda: etape_kraken(version)),
-              (4, "PROGRAMMES", lambda: etape_programmes(deja=(SERVICE_AGENTS,))), (5, "REGLAGES", etape_reglages)]
+              (4, "PROGRAMMES", lambda: etape_programmes(deja=(SERVICE_AGENTS,))), (5, "REGLAGES", etape_reglages),
+              (6, "DONNEES DES AGENTS", etape_donnees)]
     bilan = []
     for n, nom, faire in etapes:
         if n not in choix:
@@ -436,6 +483,8 @@ def etat():
         pass
     if os.path.isfile(os.path.join(RACINE, "agents_mille_archive.py")):
         _lancer(["agents_mille_archive.py", "etat"], 120)
+    if os.path.isfile(os.path.join(RACINE, "agents_mille_donnees.py")):
+        _lancer(["agents_mille_donnees.py", "etat"], 120)
     if os.path.isfile(os.path.join(RACINE, "kraken_paper.py")) and "def orphelines(" in _lire(os.path.join(RACINE, "kraken_paper.py")):
         _lancer(["kraken_paper.py", "orphelines"], 60)
     return 0
@@ -462,6 +511,15 @@ def annuler():
             dire(f"--- droits de .env remis a {int(f['env_mode']):o}")
         except Exception as e:
             dire(f"--- droits de .env non remis ({str(e)[:80]})")
+    if f.get("message_carnets_pose"):
+        chemin = os.path.join(RACINE, "agents_mille_etat", "reglages.env")
+        try:
+            gardees = [x for x in _lire(chemin).splitlines() if not x.strip().startswith(REGLAGE_CARNETS + "=")]
+            _ecrire(chemin, "\n".join(gardees) + ("\n" if gardees else ""))
+            dire("--- message Telegram des carnets : reglage retire")
+        except Exception as e:
+            dire(f"--- reglage Telegram des carnets non retire ({str(e)[:80]})")
+    dire("    L'univers large et les releves restent sur le disque (agents_mille_etat/univers, externes, ecarts.json) : la version d'avant ne les lit pas.")
     dire("    Les bougies anciennes restent sur le disque : la version d'avant des agents n'en garde que les plus recentes a son prochain tour.")
     dire("    Les services relances a l'etape 4 restent relances (rien a defaire).")
     try:

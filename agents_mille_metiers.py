@@ -93,6 +93,9 @@ INDICATEURS = [
     ("boll_compression", "resserrement des bandes de Bollinger", "les bandes de Bollinger sont au plus serré depuis 100 bougies", "achat"),
 ]
 HORIZONS_IND = [(60, 4), (60, 12), (60, 24), (240, 12), (1440, 5)]
+# 13/12/2026 : pour les indicateurs d'achat, les trois horizons en bougies d'une heure (aucune regle d'achat d'une
+# heure ne couvre les frais : mouvement median proche de zero) laissent la place a trois tenues en bougies d'un jour.
+HORIZONS_IND_ACHAT = [(1440, 7), (1440, 14), (1440, 28), (240, 12), (1440, 5)]
 
 FIGURES = [
     ("marteau", "du marteau", "marteau", "achat"),
@@ -122,6 +125,7 @@ FIGURES = [
     ("grande_rouge", "de la grande bougie rouge", "grande bougie rouge", "eviter"),
 ]
 HORIZONS_FIG = [(60, 12), (240, 6)]
+HORIZONS_FIG_ACHAT = [(1440, 7), (240, 6)]      # 13/12/2026 : meme raison que pour les indicateurs
 
 # (code, nom pour l'intitule, « apres ... », source, parametres)
 SCENARIOS_1H = [
@@ -192,6 +196,70 @@ SCENARIOS_1J = [
 ]
 HORIZONS_SCN_1H = [4, 12, 24, 48]
 HORIZONS_SCN_1J = [1, 3, 7, 14]
+
+# ---------------------------------------------------------------- 13/12/2026 : les 160 scenaristes d'une heure remplaces
+# Mesure sur huit ans : 289 regles d'achat en bougies d'une heure, mouvement median avant frais proche de zero, une seule
+# positive apres 1,60 % de frais. Leurs 160 places de scenaristes vont a des questions qui peuvent couvrir les frais :
+# tenues longues en bougies d'un jour, achat par ordre limite, accord de plusieurs signaux, donnees des contrats a terme,
+# classement dans un univers large (cryptos retirees de la cote comprises).
+HORIZON_LONG_1J = 28
+SCENARIOS_1J_NOUVEAUX = [
+    ("haut_180j", "le nouveau plus haut de 180 jours", "un nouveau plus haut de 180 jours", "scn", {"ev": "plus_haut", "a": 180}),
+    ("haut_365j", "le nouveau plus haut d'un an", "un nouveau plus haut de 365 jours", "scn", {"ev": "plus_haut", "a": 365}),
+    ("haut_55j", "le nouveau plus haut de 55 jours", "un nouveau plus haut de 55 jours", "scn", {"ev": "plus_haut", "a": 55}),
+    ("hausse_14j", "la hausse sur 14 jours", "une clôture journalière au-dessus de celle d'il y a 14 jours", "scn", {"ev": "en_hausse", "a": 0, "b": 14}),
+    ("hausse_60j", "la hausse sur 60 jours", "une clôture journalière au-dessus de celle d'il y a 60 jours", "scn", {"ev": "en_hausse", "a": 0, "b": 60}),
+    ("hausse_90j", "la hausse sur 90 jours", "une clôture journalière au-dessus de celle d'il y a 90 jours", "scn", {"ev": "en_hausse", "a": 0, "b": 90}),
+    ("hausse_28j_forte", "la forte hausse sur 28 jours", "une clôture journalière au moins 20 % au-dessus de celle d'il y a 28 jours", "scn", {"ev": "en_hausse", "a": 20, "b": 28}),
+    ("double_hausse", "la double hausse", "une clôture journalière au-dessus de celle d'il y a 7 jours et de celle d'il y a 28 jours", "scn", {"ev": "double_hausse", "a": 7, "b": 28}),
+    ("sur_ma200", "la tendance longue", "une clôture journalière au-dessus de la moyenne 200 jours", "scn", {"ev": "sur_moyenne", "a": 200}),
+    ("retour_sur_ma200", "le retour au-dessus de la moyenne 200 jours", "une clôture repassée au-dessus de la moyenne 200 jours", "scn", {"ev": "prix_sur_moyenne", "a": 200}),
+    ("croix_50_200", "la croix dorée longue", "le passage de la moyenne 50 jours au-dessus de la moyenne 200 jours", "scn", {"ev": "croix_moyennes", "a": 50, "b": 200}),
+    ("bas_180j", "le nouveau plus bas de 180 jours", "un nouveau plus bas de 180 jours", "scn", {"ev": "plus_bas", "a": 180}),
+]
+HORIZONS_SCN_NOUVEAUX = [3, 7, 14, 28]
+# Regles rejouees avec un achat par ordre limite (frais 1,20 % au lieu de 1,60 %, mais l'ordre n'est pas toujours servi)
+REGLES_LIMITE = [
+    ("hausse_28j", "la hausse sur 28 jours", "une clôture journalière au-dessus de celle d'il y a 28 jours", {"ev": "en_hausse", "a": 0, "b": 28}),
+    ("hausse_60j", "la hausse sur 60 jours", "une clôture journalière au-dessus de celle d'il y a 60 jours", {"ev": "en_hausse", "a": 0, "b": 60}),
+    ("haut_30j", "le nouveau plus haut de 30 jours", "un nouveau plus haut de 30 jours", {"ev": "plus_haut", "a": 30}),
+    ("haut_90j", "le nouveau plus haut de 90 jours", "un nouveau plus haut de 90 jours", {"ev": "plus_haut", "a": 90}),
+    ("haut_180j", "le nouveau plus haut de 180 jours", "un nouveau plus haut de 180 jours", {"ev": "plus_haut", "a": 180}),
+    ("retour_sur_ma50", "le retour au-dessus de la moyenne 50 jours", "une clôture repassée au-dessus de la moyenne 50 jours", {"ev": "prix_sur_moyenne", "a": 50}),
+    ("semaine_hausse_20", "la semaine à +20 %", "une hausse d'au moins 20 % en 7 jours", {"ev": "hausse", "a": 20, "b": 7}),
+    ("jour_chute_7", "la journée à −7 %", "une journée en baisse d'au moins 7 %", {"ev": "chute", "a": 7, "b": 1}),
+]
+DECOTES_LIMITE = [0, 1, 2]
+HORIZONS_LIMITE = [7, 14]
+ACCORDS = [(3, 7), (3, 14), (4, 7), (4, 14), (4, 28), (5, 7), (5, 14), (5, 28)]       # (signaux sur 5, jours de tenue)
+# Contrats a terme de Kraken (Bitcoin) : positions ouvertes (depuis mars 2023) et financement (un an d'historique).
+# (code, nom, « quand ... », parametres, cibles, horizons, sens)
+EXTERNES = [
+    ("oi_hausse_0", "la hausse des positions ouvertes", "les positions ouvertes sur le contrat Bitcoin de Kraken ont monté en 7 jours",
+     {"ev": "oi_var", "a": 0, "b": 7}, ("btc", "panier"), (3, 7, 14), "achat"),
+    ("oi_hausse_5", "la hausse de 5 % des positions ouvertes", "les positions ouvertes sur le contrat Bitcoin de Kraken ont monté d'au moins 5 % en 7 jours",
+     {"ev": "oi_var", "a": 5, "b": 7}, ("btc", "panier"), (3, 7, 14), "achat"),
+    ("oi_hausse_10", "la hausse de 10 % des positions ouvertes", "les positions ouvertes sur le contrat Bitcoin de Kraken ont monté d'au moins 10 % en 7 jours",
+     {"ev": "oi_var", "a": 10, "b": 7}, ("btc", "panier"), (3, 7, 14), "achat"),
+    ("oi_baisse_5", "la baisse de 5 % des positions ouvertes", "les positions ouvertes sur le contrat Bitcoin de Kraken ont baissé d'au moins 5 % en 7 jours",
+     {"ev": "oi_var", "a": -5, "b": 7}, ("panier",), (7, 14), "eviter"),
+    ("fin_negatif", "le financement négatif", "le financement moyen du contrat Bitcoin de Kraken est négatif sur 7 jours (les vendeurs paient)",
+     {"ev": "fin_moy", "a": 0, "b": 7}, ("panier",), (3, 7), "achat"),
+    ("fin_eleve", "le financement élevé", "le financement moyen du contrat Bitcoin de Kraken dépasse 0,001 % par heure sur 7 jours (les acheteurs paient cher)",
+     {"ev": "fin_moy", "a": 0.001, "b": 7}, ("panier",), (7, 14), "eviter"),
+]
+# Classements : (critere, nom, « les N cryptos ... », jours)
+CRITERES_RANG = {
+    "elan": ("l'élan", "les plus fortes"),
+    "elan_saute": ("l'élan sans la dernière semaine", "les plus fortes en ignorant les 7 derniers jours"),
+    "pres_sommet": ("la proximité du sommet", "les plus proches de leur plus haut"),
+    "volume_monte": ("le volume qui monte", "celles dont le volume de 7 jours a le plus monté par rapport à l'habitude"),
+    "calme": ("le calme", "les moins agitées"),
+}
+RANGS_32 = ([("elan", L, N, h) for L in (7, 14, 28, 60, 90) for N in (3, 5) for h in (7, 14)]
+            + [(c, L, N, 7) for c, L in (("elan_saute", 28), ("pres_sommet", 90), ("volume_monte", 28), ("calme", 28)) for N in (3, 5)])
+UNIVERS_LARGE = 50          # les 50 cryptos les plus echangees chez Kraken a la date du classement
+RANGS_LARGES = [(L, N) for L in (7, 28, 90) for N in (5, 10)]
 
 PAIRES_COUSINES = [
     (ETH, "SOLUSDT"), (ETH, "LDOUSDT"), (ETH, "ARBUSDT"), (ETH, "OPUSDT"), (ETH, "ETCUSDT"), (ETH, "LINKUSDT"),
@@ -351,15 +419,18 @@ def _construire():
                f"Acheter {nom} quand sa clôture journalière est au-dessus de celle d'il y a 28 jours, puis revendre 7 jours plus tard "
                "(la règle « hausse_hebdo » du bot, sans son stop), rapporte-t-il une fois les frais déduits ?",
                "evt", "entree", sym=sym, src="scn", ev="en_hausse", a=0, b=28, itv=1440, h=7, sens="achat")
-        _fiche(L, "crypto", f"Spécialiste du volume de {nom}",
-               f"Acheter {nom} après une heure au volume au moins 2 fois plus fort que d'habitude, puis revendre 6 heures plus tard, rapporte-t-il une fois les frais déduits ?",
-               "evt", "entree", sym=sym, src="scn", ev="volume_fort", a=2, itv=60, h=6, sens="achat")
+        # 13/12/2026 : le rang de la crypto parmi les 32 prend la place du volume d'une heure (aucune regle d'achat
+        # d'une heure ne couvre les frais).
+        _fiche(L, "crypto", f"Spécialiste du rang de {nom}",
+               f"Acheter {nom} quand il fait partie des 5 cryptos du bot les plus fortes sur 28 jours, puis revendre 7 jours plus tard, "
+               "rapporte-t-il une fois les frais déduits ?",
+               "rang", "entree", sym=sym, critere="elan", L=28, N=5, h=7, cote="fort", univers="bot", itv=1440)
         _fiche(L, "crypto", f"Spécialiste de la force de {nom} face à {NOMS[ref]}",
                f"Quand {nom} fait au moins 2 points de mieux que {NOMS[ref]} sur une journée, fait-il encore mieux que {NOMS[ref]} le lendemain ?",
                "force", "constat", sym=sym, ref=ref, seuil=2)
     # --- 100 gardiens d'un indicateur
     for code, nom, quand, sens in INDICATEURS:
-        for itv, h in HORIZONS_IND:
+        for itv, h in (HORIZONS_IND_ACHAT if sens == "achat" else HORIZONS_IND):
             if sens == "achat":
                 q = (f"Acheter une crypto quand {quand} (bougies de {NOM_ITV[itv]}), puis revendre {duree(h, itv)} plus tard, "
                      "rapporte-t-il une fois les frais déduits ?")
@@ -369,9 +440,10 @@ def _construire():
                    "evt", "entree" if sens == "achat" else "constat", src="ind", ev=code, itv=itv, h=h, sens=sens)
     # --- 100 lecteurs d'une figure de bougies
     for code, nom, article, sens in FIGURES:
-        for itv, h in HORIZONS_FIG:
+        for k in range(len(HORIZONS_FIG)):
             for ctx in ("baisse", "hausse"):
                 s = sens if sens != "neutre" else ("achat" if ctx == "baisse" else "eviter")
+                itv, h = (HORIZONS_FIG_ACHAT if s == "achat" else HORIZONS_FIG)[k]
                 if s == "achat":
                     q = (f"Acheter une crypto quand la figure « {article} » apparaît après une {ctx} (bougies de {NOM_ITV[itv]}), "
                          f"puis revendre {duree(h, itv)} plus tard, rapporte-t-il une fois les frais déduits ?")
@@ -420,11 +492,14 @@ def _construire():
         _fiche(L, "lien", f"Veilleur du retard de {nom} sur Bitcoin",
                f"Quand {nom} a pris au moins 2 points de retard sur Bitcoin en 24 heures, rattrape-t-il Bitcoin dans les 24 heures qui suivent ?",
                "lien", "constat", quoi="retard", sym=sym, seuil=2, itv=240, b=6, h=6)
-    for a, b in PAIRES_COUSINES:
-        _fiche(L, "lien", f"Veilleur du lien {NOMS[a]} → {NOMS[b]}",
-               f"Quand {NOMS[a]} gagne au moins 1 % sur une bougie de 1 heure et que {NOMS[b]} n'a pas suivi (moins de 0,5 %), acheter "
-               f"{NOMS[b]} et revendre 6 heures plus tard rapporte-t-il une fois les frais déduits ?",
-               "lien", "entree", quoi="cousine", meneur=a, sym=b, seuil=1.0, suivi=0.5, itv=60, h=6)
+    # 13/12/2026 : les 28 liens « cousines » en bougies d'une heure laissent la place au classement entre les cryptos du
+    # bot (le lien le mieux documente entre cryptos : celles qui ont le plus monte continuent-elles ?).
+    for critere, jours, n, h in RANGS_32:
+        nom, lesquelles = CRITERES_RANG[critere]
+        _fiche(L, "lien", f"Veilleur du classement par {nom} sur {jours} jours, {n} premières, tenue {h} jours",
+               f"Acheter les {n} cryptos du bot {lesquelles} sur {jours} jours, puis revendre {h} jours plus tard, "
+               "rapporte-t-il une fois les frais déduits ?",
+               "rang", "entree", critere=critere, L=jours, N=n, h=h, cote="fort", univers="bot", itv=1440)
     # --- 100 regleurs de risque
     genres = [("sys", "un achat fait toutes les 8 heures"), ("creux", "un achat fait après une chute de 5 % en 24 heures"),
               ("cassure", "un achat fait sur un nouveau plus haut de 7 jours")]
@@ -539,11 +614,53 @@ def _construire():
                f"Quand {cond}, {FIN_METEO[(cible, sens)]} sur {'le jour suivant' if jours == 1 else f'les {jours} jours suivants'} ?",
                "meteo", "constat", regime=code, cible=cible, jours=jours, sens=sens)
     # --- 240 scenaristes
-    for scenarios, itv, horizons in ((SCENARIOS_1H, 60, HORIZONS_SCN_1H), (SCENARIOS_1J, 1440, HORIZONS_SCN_1J)):
-        for code, nom, apres, src, prm in scenarios:
+    # 13/12/2026 : 160 nouvelles questions a la place des scenaristes d'une heure (voir SCENARIOS_1J_NOUVEAUX)
+    itv = 1440
+    for code, nom, apres, src, prm in SCENARIOS_1J:                                    # 20 : les memes, tenues 28 jours
+        _fiche(L, "scenario", f"Scénariste de {nom}, suite à {duree(HORIZON_LONG_1J, itv)}", _q_achat(apres, "une crypto", itv, HORIZON_LONG_1J),
+               "evt", "entree", src=src, code=code, itv=itv, h=HORIZON_LONG_1J, sens="achat", **prm)
+    for code, nom, apres, src, prm in SCENARIOS_1J_NOUVEAUX:                           # 48
+        for h in HORIZONS_SCN_NOUVEAUX:
+            _fiche(L, "scenario", f"Scénariste de {nom}, suite à {duree(h, itv)}", _q_achat(apres, "une crypto", itv, h),
+                   "evt", "entree", src=src, code=code, itv=itv, h=h, sens="achat", **prm)
+    for code, nom, apres, prm in REGLES_LIMITE:                                        # 48
+        for d in DECOTES_LIMITE:
+            ou = "à la clôture" if d == 0 else f"{d} % sous la clôture"
+            for h in HORIZONS_LIMITE:
+                _fiche(L, "scenario", f"Scénariste de {nom}, achat par ordre limite {ou}, suite à {duree(h, itv)}",
+                       f"Après {apres}, poser un ordre d'achat limite {ou} (valable un jour), puis revendre {duree(h, itv)} après le signal, "
+                       "rapporte-t-il une fois les frais déduits, en ne comptant que les ordres servis ?",
+                       "evt", "entree", src="scn", code=code + "_limite", itv=itv, h=h, sens="achat", limite=d, **prm)
+    for k, h in ACCORDS:                                                               # 8
+        _fiche(L, "scenario", f"Scénariste de l'accord de {k} signaux de tendance sur 5, suite à {duree(h, itv)}",
+               f"Acheter une crypto quand au moins {k} de ces 5 signaux journaliers sont allumés (clôture au-dessus de celle d'il y a 28 jours, "
+               "au-dessus de la moyenne 50 jours, au-dessus de la moyenne 200 jours, moyenne 50 au-dessus de la moyenne 200, RSI 14 au-dessus de 50), "
+               f"puis revendre {duree(h, itv)} plus tard, rapporte-t-il une fois les frais déduits ?",
+               "evt", "entree", src="scn", code=f"accord_{k}", ev="accord", a=k, itv=itv, h=h, sens="achat")
+    for code, nom, quand, prm, cibles, horizons, sens in EXTERNES:                     # 24
+        for cible in cibles:
+            quoi = "Bitcoin" if cible == "btc" else "une crypto du bot"
             for h in horizons:
-                _fiche(L, "scenario", f"Scénariste de {nom}, suite à {duree(h, itv)}", _q_achat(apres, "une crypto", itv, h),
-                       "evt", "entree", src=src, code=code, itv=itv, h=h, sens="achat", **prm)
+                if sens == "achat":
+                    q = f"Quand {quand}, acheter {quoi} puis revendre {duree(h, itv)} plus tard rapporte-t-il une fois les frais déduits ?"
+                else:
+                    q = f"Quand {quand}, la période de {duree(h, itv)} qui suit est-elle pire que d'habitude pour {quoi} ?"
+                plus = {"sym": BTC} if cible == "btc" else {}
+                _fiche(L, "scenario", f"Scénariste de {nom}, {'Bitcoin' if cible == 'btc' else 'toutes les cryptos'}, suite à {duree(h, itv)}", q,
+                       "evt", "entree" if sens == "achat" else "constat", src="ext", code=code, itv=itv, h=h, sens=sens, **plus, **prm)
+    for jours, n in RANGS_LARGES:                                                      # 12
+        _fiche(L, "scenario", f"Scénariste du classement large : les {n} plus fortes sur {jours} jours",
+               f"Parmi les {UNIVERS_LARGE} cryptos les plus échangées chez Kraken ce jour-là (celles retirées de la cote depuis comprises), acheter les "
+               f"{n} plus fortes sur {jours} jours puis revendre 7 jours plus tard rapporte-t-il une fois les frais déduits ?",
+               "rang", "entree", critere="elan", L=jours, N=n, h=7, cote="fort", univers="large", itv=1440)
+        _fiche(L, "scenario", f"Scénariste du classement large : les {n} plus faibles sur {jours} jours",
+               f"Parmi les {UNIVERS_LARGE} cryptos les plus échangées chez Kraken ce jour-là (celles retirées de la cote depuis comprises), les "
+               f"{n} plus faibles sur {jours} jours font-elles pire que les autres pendant les 7 jours qui suivent ?",
+               "rang", "constat", critere="elan", L=jours, N=n, h=7, cote="faible", univers="large", itv=1440)
+    for code, nom, apres, src, prm in SCENARIOS_1J:                                    # 80 : inchanges
+        for h in HORIZONS_SCN_1J:
+            _fiche(L, "scenario", f"Scénariste de {nom}, suite à {duree(h, itv)}", _q_achat(apres, "une crypto", itv, h),
+                   "evt", "entree", src=src, code=code, itv=itv, h=h, sens="achat", **prm)
     # --- 40 bureau des reunions
     _fiche(L, "bureau", "Président de la réunion générale",
            "Au moins une proposition a-t-elle traversé toutes les objections de la dernière réunion générale ?", "bureau", "bureau", role="president_general")
@@ -580,12 +697,20 @@ def catalogue():
 
 # ------------------------------------------------------------------ marche : les bougies en memoire
 class Marche:
-    def __init__(self, series):
+    def __init__(self, series, large=None, externes=None):
         self.s = series                      # {(symbole, minutes): Serie}
         self.paires = [s for s, _ in PAIRES]
         self._c = {}
+        # 13/12/2026 : donnees hors des 32 cryptos, chargees seulement si un agent les demande.
+        self.charger_large = large           # fonction -> {crypto: Feuille} (univers large, bougies d'un jour)
+        self.charger_externes = externes     # fonction -> {"oi": [[jour, valeur]], "fin": [[heure, taux]]}
+        self._large = self._externes = None
+        # Ce qu'un agent a lu pendant sa mesure : {60, 240, 1440, "large", "ext", "journal"}. Le tour s'en sert pour
+        # ne recalculer un agent que si une de ses sources a change (voir agents_mille.tour).
+        self.vus = set()
 
     def serie(self, sym, itv):
+        self.vus.add(itv)
         S = self.s.get((sym, itv))
         return S if S is not None and len(S) >= 60 else None
 
@@ -597,19 +722,91 @@ class Marche:
             S._m.clear()
 
     def memo(self, cle, calcul):
+        """Un calcul partage entre agents, fait une fois. Les sources lues pendant ce calcul sont gardees avec lui :
+        l'agent qui le reprend tout fait les compte aussi parmi les siennes."""
         if cle not in self._c:
-            self._c[cle] = calcul()
-        return self._c[cle]
+            avant, self.vus = self.vus, set()
+            try:
+                valeur = calcul()
+            finally:
+                lues, self.vus = self.vus, avant | self.vus
+            self._c[cle] = (valeur, lues)
+        valeur, lues = self._c[cle]
+        self.vus |= lues
+        return valeur
 
     def periode(self, itv):
         def calcul():
+            self.vus.add(itv)
             ss = [S for (sym, i), S in self.s.items() if i == itv and len(S) >= 60]
             return (min(S.t[0] for S in ss), max(S.t[-1] for S in ss) + itv * 60) if ss else None
         return self.memo(("periode", itv), calcul)
 
+    def large(self):
+        """{crypto: Feuille} de l'univers large, ou {} s'il n'a pas ete pose."""
+        self.vus.add("large")
+        if self._large is None:
+            try:
+                self._large = (self.charger_large() if self.charger_large else None) or {}
+            except Exception:
+                self._large = {}
+        return self._large
+
+    def externes(self):
+        self.vus.add("ext")
+        if self._externes is None:
+            try:
+                self._externes = (self.charger_externes() if self.charger_externes else None) or {}
+            except Exception:
+                self._externes = {}
+        return self._externes
+
+    def jours_externes(self, ev, a, b):
+        """(jours ou la condition est vraie, premier jour connu) pour une donnee des contrats a terme. Un jour est
+        le debut de sa bougie journaliere ; la condition n'utilise que ce qui est connu a la cloture de ce jour."""
+        def calcul():
+            E = self.externes()
+            if ev == "oi_var":                 # variation en % des positions ouvertes sur b jours
+                x = {int(t): float(v) for t, v in E.get("oi") or [] if v}
+                jours = set()
+                for t, v in x.items():
+                    w = x.get(t - b * 86400)
+                    if w and w > 0:
+                        var = (v / w - 1.0) * 100.0
+                        if (var <= a) if a < 0 else (var > a if a == 0 else var >= a):
+                            jours.add(t)
+                return jours, (min(x) + b * 86400 if x else None)
+            if ev == "fin_moy":                # financement horaire moyen sur b jours, en % par heure
+                par_jour = {}
+                for t, v in E.get("fin") or []:
+                    j = int(t) // 86400 * 86400
+                    c = par_jour.setdefault(j, [0.0, 0])
+                    c[0] += float(v) * 100.0
+                    c[1] += 1
+                jours = set()
+                for j in par_jour:
+                    fen = [par_jour.get(j - k * 86400) for k in range(b)]
+                    if any(f is None or f[1] < 20 for f in fen):          # jour incomplet : pas de moyenne
+                        continue
+                    moy = sum(f[0] for f in fen) / sum(f[1] for f in fen)
+                    if (moy < 0) if a == 0 else (moy >= a):
+                        jours.add(j)
+                complets = sorted(j for j, f in par_jour.items() if f[1] >= 20)
+                return jours, (complets[0] + b * 86400 if complets else None)
+            raise KeyError(ev)
+        return self.memo(("externes", ev, a, b), calcul)
+
+    def rangs(self, univers, critere, L):
+        """{crypto: {jour: (rang, nombre de classees)}} pour un classement (voir K.classement)."""
+        def calcul():
+            if univers == "large":
+                return K.classement(list(self.large().values()), critere, L, univers=UNIVERS_LARGE, minimum=20)
+            feuilles = [S for S in (self.serie(sym, 1440) for sym in self.paires) if S]
+            return K.classement(feuilles, critere, L, minimum=10)
+        return self.memo(("rangs", univers, critere, L), calcul)
+
     def index(self, sym, itv):
-        S = self.serie(sym, itv)
-        return self.memo(("index", sym, itv), lambda: {t: i for i, t in enumerate(S.t)} if S else {})
+        return self.memo(("index", sym, itv), lambda: (lambda S: {t: i for i, t in enumerate(S.t)} if S else {})(self.serie(sym, itv)))
 
     def instants(self, ev, itv, a=None):
         """Instants (debut de bougie) d'un evenement qui concerne tout le marche."""
@@ -775,6 +972,9 @@ def _indices(S, p, M):
             ecart.append(None if j is None or vs[i] is None or vb[j] is None else vs[i] - vb[j])
         fort = [e is not None and (e <= a if a < 0 else e >= a) for e in ecart]
         return [i for i in range(1, len(fort)) if fort[i] and not fort[i - 1]]
+    if src == "ext":
+        jours, _ = M.jours_externes(p["ev"], p["a"], p["b"])
+        return [i for i, t in enumerate(S.t) if t in jours]
     raise KeyError(src)
 
 
@@ -782,22 +982,83 @@ def _mes_evt(ag, M, retard, hasard):
     p = ag["p"]
     itv, h = p["itv"], p["h"]
     cas, tem = [], []
+    limite, tentes = p.get("limite"), 0
+    debut = None
+    if p["src"] == "ext":                                # la mesure ne commence qu'avec la donnee externe
+        _, debut = M.jours_externes(p["ev"], p["a"], p["b"])
+        if debut is None:
+            m = _vide("données des contrats à terme pas encore relevées")
+            m["itv"] = itv
+            return m
     for sym in ([p["sym"]] if p.get("sym") else M.paires):
         S = M.serie(sym, itv)
         if not S:
             continue
         idx = _indices(S, p, M)
         if hasard is not None:
-            possibles = range(30, max(31, len(S) - h - 1))
+            possibles = [i for i in range(30, max(31, len(S) - h - 1)) if debut is None or S.t[i] >= debut]
             idx = sorted(hasard.sample(possibles, min(len(idx), len(possibles))))
-        cas += K.cas_apres(S, idx, h, retard)
-        tem += K.cas_temoins(S, h)
+        if limite is None:
+            cas += K.cas_apres(S, idx, h, retard)
+        else:
+            servis, n = K.cas_limite(S, idx, h, limite, retard)
+            cas += servis
+            tentes += n
+        tem += K.cas_temoins(S, h) if debut is None else [x for x in K.cas_temoins(S, h) if x[0] >= debut]
     per = M.periode(itv)
     if per is None:
         return _vide("bougies indisponibles")
+    if debut is not None:
+        per = (max(per[0], debut), per[1])
     bloc = max(86400, h * itv * 60)
     commun = {"horizon_s": h * itv * 60, "retardable": True, "hasard": True, "itv": itv}
+    if limite is not None:
+        commun["detail"] = f"{len(cas)} ordres servis sur {tentes} posés" if tentes else None
+        return _mesure(cas, bloc, per, fk=K.FRAIS_K_ACHAT_LIMITE, fp=K.FRAIS_PAPIER, reserve=tem, **commun)
     if p["sens"] == "achat":
+        return _mesure(cas, bloc, per, fk=K.FRAIS_K_MARCHE, fp=K.FRAIS_PAPIER, reserve=tem, **commun)
+    return _mesure([(t, -x, s) for t, x, s in cas], bloc, per, temoins=[(t, -x, s) for t, x, s in tem], **commun)
+
+
+def _mes_rang(ag, M, retard, hasard):
+    """Classement entre cryptos : achat des N premieres (ou constat sur les N dernieres), une position a la fois par
+    crypto, comme pour les autres regles d'achat. `reserve` : les memes achats faits sur n'importe quelle crypto
+    classee ce jour-la, a n'importe quel rang."""
+    p = ag["p"]
+    h, n_top, large = p["h"], p["N"], p["univers"] == "large"
+    if large:
+        feuilles = M.large()
+        if not feuilles:
+            m = _vide("univers large pas encore posé")
+            m["itv"] = 1440
+            return m
+    else:
+        feuilles = {sym: S for sym, S in ((sym, M.serie(sym, 1440)) for sym in M.paires) if S}
+    rangs = M.rangs(p["univers"], p["critere"], p["L"])
+    cas, tem, debut, fin = [], [], None, None
+    for sym in ([p["sym"]] if p.get("sym") else sorted(rangs)):
+        F, r = feuilles.get(sym), rangs.get(sym)
+        if not F or not r:
+            continue
+        classes = [i for i, t in enumerate(F.t) if t in r]
+        if p["cote"] == "fort":
+            idx = [i for i in classes if r[F.t[i]][0] <= n_top]
+        else:
+            idx = [i for i in classes if r[F.t[i]][0] > r[F.t[i]][1] - n_top]
+        if hasard is not None:
+            idx = sorted(hasard.sample(classes, min(len(idx), len(classes))))
+        cas += K.cas_apres(F, idx, h, retard, pas=86400)
+        tem += K.cas_apres(F, classes, h, 0, pas=86400)
+        if classes:
+            debut = F.t[classes[0]] if debut is None else min(debut, F.t[classes[0]])
+            fin = F.t[-1] if fin is None else max(fin, F.t[-1])
+    if debut is None:
+        m = _vide("classement impossible : trop peu de cryptos avec assez de jours")
+        m["itv"] = 1440
+        return m
+    per, bloc = (debut, fin + 86400), max(86400, h * 86400)
+    commun = {"horizon_s": h * 86400, "retardable": True, "hasard": True, "itv": 1440}
+    if p["cote"] == "fort":
         return _mesure(cas, bloc, per, fk=K.FRAIS_K_MARCHE, fp=K.FRAIS_PAPIER, reserve=tem, **commun)
     return _mesure([(t, -x, s) for t, x, s in cas], bloc, per, temoins=[(t, -x, s) for t, x, s in tem], **commun)
 
@@ -1357,9 +1618,12 @@ def mesurer(ag, M, J=None, retard=0, hasard=None):
         return _mes_horloge(ag, M)
     if genre == "lien":
         return _mes_lien(ag, M, retard, hasard)
+    if genre == "rang":
+        return _mes_rang(ag, M, retard, hasard)
     if genre == "risque":
         return _mes_risque(ag, M)
     if genre == "bot":
+        M.vus.add("journal")
         return _mes_bot(ag, M, J)
     if genre == "meteo":
         return _mes_meteo(ag, M)

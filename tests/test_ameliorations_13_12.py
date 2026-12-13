@@ -195,8 +195,10 @@ def test_catalogue_1000_metiers_avec_la_strategie_hebdomadaire():
     c = MT.catalogue()
     assert len(c) == len({a["intitule"] for a in c}) == len({a["question"] for a in c}) == len({a["code"] for a in c}) == 1000
     hebdo = [a for a in c if a["type"] == "evt" and a["p"].get("ev") == "en_hausse"]
-    assert len(hebdo) == 36 and sum(1 for a in hebdo if a["p"].get("sym")) == len(MT.PAIRES) == 32
-    assert all(a["p"]["b"] == 28 and a["p"]["itv"] == 1440 for a in hebdo)
+    # 13/12 (soir) : la meme hausse sert aussi a de nouveaux metiers (tenues plus longues, achat par ordre limite)
+    assert len(hebdo) >= 36 and sum(1 for a in hebdo if a["p"].get("sym")) == len(MT.PAIRES) == 32
+    assert all(a["p"]["itv"] == 1440 for a in hebdo) and all(a["p"]["b"] == 28 for a in hebdo if a["p"].get("sym"))
+    assert sum(1 for a in hebdo if a["p"].get("limite") is not None) >= 6
     assert {a["p"]["h"] for a in hebdo if a["p"].get("sym")} == {7}
     assert "hausse_hebdo" in MT.STRATEGIES and len(MT.STRATEGIES) == 20
     # les numeros connus ne bougent pas
@@ -423,3 +425,48 @@ def test_installateur_ne_lit_pas_les_reglages_et_ne_touche_pas_au_trading():
     code = open(os.path.join(RACINE, "installer_ameliorations_13_12.py"), encoding="utf-8").read()
     for interdit in ("dotenv", "open(env", "_lire(env", "paper_trading.json", "HAUSSE_HEBDO", "meta_tuning", "journee"):
         assert interdit not in code
+
+
+# ------------------------------------------------------------------ etape 6 : donnees des agents (13/12 au soir)
+def test_etape_des_donnees_pose_releve_regle_et_relance(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(INST, "RACINE", str(tmp_path))
+    monkeypatch.setattr(INST, "GARDE", str(tmp_path / "sauvegardes_13_12"))
+    monkeypatch.setattr(INST, "FICHE", str(tmp_path / "sauvegardes_13_12" / "fiche.json"))
+    assert INST.etape_donnees() == (False, "agents_mille_donnees.py absent (l'etape 1 n'a pas abouti) ; rien n'a ete change")
+    (tmp_path / "agents_mille_donnees.py").write_text("# faux\n")
+    faits, actif, codes = [], {"oui": True}, {"poser": 0, "releve": 0}
+
+    def sudo(*cmd, delai=120):
+        faits.append(" ".join(cmd))
+        actif["oui"] = cmd[1] == "start"
+        return True
+    monkeypatch.setattr(INST, "_sudo", sudo)
+    monkeypatch.setattr(INST, "_actif", lambda service: actif["oui"])
+    monkeypatch.setattr(INST, "_attendre_actif", lambda service, secondes=20: actif["oui"])
+    monkeypatch.setattr(INST, "_lancer", lambda args, delai, prefixe="  ": (faits.append(" ".join(args)), codes[args[1]])[1])
+    ok, texte = INST.etape_donnees()
+    assert ok and "univers large pose" in texte and "premier releve fait" in texte and "message Telegram des carnets active" in texte
+    assert faits == ["systemctl stop agents_mille.service", "agents_mille_donnees.py poser", "agents_mille_donnees.py releve",
+                     "systemctl start agents_mille.service"]                               # service arrete pendant la pose, puis relance
+    reglages = tmp_path / "agents_mille_etat" / "reglages.env"
+    assert reglages.read_text() == "AGENTS_TELEGRAM_CARNETS=1\n" and INST._fiche()["message_carnets_pose"] is True
+    # un choix deja ecrit n'est jamais change, les autres lignes sont gardees
+    reglages.write_text("AGENTS_TOUR_MIN=60\nAGENTS_TELEGRAM_CARNETS=0\n")
+    assert INST.regler_message_carnets() == "deja" and reglages.read_text() == "AGENTS_TOUR_MIN=60\nAGENTS_TELEGRAM_CARNETS=0\n"
+    reglages.write_text("AGENTS_TOUR_MIN=60\n")
+    assert INST.regler_message_carnets() == "ajoute" and reglages.read_text() == "AGENTS_TOUR_MIN=60\nAGENTS_TELEGRAM_CARNETS=1\n"
+    # archive muette : dit, sans bloquer la relance du service
+    del faits[:]
+    codes["poser"] = 1
+    ok, texte = INST.etape_donnees()
+    assert not ok and "NON pose" in texte and faits[-1] == "systemctl start agents_mille.service"
+    # annuler retire le reglage ajoute et garde les autres lignes
+    capsys.readouterr()
+    assert INST.annuler() == 0
+    assert reglages.read_text() == "AGENTS_TOUR_MIN=60\n" and "reglage retire" in capsys.readouterr().out
+    # sudo refuse : rien n'est lance
+    del faits[:]
+    actif["oui"] = True
+    monkeypatch.setattr(INST, "_sudo", lambda *cmd, delai=120: False)
+    assert INST.etape_donnees() == (False, "le service des agents n'a pas pu etre arrete (sudo) ; rien n'a ete change") and faits == []
+    assert "agents_mille_donnees.py" in INST_AG.FICHIERS
