@@ -197,6 +197,7 @@ def ouvrir_shadow(position):
             "raison": position.get("signal_raison", ""),
         })
         _sauver(d)
+        _reconcilier_sans_bruit()                       # 13/12/2026 : solde les positions que le bot n'a plus
         ecart = (ask - float(position.get("prix_entree") or ask)) / ask * 100
         print(f"  [KRAKEN-VIRTUEL] ACHAT {sym} @ {ask:.4f} (bot {position.get('prix_entree', 0):.4f}, {ecart:+.2f}%) | frais {pct:.2f}% = {frais:.2f}EUR | glissement {glis:.3f}% | palier vol30j ${vol:,.0f}")
         return True
@@ -247,6 +248,117 @@ def fermer_shadow(position, raison):
         return False
 
 
+# ---------------------------------------------------------------- reconciliation (13/12/2026)
+# Une position peut rester ici alors que le bot ne l'a plus : fermeture a la main par le chat (qui n'appelle pas
+# fermer_shadow), prix Kraken indisponible au moment de la vente, remise a zero du portefeuille du bot. Elle bloquait
+# alors des liquidites virtuelles pour toujours. reconcilier() la solde : au prix de sortie du bot transpose sur Kraken
+# quand le trade ferme est retrouve dans paper_trading.json, sinon au prix Kraken du moment. Aucun ordre reel.
+FICHIER_BOT = os.path.join(DOSSIER, "paper_trading.json")
+AGE_MIN_ORPHELINE_MIN = 60     # une position plus jeune n'est jamais jugee oubliee (le bot n'a peut-etre pas encore ecrit)
+
+
+def _quand(texte):
+    for fmt, n in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16)):
+        try:
+            return datetime.strptime(str(texte)[:n], fmt)
+        except Exception:
+            continue
+    return None
+
+
+def _portefeuille_bot():
+    try:
+        with open(FICHIER_BOT) as f:
+            pf = json.load(f)
+        return pf if isinstance(pf, dict) and isinstance(pf.get("positions"), list) else None
+    except Exception:
+        return None
+
+
+def orphelines(d=None, pf=None, maintenant=None):
+    """Positions de ce portefeuille virtuel que le bot n'a plus (aucune position du bot sur la meme crypto), ouvertes
+    depuis plus de AGE_MIN_ORPHELINE_MIN minutes. None si le portefeuille du bot est illisible : on ne conclut rien."""
+    d = d if d is not None else _charger()
+    pf = pf if pf is not None else _portefeuille_bot()
+    if pf is None:
+        return None
+    maintenant = maintenant or datetime.now()
+    chez_le_bot = {p.get("symbole") for p in pf["positions"] if isinstance(p, dict)}
+    out = []
+    for p in d.get("positions", []):
+        ouverte = _quand(p.get("date_ouverture")) or _quand(str(p.get("id", "")).split("|")[0])
+        if p.get("symbole") in chez_le_bot or ouverte is None:
+            continue
+        if maintenant - ouverte >= timedelta(minutes=AGE_MIN_ORPHELINE_MIN):
+            out.append(p)
+    return out
+
+
+def _sortie_du_bot(p, pf):
+    """Le trade ferme du bot qui correspond a cette position (meme crypto, meme ouverture), ou None."""
+    trouves = [t for t in (pf.get("trades_fermes") or []) if isinstance(t, dict) and t.get("symbole") == p.get("symbole")
+               and str(t.get("date_ouverture", ""))[:16] == str(p.get("date_ouverture", ""))[:16]
+               and not str(t.get("source", "")).endswith("_PARTIAL")]
+    return trouves[-1] if trouves else None
+
+
+def reconcilier(dire=print, maintenant=None, prix=None):
+    """Solde les positions oubliees. Rend le nombre de positions soldees (0 si rien a faire ou bot illisible).
+    `prix` : fonction symbole -> (bid, ask) pour les essais ; par defaut le prix public de Kraken."""
+    d = _charger()
+    pf = _portefeuille_bot()
+    liste = orphelines(d, pf, maintenant)
+    if not liste:
+        return 0
+    faites = 0
+    for p in liste:
+        sym = p.get("symbole", "")
+        pct, _vol = frais_pct(d, maker=False)
+        t = _sortie_du_bot(p, pf)
+        try:
+            prix_bot_entree, prix_bot_sortie = float(p.get("prix_bot") or 0), float((t or {}).get("prix_sortie") or 0)
+        except Exception:
+            prix_bot_entree = prix_bot_sortie = 0.0
+        if t and prix_bot_entree > 0 and prix_bot_sortie > 0:
+            sortie = p["prix_entree"] * prix_bot_sortie / prix_bot_entree
+            quand = str(t.get("date_fermeture") or "")[:16] or datetime.now().strftime("%Y-%m-%d %H:%M")
+            raison = "RECONCILIATION (sortie du bot du %s : %s)" % (quand, str(t.get("raison") or t.get("raison_fermeture") or "?")[:40])
+        else:
+            tk = (prix or ticker)(sym)
+            if not tk:
+                dire(f"  [KRAKEN-VIRTUEL] {sym}: position oubliee, prix Kraken indisponible -> laissee pour la prochaine fois")
+                continue
+            sortie = tk[0]
+            if prix is None:
+                sortie = sortie * (1 - glissement_pct(sym, p["quantite"] * sortie, "bid") / 100)
+            quand = (maintenant or datetime.now()).strftime("%Y-%m-%d %H:%M")
+            raison = "RECONCILIATION (position que le bot n'a plus, soldee au prix Kraken du moment)"
+        brut = p["quantite"] * sortie
+        frais = brut * pct / 100
+        net = brut - frais
+        gain = net - p["montant_eur"]
+        var = (sortie - p["prix_entree"]) / p["prix_entree"] * 100
+        d["positions"] = [x for x in d["positions"] if x is not p]
+        d["liquidites"] += net
+        d["total_frais"] += frais
+        d["trades_fermes"].append({**p, "prix_sortie": sortie, "raison": raison, "frais_sortie": frais,
+                                   "frais_pct_sortie": pct, "maker_sortie": False, "variation_pct": round(var, 3),
+                                   "gain_eur": round(gain, 2), "date_fermeture": quand, "reconciliation": True})
+        faites += 1
+        dire(f"  [KRAKEN-VIRTUEL] {sym}: position oubliee (ouverte le {p.get('date_ouverture', '?')}) soldee @ {sortie:.4f} | var {var:+.2f}% | net {gain:+.2f}EUR | {raison[16:-1]}")
+    if faites:
+        _sauver(d)
+    return faites
+
+
+def _reconcilier_sans_bruit():
+    """Appele apres chaque achat rejoue : ne leve jamais, ne dit rien quand il n'y a rien a solder."""
+    try:
+        reconcilier()
+    except Exception as e:
+        print(f"  [KRAKEN-VIRTUEL] reconciliation impossible: {e}")
+
+
 # ---------------------------------------------------------------- bilan
 
 def bilan(texte=True):
@@ -276,4 +388,18 @@ def bilan(texte=True):
 
 
 if __name__ == "__main__":
-    print(bilan())
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "orphelines":
+        _o = orphelines()
+        if _o is None:
+            print("paper_trading.json illisible : rien a dire.")
+        else:
+            print(f"{len(_o)} position(s) que le bot n'a plus.")
+            for _p in _o:
+                print(f"  {_p.get('symbole')} ouverte le {_p.get('date_ouverture', '?')} pour {_p.get('montant_eur', 0):.2f} EUR")
+    elif len(sys.argv) > 1 and sys.argv[1] == "reconcilier":
+        _n = reconcilier()
+        print(f"RECONCILIATION : {_n} position(s) soldee(s).")
+        print(bilan())
+    else:
+        print(bilan())

@@ -425,6 +425,9 @@ def ev_scenario(S, nom, a=None, b=None):
     if nom == "hausse":
         v = S.ind("var", b)
         return [i for i in range(1, n) if v[i] is not None and v[i] >= a and not (v[i - 1] is not None and v[i - 1] >= a)]
+    if nom == "en_hausse":        # etat, pas franchissement : cloture au-dessus de celle d'il y a b bougies (+ a %).
+        v = S.ind("var", b)       # cas_apres ne garde qu'un achat a la fois par crypto : un essai par duree de tenue
+        return [i for i in range(n) if v[i] is not None and v[i] > a]
     if nom in ("chute_atr", "hausse_atr"):   # mouvement d'au moins a fois l'ATR 14 sur b bougies
         v, at = S.ind("var", b), S.ind("atr", 14)
         sens = -1.0 if nom == "chute_atr" else 1.0

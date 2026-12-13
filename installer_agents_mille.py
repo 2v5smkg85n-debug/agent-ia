@@ -5,8 +5,8 @@ et, depuis le 9/12/2026, les 70 veilleurs (agents n° 1001 a 1070) qui tournent 
 
 Ce que fait ce script, et rien d'autre :
   1. controle le dossier du bot (paper_trading.py et source_kraken.py presents, Python assez recent) ;
-  2. telecharge les cinq fichiers du module (agents_mille.py, agents_mille_calculs.py, agents_mille_metiers.py,
-     agents_veille.py, agents_veille_metiers.py) depuis GitHub, a la version exacte donnee en argument, dans un
+  2. telecharge les six fichiers du module (agents_mille.py, agents_mille_calculs.py, agents_mille_metiers.py,
+     agents_veille.py, agents_veille_metiers.py, agents_mille_archive.py) depuis GitHub, a la version exacte donnee en argument, dans un
      dossier d'essai ;
   3. verifie qu'ils se compilent, que le catalogue compte bien 1000 metiers differents et qu'il y a bien
      70 veilleurs differents ;
@@ -36,7 +36,7 @@ import urllib.request
 RACINE = os.environ.get("CIBLE") or os.path.dirname(os.path.abspath(__file__))
 DEPOT = "https://raw.githubusercontent.com/2v5smkg85n-debug/agent-ia"
 FICHIERS = ["agents_mille.py", "agents_mille_calculs.py", "agents_mille_metiers.py",
-            "agents_veille.py", "agents_veille_metiers.py"]
+            "agents_veille.py", "agents_veille_metiers.py", "agents_mille_archive.py"]
 REQUIS = ["paper_trading.py", "source_kraken.py"]
 ETAT = os.path.join(RACINE, "agents_mille_etat")
 POSE = os.path.join(ETAT, "installation")
@@ -68,7 +68,7 @@ def unite():
         "Nice=19",
         "IOSchedulingClass=idle",
         "CPUQuota=30%",
-        "MemoryMax=500M",
+        "MemoryMax=1500M",                      # 13/12/2026 : historique long (un tour mesure a 0,4 Go, 500M avant)
         "Restart=always",
         "RestartSec=120",
         "",

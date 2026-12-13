@@ -183,7 +183,9 @@ SCENARIOS_1J = [
     ("semaine_chute_20", "la semaine à −20 %", "une baisse d'au moins 20 % en 7 jours", "scn", {"ev": "chute", "a": 20, "b": 7}),
     ("semaine_hausse_20", "la semaine à +20 %", "une hausse d'au moins 20 % en 7 jours", "scn", {"ev": "hausse", "a": 20, "b": 7}),
     ("mois_chute_35", "le mois à −35 %", "une baisse d'au moins 35 % en 30 jours", "scn", {"ev": "chute", "a": 35, "b": 30}),
-    ("mois_hausse_50", "le mois à +50 %", "une hausse d'au moins 50 % en 30 jours", "scn", {"ev": "hausse", "a": 50, "b": 30}),
+    # 13/12/2026 : la regle « hausse_hebdo » du bot, toutes cryptos reunies, prend la place du « mois a +50 % »
+    # (sa version extreme, trop rare pour etre jugee).
+    ("hausse_28j", "la hausse sur 28 jours", "une clôture journalière au-dessus de celle d'il y a 28 jours (la règle « hausse_hebdo » du bot, sans son stop)", "scn", {"ev": "en_hausse", "a": 0, "b": 28}),
     ("retour_sur_ma50", "le retour au-dessus de la moyenne 50 jours", "une clôture repassée au-dessus de la moyenne 50 jours", "scn", {"ev": "prix_sur_moyenne", "a": 50}),
     ("passage_sous_ma50", "le passage sous la moyenne 50 jours", "une clôture passée sous la moyenne 50 jours", "scn", {"ev": "prix_sous_moyenne", "a": 50}),
     ("rsi_jour_30", "le RSI journalier sous 30", "un RSI 14 journalier passé sous 30", "scn", {"ev": "rsi_sous", "a": 30}),
@@ -215,9 +217,11 @@ COUCHES = ["volatilite", "tradingview", "trader_pro", "sous_agents", "social_gat
            "liquidite_plancher", "flash", "circuit_breaker", "max_positions", "blacklist", "registre", "revolut_x",
            "casier", "porte", "protection_capital", "stagger", "montant_min", "anti_gap"]
 STRATEGIES = ["ia_autonome", "rsi_oversold", "pattern_reversal", "volume_spike", "bollinger_bounce", "divergence_rsi",
-              "macd_cross", "vwap_bounce", "momentum", "breakout", "sma_trend", "technique", "donchian_breakout",
+              "macd_cross", "vwap_bounce", "momentum", "breakout", "hausse_hebdo", "technique", "donchian_breakout",
               "tsmom", "essai_bougies", "scanner_etoile", "consensus_reversion", "backtest-gagnant",
               "ouverture_ia_chat", "manuel"]
+# 13/12/2026 : « hausse_hebdo » (la strategie qui ouvre depuis le 10/12) prend la place de « sma_trend », interdite
+# d'ouverture par la liste noire de paper_trading.py : son controleur ne pouvait plus recevoir de nouveau trade.
 # (code, nom, debuts possibles de la raison de fermeture ecrite par paper_trading.py)
 SORTIES = [
     ("sl_exec", "stop exécuté", ("SL-EXEC", "STOP-LOSS", "STOP-FIXE")),
@@ -341,9 +345,12 @@ def _construire():
         _fiche(L, "crypto", f"Spécialiste de l'élan de {nom}",
                f"Acheter {nom} après une hausse d'au moins 2 fois son écart habituel en 24 heures, puis revendre 24 heures plus tard, rapporte-t-il une fois les frais déduits ?",
                "evt", "entree", sym=sym, src="scn", ev="hausse_atr", a=2, b=6, itv=240, h=6, sens="achat")
-        _fiche(L, "crypto", f"Spécialiste de la cassure de {nom}",
-               f"Acheter {nom} après un nouveau plus haut de 7 jours, puis revendre 2 jours plus tard, rapporte-t-il une fois les frais déduits ?",
-               "evt", "entree", sym=sym, src="scn", ev="plus_haut", a=7, itv=1440, h=2, sens="achat")
+        # 13/12/2026 : la regle « hausse_hebdo » du bot, crypto par crypto, a la place de la cassure de 7 jours
+        # (que les scenaristes des plus hauts testent deja sur toutes les cryptos).
+        _fiche(L, "crypto", f"Spécialiste de la hausse hebdomadaire de {nom}",
+               f"Acheter {nom} quand sa clôture journalière est au-dessus de celle d'il y a 28 jours, puis revendre 7 jours plus tard "
+               "(la règle « hausse_hebdo » du bot, sans son stop), rapporte-t-il une fois les frais déduits ?",
+               "evt", "entree", sym=sym, src="scn", ev="en_hausse", a=0, b=28, itv=1440, h=7, sens="achat")
         _fiche(L, "crypto", f"Spécialiste du volume de {nom}",
                f"Acheter {nom} après une heure au volume au moins 2 fois plus fort que d'habitude, puis revendre 6 heures plus tard, rapporte-t-il une fois les frais déduits ?",
                "evt", "entree", sym=sym, src="scn", ev="volume_fort", a=2, itv=60, h=6, sens="achat")
@@ -581,6 +588,13 @@ class Marche:
     def serie(self, sym, itv):
         S = self.s.get((sym, itv))
         return S if S is not None and len(S) >= 60 else None
+
+    def oublier(self):
+        """Vide les calculs intermediaires (ils se refont a la demande). Appele entre deux familles d'agents pour que
+        la memoire reste petite avec des annees de bougies : aucun resultat n'en depend."""
+        self._c.clear()
+        for S in self.s.values():
+            S._m.clear()
 
     def memo(self, cle, calcul):
         if cle not in self._c:

@@ -74,7 +74,10 @@ PAR_FAMILLE_MAX, PAR_JOUR_MAX = 3, 5
 JUMEAUX = 30
 
 # Bougies gardees sur disque par crypto (Kraken n'en rend que 720 par demande : le cache allonge l'historique)
-MAX_BOUGIES = {60: 2160, 240: 2160, 1440: 1000}
+# 13/12/2026 : l'historique long de l'archive Kraken (agents_mille_archive.py) est garde : un an en 1 heure, huit ans
+# en 4 heures et en 1 jour. Mesure avant de choisir : deux ans en 1 heure doublent le temps d'un tour sans rien changer
+# aux bougies de 4 heures et de 1 jour, qui portent deja les huit ans.
+MAX_BOUGIES = {60: 8760, 240: 17600, 1440: 3000}
 AGE_MAX_S = {60: 50 * 60, 240: 3.5 * 3600, 1440: 20 * 3600}
 PANNES_MAX = 3
 
@@ -385,6 +388,14 @@ def _fmt_effet(s):
     return f"{e:+.2f} % par cas"
 
 
+def _oublier(M):
+    """Entre deux familles : rend la memoire des calculs intermediaires (13/12/2026, historique long)."""
+    try:
+        M.oublier()
+    except Exception:
+        pass
+
+
 def tour(M=None, J=None, dire=None, maintenant=None):
     """Un passage de calcul : chaque agent mesure, le garde-fou tranche, les 1000 verdicts sont ecrits."""
     t0 = time.time()
@@ -393,10 +404,14 @@ def tour(M=None, J=None, dire=None, maintenant=None):
         M = charger_marche()
     if J is None:
         J = MT.Journal.charger(RACINE)
-    stats, erreurs = {}, {}
+    stats, erreurs, famille = {}, {}, None
     for ag in MT.catalogue():
         if ag["type"] == "bureau":
             continue
+        if ag["famille"] != famille:
+            if famille is not None:
+                _oublier(M)
+            famille = ag["famille"]
         try:
             s = juger(MT.mesurer(ag, M, J))
         except Exception as e:
@@ -584,6 +599,7 @@ def reunion_familles(M=None, J=None, dire=None, maintenant=None):
     pv = {"t": now, "date": _date(now), "tour": etat["t"], "familles": {}}
     for f in MT.FAMILLES_REUNIES:
         props = []
+        _oublier(M)
         for code, v in etat["verdicts"].items():
             ag = par_code.get(code)
             if not ag or ag["famille"] != f or v["verdict"] != OUI:
@@ -655,7 +671,7 @@ def _jours_de_oui(code):
 
 def auditer(ag, m, v, etat, M, J):
     """Les controles des auditeurs de la chance en reunion generale. Rend [(controle, decision, chiffre)] ;
-    decision : 'tient', 'tombe', 'attend' ou 'sans objet'."""
+    decision : 'tient', 'tombe', 'attend', 'prudence' (exigence renforcee, non bloquante) ou 'sans objet'."""
     out = []
     bloc = m["bloc_s"]
     nets = _centre(m)
@@ -668,7 +684,9 @@ def auditer(ag, m, v, etat, M, J):
         out.append(("permutations", "tient" if p <= 0.05 else "tombe", f"{100 * p:.1f} % des tirages au sort font aussi bien"))
     seuil = etat["audit"].get("p_seuil_bonferroni")
     solide = seuil is not None and v.get("p_dec") is not None and v["p_dec"] <= seuil
-    out.append(("bonferroni", "tient" if solide else "attend",
+    # Ne pas passer la correction la plus severe ne bloque pas : cela porte seulement la persistance exigee a
+    # JOURS_PERSISTANCE_LIMITE jours (decision « prudence »), et c'est l'auditeur de la persistance qui tranche.
+    out.append(("bonferroni", "tient" if solide else "prudence",
                 "passe la correction la plus sévère" if solide else f"ne la passe pas : {JOURS_PERSISTANCE_LIMITE} jours de confirmation exigés au lieu de {JOURS_PERSISTANCE}"))
     besoin = JOURS_PERSISTANCE if solide else JOURS_PERSISTANCE_LIMITE
     vus = _jours_de_oui(ag["code"])
@@ -831,7 +849,7 @@ def verdicts_bureau(etat, pv, generale):
 
     def par_controle(ag, lignes, attente=False):
         vus = [x for x in lignes if x[0][0] == ag["p"]["controle"] and x[0][1] != "sans objet"]
-        tombes = [x for x in vus if x[0][1] in ("tombe", "attend")]
+        tombes = [x for x in vus if x[0][1] in ("tombe", "attend", "prudence")]
         if not vus:
             pose(ag, PAS_ASSEZ, "aucune proposition à examiner pour ce contrôle")
         elif tombes:

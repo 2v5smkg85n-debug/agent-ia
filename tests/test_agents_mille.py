@@ -467,7 +467,12 @@ def test_les_auditeurs_de_la_chance_retiennent_ou_font_tomber(etat):
     assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), v, audit, None, None))["persistance"] == "tient"
     # sans la correction la plus severe : un jour de confirmation de plus est exige
     lignes = _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 0.01}, audit, None, None))
-    assert lignes["bonferroni"] == "attend" and lignes["persistance"] == "attend"
+    assert lignes["bonferroni"] == "prudence" and lignes["persistance"] == "attend"
+    # ... et au troisieme jour la proposition sort de l'attente (elle y restait pour toujours avant le 13/12)
+    A._ajouter(A._chemin("historique.jsonl"), {"jour": "2026-12-06", "oui": [ag["code"]]})
+    lignes = _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 0.01}, audit, None, None))
+    assert lignes["bonferroni"] == "prudence" and lignes["persistance"] == "tient"
+    assert "attend" not in lignes.values() and "tombe" not in lignes.values()
     # bougies perimees : on attend
     vieux = {"audit": {"p_seuil_bonferroni": 1e-4, "fraicheur": {"60": 3, "240": 32, "1440": 32}}}
     assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), v, vieux, None, None))["fraicheur"] == "attend"
