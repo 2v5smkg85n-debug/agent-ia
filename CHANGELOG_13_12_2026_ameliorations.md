@@ -77,6 +77,15 @@ Sur le VPS, le service des agents est limité à 30 % d'un cœur : le tour, qui 
 
 Le nombre de « pas assez de preuves » passe ici de 334 (ton relevé du 13/12) à 172. Les « oui » ne sont pas plus nombreux : davantage d'historique sert surtout à trancher, et la plupart des règles tranchées le sont en « non ».
 
+## Correctif du soir : la vraie sortie du bot
+
+Après la pose sur le VPS (5 étapes sur 5), cinq positions d'octobre ont été soldées « au prix Kraken du moment », avec des pertes de 36 à 63 %. C'était un défaut de la remise en ordre : elle cherchait la sortie du bot dans `paper_trading.json` seulement, alors que les trades d'avant le nouveau départ du 10/12 sont rangés dans `trades_archive.json`.
+
+- `kraken_paper.py` cherche maintenant la sortie du bot dans le portefeuille puis dans l'archive. Une position simplement rangée lors d'un nouveau départ (sortie notée au prix d'entrée) ne compte pas comme une vraie sortie.
+- Nouvelle commande `python3 kraken_paper.py recalculer` : chaque position soldée au prix du moment est recomptée à la vraie sortie du bot quand elle est retrouvée, et les liquidités sont corrigées de la différence. Si la sortie n'est pas retrouvée, rien ne bouge.
+- L'installateur, relancé avec `ETAPES=3`, met à jour le bloc déjà posé et lance ce recalcul (bot arrêté quelques secondes).
+- Suite de tests : 586 passés.
+
 ## Inventaire de l'apprentissage
 
 Lecture seule, rien n'a été rebranché. Trois alertes des veilleurs signalaient des fichiers d'apprentissage qui ne bougent plus.

@@ -203,13 +203,25 @@ def etape_historique():
 def corriger_kraken_paper(ancien, nouveau):
     """Le texte de kraken_paper.py avec la reconciliation, a partir du fichier du serveur et de celui du depot.
     Rend (texte, etat) ; etat : 'deja', 'pose' ou le message d'arret."""
-    if "def reconcilier(" in ancien and "_reconcilier_sans_bruit()" in ancien:
-        return ancien, "deja"
     try:
         bloc = nouveau[nouveau.index(MARQUE_DEBUT):nouveau.index(MARQUE_FIN)]
         fin = nouveau[nouveau.rindex(DEBUT_MAIN):]
     except ValueError:
         return ancien, "le fichier du depot n'a pas la forme attendue"
+    if "def reconcilier(" in ancien and "_reconcilier_sans_bruit()" in ancien:
+        # deja pose : le bloc et la fin du fichier sont remplaces par ceux du depot s'ils ont change (recalcul, 13/12)
+        if ancien.count(MARQUE_DEBUT) != 1 or ancien.count(MARQUE_FIN) != 1 or DEBUT_MAIN not in ancien:
+            return ancien, "deja"
+        a, b = ancien.index(MARQUE_DEBUT), ancien.index(MARQUE_FIN)
+        texte = ancien[:a] + bloc + ancien[b:]
+        texte = texte[:texte.rindex(DEBUT_MAIN)] + fin
+        if texte == ancien:
+            return ancien, "deja"
+        try:
+            compile(texte, "kraken_paper.py", "exec")
+        except Exception as e:
+            return ancien, f"le fichier mis a jour ne se compile pas ({str(e)[:80]})"
+        return texte, "pose"
     for nom, ancre in (("le titre du bilan", MARQUE_FIN), ("l'achat rejoue", ANCRE_ACHAT), ("la fin du fichier", ANCRE_MAIN)):
         if ancien.count(ancre) != 1:
             return ancien, f"le fichier du serveur n'a pas la forme attendue ({nom})"
@@ -248,6 +260,8 @@ def etape_kraken(version):
     arrete = bot and _sudo("systemctl", "stop", SERVICE_BOT)
     try:
         rc = _lancer(["kraken_paper.py", "reconcilier"], 180)
+        if rc == 0 and "def recalculer(" in _lire(cible):
+            rc = _lancer(["kraken_paper.py", "recalculer"], 180)
     finally:
         if arrete:
             _sudo("systemctl", "start", SERVICE_BOT)
@@ -392,7 +406,10 @@ def installer(version):
             ok, texte = False, f"erreur inattendue ({type(e).__name__}: {str(e)[:120]})"
         bilan.append((n, nom, ok, texte))
         dire(("  FAIT : " if ok else "  NON FAIT : ") + texte)
-    _noter(version=version, date=time.strftime("%Y-%m-%d %H:%M:%S"), bilan=[[n, nom, ok, t] for n, nom, ok, t in bilan])
+    faites = {b[0] for b in bilan}                          # une relance partielle garde les lignes des autres etapes
+    garde = [x for x in _fiche().get("bilan", []) if isinstance(x, list) and x and x[0] not in faites]
+    _noter(version=version, date=time.strftime("%Y-%m-%d %H:%M:%S"),
+           bilan=sorted(garde + [[n, nom, ok, t] for n, nom, ok, t in bilan], key=lambda x: x[0]))
     dire("--- BILAN")
     for n, nom, ok, texte in bilan:
         dire(f"  {n}. {nom} : {'fait' if ok else 'NON FAIT'}")

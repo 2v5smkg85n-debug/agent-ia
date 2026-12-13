@@ -243,6 +243,7 @@ def test_oublier_ne_change_aucun_resultat():
 def kp(tmp_path, monkeypatch):
     monkeypatch.setattr(KP, "FICHIER", str(tmp_path / "kraken_paper.json"))
     monkeypatch.setattr(KP, "FICHIER_BOT", str(tmp_path / "paper_trading.json"))
+    monkeypatch.setattr(KP, "FICHIER_ARCHIVE_BOT", str(tmp_path / "trades_archive.json"))
     monkeypatch.setattr(KP, "glissement_pct", lambda *a, **k: 0.0)
     return tmp_path
 
@@ -299,6 +300,46 @@ def test_reconciliation_ne_conclut_rien_sans_le_portefeuille_du_bot(kp):
     KP._reconcilier_sans_bruit()                                                       # ne leve jamais
 
 
+def test_la_sortie_du_bot_est_aussi_cherchee_dans_son_archive(kp):
+    maintenant = datetime(2026, 12, 13, 18, 0)
+    _ecrire(KP.FICHIER, {"capital_initial": 1000.0, "liquidites": 500.0, "total_frais": 0.0, "trades_fermes": [],
+                         "positions": [_position("AAAUSDT", "2026-10-16 09:00"), _position("BBBUSDT", "2026-10-17 05:10")]})
+    _ecrire(KP.FICHIER_BOT, {"positions": [], "trades_fermes": []})
+    _ecrire(KP.FICHIER_ARCHIVE_BOT, {"departs": [], "trades": [
+        {"symbole": "AAAUSDT", "date_ouverture": "2026-10-16 09:00", "prix_sortie": 19.0, "date_fermeture": "2026-10-16 15:00", "raison": "SL (-5%)"},
+        {"symbole": "BBBUSDT", "date_ouverture": "2026-10-17 05:10", "prix_sortie": 20.0, "date_fermeture": "2026-12-10 12:00",
+         "raison": "NOUVEAU-DEPART (position ouverte archivee, non comptee)"}]})
+    assert KP.reconcilier(lambda x: None, maintenant, prix={"BBBUSDT": (4.0, 4.1)}.get) == 2
+    a, b = json.load(open(KP.FICHIER))["trades_fermes"]
+    assert abs(a["prix_sortie"] - 9.5) < 1e-9 and a["date_fermeture"] == "2026-10-16 15:00" and "sortie du bot" in a["raison"]
+    assert b["prix_sortie"] == 4.0 and "prix Kraken du moment" in b["raison"]      # rangee au nouveau depart : pas une vraie sortie
+
+
+def test_recalcul_des_positions_soldees_au_prix_du_moment(kp):
+    maintenant = datetime(2026, 12, 13, 18, 0)
+    _ecrire(KP.FICHIER, {"capital_initial": 1000.0, "liquidites": 500.0, "total_frais": 0.0, "trades_fermes": [
+        {"symbole": "ZZZUSDT", "prix_sortie": 1.0, "raison": "TP", "gain_eur": 3.0, "date_fermeture": "2026-12-01 10:00"}],
+        "positions": [_position("AAAUSDT", "2026-10-16 09:00"), _position("BBBUSDT", "2026-10-17 05:10")]})
+    _ecrire(KP.FICHIER_BOT, {"positions": [], "trades_fermes": []})
+    assert KP.reconcilier(lambda x: None, maintenant, prix={"AAAUSDT": (4.0, 4.1), "BBBUSDT": (5.0, 5.1)}.get) == 2
+    avant = json.load(open(KP.FICHIER))
+    assert abs(avant["liquidites"] - (500.0 + 40.0 * 0.992 + 50.0 * 0.992)) < 1e-6
+    assert KP.recalculer(lambda x: None) == 0                                       # aucune archive : rien ne bouge
+    assert json.load(open(KP.FICHIER)) == avant
+    _ecrire(KP.FICHIER_ARCHIVE_BOT, {"trades": [
+        {"symbole": "AAAUSDT", "date_ouverture": "2026-10-16 09:00", "prix_sortie": 19.0, "date_fermeture": "2026-10-16 15:00", "raison": "SL (-5%)"}]})
+    lignes = []
+    assert KP.recalculer(lignes.append) == 1 and "AAAUSDT" in lignes[0] and "etait -60.00%" in lignes[0]
+    d = json.load(open(KP.FICHIER))
+    z, a, b = d["trades_fermes"]
+    assert z == avant["trades_fermes"][0] and b == avant["trades_fermes"][2]         # les autres trades ne bougent pas
+    assert abs(a["prix_sortie"] - 9.5) < 1e-9 and a["variation_pct"] == -5.0 and a["recalcule"] is True
+    assert abs(a["gain_eur"] - round(95.0 * 0.992 - 100.0, 2)) < 1e-9 and a["date_fermeture"] == "2026-10-16 15:00"
+    assert abs(d["liquidites"] - (500.0 + 95.0 * 0.992 + 50.0 * 0.992)) < 1e-6      # liquidites corrigees de la difference
+    assert abs(d["total_frais"] - (95.0 + 50.0) * 0.008) < 1e-6
+    assert KP.recalculer(lambda x: None) == 0                                       # une seule fois
+
+
 # ------------------------------------------------------------------ installateur unique
 def _ancien_kraken_paper():
     """Le fichier d'avant le 13/12, retrouve en retirant du fichier actuel les trois ajouts."""
@@ -314,6 +355,9 @@ def test_correction_de_kraken_paper_par_ancres():
     texte, etat = INST.corriger_kraken_paper(ancien, nouveau)
     assert etat == "pose" and texte == nouveau
     assert INST.corriger_kraken_paper(nouveau, nouveau) == (nouveau, "deja")
+    v1 = nouveau.replace('FICHIER_ARCHIVE_BOT = os.path.join(DOSSIER, "trades_archive.json")\n', "")   # pose plus ancienne
+    v1 = v1[:v1.rindex(INST.DEBUT_MAIN)] + INST.DEBUT_MAIN + "    print(bilan())\n"
+    assert INST.corriger_kraken_paper(v1, nouveau) == (nouveau, "pose")              # le bloc deja pose est mis a jour
     derive = ancien.replace("CAPITAL_INITIAL = 1000.0", "CAPITAL_INITIAL = 1000.0  # reglage du serveur")
     texte, etat = INST.corriger_kraken_paper(derive, nouveau)                          # les differences du serveur sont gardees
     assert etat == "pose" and "# reglage du serveur" in texte and "def reconcilier(" in texte

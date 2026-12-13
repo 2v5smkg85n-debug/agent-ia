@@ -252,8 +252,10 @@ def fermer_shadow(position, raison):
 # Une position peut rester ici alors que le bot ne l'a plus : fermeture a la main par le chat (qui n'appelle pas
 # fermer_shadow), prix Kraken indisponible au moment de la vente, remise a zero du portefeuille du bot. Elle bloquait
 # alors des liquidites virtuelles pour toujours. reconcilier() la solde : au prix de sortie du bot transpose sur Kraken
-# quand le trade ferme est retrouve dans paper_trading.json, sinon au prix Kraken du moment. Aucun ordre reel.
+# quand le trade ferme est retrouve dans paper_trading.json ou dans trades_archive.json (ou partent les trades a chaque
+# nouveau depart), sinon au prix Kraken du moment. Aucun ordre reel.
 FICHIER_BOT = os.path.join(DOSSIER, "paper_trading.json")
+FICHIER_ARCHIVE_BOT = os.path.join(DOSSIER, "trades_archive.json")
 AGE_MIN_ORPHELINE_MIN = 60     # une position plus jeune n'est jamais jugee oubliee (le bot n'a peut-etre pas encore ecrit)
 
 
@@ -294,12 +296,29 @@ def orphelines(d=None, pf=None, maintenant=None):
     return out
 
 
+def _trades_archives_du_bot():
+    """Les trades que le bot a ranges dans trades_archive.json a chaque nouveau depart ([] si absent ou illisible)."""
+    try:
+        with open(FICHIER_ARCHIVE_BOT) as f:
+            a = json.load(f)
+        t = a.get("trades") if isinstance(a, dict) else a
+        return [x for x in t if isinstance(x, dict)] if isinstance(t, list) else []
+    except Exception:
+        return []
+
+
 def _sortie_du_bot(p, pf):
-    """Le trade ferme du bot qui correspond a cette position (meme crypto, meme ouverture), ou None."""
-    trouves = [t for t in (pf.get("trades_fermes") or []) if isinstance(t, dict) and t.get("symbole") == p.get("symbole")
-               and str(t.get("date_ouverture", ""))[:16] == str(p.get("date_ouverture", ""))[:16]
-               and not str(t.get("source", "")).endswith("_PARTIAL")]
-    return trouves[-1] if trouves else None
+    """Le trade ferme du bot qui correspond a cette position (meme crypto, meme ouverture), ou None. Cherche dans le
+    portefeuille du bot puis dans son archive. Une position simplement rangee lors d'un nouveau depart (sortie notee
+    au prix d'entree, gain nul) n'est pas une vraie sortie : elle ne compte pas."""
+    for source in ((pf or {}).get("trades_fermes") or [], _trades_archives_du_bot()):
+        trouves = [t for t in source if isinstance(t, dict) and t.get("symbole") == p.get("symbole")
+                   and str(t.get("date_ouverture", ""))[:16] == str(p.get("date_ouverture", ""))[:16]
+                   and not str(t.get("source", "")).endswith("_PARTIAL")
+                   and not str(t.get("raison", "")).startswith("NOUVEAU-DEPART")]
+        if trouves:
+            return trouves[-1]
+    return None
 
 
 def reconcilier(dire=print, maintenant=None, prix=None):
@@ -351,6 +370,44 @@ def reconcilier(dire=print, maintenant=None, prix=None):
     return faites
 
 
+def recalculer(dire=print):
+    """Reprend les positions deja soldees « au prix Kraken du moment » : si la vraie sortie du bot est retrouvee
+    (portefeuille ou archive), le trade est recompte a cette sortie, transposee sur Kraken, et les liquidites sont
+    corrigees de la difference. Rend le nombre de trades recomptes. Ne touche a rien d'autre."""
+    d = _charger()
+    pf = _portefeuille_bot() or {}
+    faits = 0
+    for x in d.get("trades_fermes", []):
+        if not (x.get("reconciliation") and "prix Kraken du moment" in str(x.get("raison", ""))):
+            continue
+        t = _sortie_du_bot(x, pf)
+        try:
+            entree_bot, sortie_bot = float(x.get("prix_bot") or 0), float((t or {}).get("prix_sortie") or 0)
+            pct = float(x.get("frais_pct_sortie") or 0)
+        except Exception:
+            continue
+        if not t or entree_bot <= 0 or sortie_bot <= 0:
+            continue
+        ancien_net = x["quantite"] * x["prix_sortie"] - x.get("frais_sortie", 0.0)
+        sortie = x["prix_entree"] * sortie_bot / entree_bot
+        brut = x["quantite"] * sortie
+        frais = brut * pct / 100
+        gain = brut - frais - x["montant_eur"]
+        var = (sortie - x["prix_entree"]) / x["prix_entree"] * 100
+        quand = str(t.get("date_fermeture") or "")[:16] or x.get("date_fermeture")
+        dire(f"  [KRAKEN-VIRTUEL] {x.get('symbole')}: recompte a la sortie du bot du {quand} @ {sortie:.4f} | var {var:+.2f}% "
+             f"(etait {x.get('variation_pct', 0):+.2f}%) | net {gain:+.2f}EUR (etait {x.get('gain_eur', 0):+.2f})")
+        d["liquidites"] += (brut - frais) - ancien_net
+        d["total_frais"] += frais - x.get("frais_sortie", 0.0)
+        x.update({"prix_sortie": sortie, "frais_sortie": frais, "variation_pct": round(var, 3), "gain_eur": round(gain, 2),
+                  "date_fermeture": quand, "recalcule": True,
+                  "raison": "RECONCILIATION (sortie du bot du %s : %s)" % (quand, str(t.get("raison") or t.get("raison_fermeture") or "?")[:40])})
+        faits += 1
+    if faits:
+        _sauver(d)
+    return faits
+
+
 def _reconcilier_sans_bruit():
     """Appele apres chaque achat rejoue : ne leve jamais, ne dit rien quand il n'y a rien a solder."""
     try:
@@ -400,6 +457,10 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1 and sys.argv[1] == "reconcilier":
         _n = reconcilier()
         print(f"RECONCILIATION : {_n} position(s) soldee(s).")
+        print(bilan())
+    elif len(sys.argv) > 1 and sys.argv[1] == "recalculer":
+        _n = recalculer()
+        print(f"RECALCUL : {_n} position(s) recomptee(s) a la vraie sortie du bot.")
         print(bilan())
     else:
         print(bilan())
