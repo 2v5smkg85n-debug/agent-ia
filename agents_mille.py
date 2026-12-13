@@ -396,6 +396,78 @@ def _oublier(M):
         pass
 
 
+# ------------------------------------------------------------------ carnets virtuels des « oui » (13/12/2026)
+# Un « oui » est une preuve sur le passe. Des qu'un agent dit « oui », un carnet est ouvert a cette date : seuls les cas
+# commences APRES l'ouverture y entrent (achat virtuel a l'ouverture de la bougie qui suit le signal, revente a
+# l'horizon de la regle, frais Kraken retires : exactement le calcul de l'agent). Le carnet dit donc ce que la regle a
+# donne depuis qu'elle a ete reperee. Observation seule : aucun ordre, aucun droit d'ouvrir. Memes seuils que le suivi
+# des propositions transmises.
+CARNET_N_MIN = 20          # cas nouveaux avant que le carnet puisse dire quoi que ce soit
+CARNET_JOURS_MIN = 5       # ... etales sur au moins tant de jours
+CARNET_JEUNE, CARNET_COURS, CARNET_CONFIRME, CARNET_CONTREDIT = "trop jeune", "en cours", "confirmé", "contredit"
+
+
+def lire_carnets():
+    c = _lire_json(_chemin("carnets.json"), None)
+    return c if isinstance(c, dict) else None
+
+
+def _carnet_neuf(ag, t, promis=None, unite="%", base=0.0):
+    return {"id": ag["id"], "t": t, "date": _date(t, "%Y-%m-%d %H:%M"), "promis": promis, "unite": unite, "base": base,
+            "n": 0, "jours": 0, "effet": None, "bas": None, "haut": None, "gagnants": 0, "statut": CARNET_JEUNE,
+            "derniers": [], "oui": True}
+
+
+def _premiers_carnets(par_code):
+    """Au tout premier passage : un carnet pour chaque agent deja vu « oui » dans l'historique des tours, date de son
+    premier « oui » — y compris ceux qui ne le sont plus (sinon seuls les survivants auraient un carnet)."""
+    carnets = {}
+    for h in _lire_lignes(_chemin("historique.jsonl")):
+        try:
+            t = float(h["t"])
+        except Exception:
+            continue
+        for code in h.get("oui") or []:
+            if code in par_code and par_code[code]["type"] != "bureau" and (code not in carnets or t < carnets[code]["t"]):
+                carnets[code] = _carnet_neuf(par_code[code], t)
+    return carnets
+
+
+def _avancer_carnet(c, m, stats, now):
+    """Met le carnet a jour avec les cas commences apres son ouverture. `m` : la mesure de l'agent ; `stats` : juger(m)."""
+    nets = _centre(m)
+    c["unite"], c["base"] = stats.get("unite") or "%", stats.get("base") or 0.0
+    if c.get("promis") is None:                      # carnet repris de l'historique : la promesse = les cas d'avant
+        c["promis"] = _moy([x[1] for x in nets if x[0] <= c["t"]])
+    apres = [x for x in nets if x[0] > c["t"]]
+    moy, se, g = K.moyenne_grappes([x[1] for x in apres], [x[0] // 86400 for x in apres])
+    bas = moy - 2.0 * se if (moy is not None and se is not None) else None
+    haut = moy + 2.0 * se if (moy is not None and se is not None) else None
+    n = len(apres)
+    if n < CARNET_N_MIN or g < CARNET_JOURS_MIN:
+        statut = CARNET_JEUNE
+    elif (haut is not None and haut < 0) or (n >= LABO_N_MIN and moy <= 0):
+        statut = CARNET_CONTREDIT
+    elif n >= LABO_N_MIN and g >= LABO_JOURS_MIN and bas is not None and bas > 0:
+        statut = CARNET_CONFIRME
+    else:
+        statut = CARNET_COURS
+    c.update({"n": n, "jours": g, "effet": moy, "bas": bas, "haut": haut, "gagnants": sum(1 for x in apres if x[1] > 0),
+              "statut": statut, "maj": _date(now), "derniers": [[int(x[0]), round(x[1], 3), str(x[2])[:12]] for x in apres[-5:]]})
+
+
+def _texte_carnet(c):
+    """Une ligne lisible : ce que l'historique donnait a l'ouverture, ce que le carnet a donne depuis."""
+    jour = "%s/%s" % (c["date"][8:10], c["date"][5:7])
+    promis = _fmt_effet({"effet": c.get("promis"), "unite": c.get("unite"), "base": c.get("base")})
+    if not c.get("n"):
+        return f"ouvert le {jour} ; l'historique donnait {promis} ; aucun cas nouveau depuis"
+    obtenu = _fmt_effet({"effet": c.get("effet"), "unite": c.get("unite"), "base": c.get("base")})
+    n, j = c["n"], c.get("jours", 0)
+    return (f"ouvert le {jour} ; l'historique donnait {promis} ; depuis : {obtenu} sur {n} cas {'nouveaux' if n > 1 else 'nouveau'} "
+            f"({j} {'jours' if j > 1 else 'jour'}) — {c.get('statut', CARNET_JEUNE)}")
+
+
 def tour(M=None, J=None, dire=None, maintenant=None):
     """Un passage de calcul : chaque agent mesure, le garde-fou tranche, les 1000 verdicts sont ecrits."""
     t0 = time.time()
@@ -405,6 +477,9 @@ def tour(M=None, J=None, dire=None, maintenant=None):
     if J is None:
         J = MT.Journal.charger(RACINE)
     stats, erreurs, famille = {}, {}, None
+    carnets = lire_carnets()
+    if carnets is None:
+        carnets = _premiers_carnets({a["code"]: a for a in MT.catalogue()})
     for ag in MT.catalogue():
         if ag["type"] == "bureau":
             continue
@@ -413,7 +488,14 @@ def tour(M=None, J=None, dire=None, maintenant=None):
                 _oublier(M)
             famille = ag["famille"]
         try:
-            s = juger(MT.mesurer(ag, M, J))
+            m = MT.mesurer(ag, M, J)
+            s = juger(m)
+            if ag["code"] in carnets:
+                try:
+                    _avancer_carnet(carnets[ag["code"]], m, s, now)
+                except Exception:
+                    pass                               # un carnet illisible ne doit jamais empecher un verdict
+            m = None
         except Exception as e:
             s = {"n": 0, "suffisant": False, "manque": "cas", "erreur": f"{type(e).__name__}: {e}"[:160], "unite": "%"}
             erreurs[ag["famille"]] = erreurs.get(ag["famille"], 0) + 1
@@ -435,6 +517,15 @@ def tour(M=None, J=None, dire=None, maintenant=None):
             "p_dec": s.get("p_dec"), "p_val": s.get("p_val"), "eff_dec": s.get("eff_dec"), "eff_val": s.get("eff_val"),
             "ecart_temoin": s.get("ecart_temoin"), "unite": s.get("unite"), "avec_frais": s.get("avec_frais", False), "detail": s.get("detail"),
             "actif": s.get("actif"), "erreur": s.get("erreur")}
+    for ag in MT.catalogue():                          # un carnet par nouveau « oui », ouvert maintenant
+        v = verdicts.get(ag["code"])
+        if not v:
+            continue
+        if v["verdict"] == OUI and ag["code"] not in carnets:
+            carnets[ag["code"]] = _carnet_neuf(ag, now, v.get("effet"), v.get("unite") or "%", stats[ag["code"]].get("base") or 0.0)
+        if ag["code"] in carnets:
+            carnets[ag["code"]]["oui"] = v["verdict"] == OUI
+    _ecrire_json(_chemin("carnets.json"), carnets)
     etat = {"t": now, "date": _date(now), "duree_s": round(time.time() - t0, 1), "audit": audit, "verdicts": verdicts}
     _ajouter_bureau(etat)
     _ecrire_json(_chemin("verdicts.json"), etat)
@@ -643,6 +734,8 @@ def reunion_familles(M=None, J=None, dire=None, maintenant=None):
 
 
 def _nom_controle(code):
+    if code == "carnet":
+        return "teneur des carnets virtuels"
     for c, nom, _ in MT.CONTRADICTEURS + MT.AUDITEURS:
         if c == code:
             return nom[0].lower() + nom[1:]
@@ -705,6 +798,11 @@ def auditer(ag, m, v, etat, M, J):
         out.append(("jumeau_aleatoire", "tient" if pj <= 0.10 else "tombe", f"{mieux} jumeau(x) aléatoire(s) sur {faits} font aussi bien"))
     else:
         out.append(("jumeau_aleatoire", "sans objet", "pas d'achat à placer au hasard"))
+    c = (lire_carnets() or {}).get(ag["code"])
+    if not c or c.get("statut") in (None, CARNET_JEUNE):
+        out.append(("carnet", "sans objet", f"carnet virtuel trop jeune ({(c or {}).get('n', 0)} cas nouveaux ; il en faut {CARNET_N_MIN} sur {CARNET_JOURS_MIN} jours)"))
+    else:
+        out.append(("carnet", "tombe" if c["statut"] == CARNET_CONTREDIT else "tient", "carnet virtuel " + _texte_carnet(c)))
     itv = m.get("itv")
     if itv:
         ok = etat["audit"]["fraicheur"].get(str(itv), etat["audit"]["fraicheur"].get(itv, 0))
@@ -1068,10 +1166,12 @@ def rapport(ecrire=False, maintenant=None):
     for code, s in list(suivi.items())[-10:]:
         eff = "—" if s.get("effet") is None else f"{s['effet']:+.2f}"
         l.append(f"- n° {s['id']} {s['intitule']} : {s['statut']} ; {s.get('n', 0)}/{LABO_N_MIN} cas nouveaux, {s.get('jours', 0)}/{LABO_JOURS_MIN} jours, effet {eff}")
+    l += _lignes_carnets(par_code)
     veilleurs = _lignes_veilleurs(now)
     if veilleurs:
         l += ["", "CE QUE LES VEILLEURS SIGNALENT"] + veilleurs
     l += ["", "POUR ALLER PLUS LOIN",
+          "- python3 agents_mille.py carnets : tous les carnets virtuels",
           "- python3 agents_mille.py liste : les familles et leurs métiers",
           "- python3 agents_mille.py agent 123 : la fiche d'un agent",
           "Rappel : ces mesures décrivent le passé. Elles ne promettent aucun gain."]
@@ -1108,6 +1208,59 @@ def cmd_liste(args):
     return 0
 
 
+def _tri_carnets(carnets):
+    """Les carnets qui ont le plus a dire d'abord : contredits, confirmes, en cours, puis les plus fournis."""
+    ordre = {CARNET_CONTREDIT: 0, CARNET_CONFIRME: 1, CARNET_COURS: 2, CARNET_JEUNE: 3}
+    return sorted(carnets.items(), key=lambda kv: (ordre.get(kv[1].get("statut"), 3), -(kv[1].get("n") or 0), kv[1].get("id") or 0))
+
+
+def _lignes_carnets(par_code, maximum=8):
+    carnets = lire_carnets()
+    l = ["", "CARNETS VIRTUELS DES « OUI »",
+         f"(chaque « oui » est rejoué sur les seuls cas arrivés après lui ; il en faut {CARNET_N_MIN} sur {CARNET_JOURS_MIN} jours pour parler ; aucun ordre n'est passé)"]
+    if not carnets:
+        return l + ["- Aucun carnet ouvert pour l'instant."]
+    par = {}
+    for c in carnets.values():
+        par[c.get("statut", CARNET_JEUNE)] = par.get(c.get("statut", CARNET_JEUNE), 0) + 1
+    l.append(f"- {len(carnets)} carnets ouverts : {par.get(CARNET_CONFIRME, 0)} confirmé(s), {par.get(CARNET_COURS, 0)} en cours, "
+             f"{par.get(CARNET_CONTREDIT, 0)} contredit(s), {par.get(CARNET_JEUNE, 0)} trop jeune(s). "
+             f"{sum(1 for c in carnets.values() if not c.get('oui'))} ne sont plus « oui » aujourd'hui.")
+    parlants = [(k, c) for k, c in _tri_carnets(carnets) if c.get("statut") != CARNET_JEUNE]
+    for code, c in parlants[:maximum]:
+        ag = par_code.get(code)
+        if ag:
+            l.append(f"- n° {ag['id']} {ag['intitule']}")
+            l.append("    " + _texte_carnet(c))
+    if len(parlants) > maximum:
+        l.append(f"- … et {len(parlants) - maximum} autre(s) : python3 agents_mille.py carnets")
+    return l
+
+
+def cmd_carnets(args=()):
+    carnets = lire_carnets()
+    if not carnets:
+        print("Aucun carnet virtuel pour l'instant : ils sont ouverts au premier tour qui suit la mise à jour.")
+        return 0
+    par_code = {a["code"]: a for a in MT.catalogue()}
+    tout = "tout" in args
+    l = [f"CARNETS VIRTUELS DES « OUI » — {len(carnets)} carnets",
+         "Chaque carnet ne compte que les cas commencés après le premier « oui » de l'agent, frais Kraken retirés. Aucun ordre n'est passé.", ""]
+    montres = 0
+    for code, c in _tri_carnets(carnets):
+        ag = par_code.get(code)
+        if not ag or (not tout and not c.get("n")):
+            continue
+        montres += 1
+        l.append(f"n° {ag['id']} {ag['intitule']}" + ("" if c.get("oui") else " (n'est plus « oui »)"))
+        l.append("    " + _texte_carnet(c))
+    if not tout and montres < len(carnets):
+        l.append(f"{len(carnets) - montres} carnet(s) sans cas nouveau ne sont pas montrés (python3 agents_mille.py carnets tout).")
+    l.append("Rappel : un carnet décrit ce qui est arrivé depuis son ouverture. Il ne promet aucun gain.")
+    print("\n".join(_plier(x) for x in l))
+    return 0
+
+
 def cmd_agent(args):
     if args and str(args[0]).isdigit() and int(args[0]) > 1000 and _veilleurs():
         return _veilleurs().cmd_agent(args)
@@ -1140,6 +1293,11 @@ def cmd_agent(args):
             l.append(f"  {v['detail']}")
         if v.get("actif") is not None:
             l.append(f"  régime présent aujourd'hui : {'oui' if v['actif'] else 'non'}")
+    c = (lire_carnets() or {}).get(ag["code"])
+    if c:
+        l.append("Carnet virtuel : " + _texte_carnet(c))
+        for t, x, quoi in c.get("derniers") or []:
+            l.append(f"  {_date(t)} UTC {quoi} : {x:+.2f}")
     print("\n".join(_plier(x) for x in l))
     return 0
 
@@ -1241,6 +1399,8 @@ def main(argv):
     if cmd == "generale":
         reunion_generale(dire=print)
         return 0
+    if cmd == "carnets":
+        return cmd_carnets(argv[2:])
     if cmd == "rapport":
         chemin = _chemin("rapport.txt")
         if os.path.isfile(chemin) and "--frais" not in argv:
@@ -1257,7 +1417,7 @@ def main(argv):
             print("Les veilleurs ne sont pas installés ici (agents_veille.py manque).")
             return 1
         return v.cmd_veille() if cmd == "veille" else v.cmd_vu(argv[2:])
-    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, tour, reunion, generale, rapport, boucle, veille, vu N")
+    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, carnets [tout], tour, reunion, generale, rapport, boucle, veille, vu N")
     return 1
 
 

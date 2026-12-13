@@ -504,10 +504,11 @@ def truque(tmp_path_factory):
         rapport = A.rapport(maintenant=now)
         propositions = A._lire_lignes(A._chemin("propositions_labo.jsonl")) + A._lire_lignes(A._chemin("constats.jsonl"))
         fichiers = sorted(os.listdir(str(dossier)))
+        carnets = A.lire_carnets()
     finally:
         mp.undo()
     return {"pv": pv, "generale": generale, "verdicts": verdicts, "rapport": rapport, "propositions": propositions,
-            "fichiers": fichiers, "telegram": appels}
+            "fichiers": fichiers, "telegram": appels, "carnets": carnets}
 
 
 def test_marche_truque_des_oui_et_des_propositions_qui_tombent(truque):
@@ -840,3 +841,115 @@ def test_francais_des_intitules_et_aucun_fichier_compile():
             for faute in (" de le ", " de les ", " à le ", " à les ", " de Ethereum ", " que Ethereum ", " de Aave "):
                 assert faute not in texte, (a["id"], a[champ])
     assert A.sys.dont_write_bytecode is True      # aucun .pyc ecrit dans le dossier du bot
+
+
+# ------------------------------------------------------------------ carnets virtuels des « oui » (13/12/2026)
+def _mesure_carnet(avant, apres, t_ouverture, par_jour=4):
+    """Cas reguliers : `avant` = valeurs nettes des cas d'avant l'ouverture du carnet, `apres` = celles d'apres."""
+    pas = 86400 // par_jour
+    cas = [(t_ouverture - (len(avant) - i) * pas, x, "A") for i, x in enumerate(avant)]
+    cas += [(t_ouverture + (i + 1) * pas, x, "B") for i, x in enumerate(apres)]
+    return MT._mesure(cas, 86400, (cas[0][0], cas[-1][0] + pas))
+
+
+def test_carnet_ne_compte_que_les_cas_arrives_apres_son_ouverture():
+    ag, t = MT.catalogue()[0], 500 * 86400
+    stats = {"unite": "%", "base": 0.0}
+    c = A._carnet_neuf(ag, t)
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [], t), stats, t)
+    assert c["n"] == 0 and c["statut"] == A.CARNET_JEUNE and c["promis"] == 2.0 and c["effet"] is None
+    assert "aucun cas nouveau" in A._texte_carnet(c) and "+2.00 % par cas" in A._texte_carnet(c)
+    # 19 cas : trop jeune, quoi qu'ils disent
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [-9.0] * 19, t), stats, t)
+    assert c["n"] == 19 and c["statut"] == A.CARNET_JEUNE and c["promis"] == 2.0          # la promesse ne bouge plus
+    # 20 cas sur un seul jour : toujours trop jeune (il faut 5 jours)
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [-9.0] * 20, t, par_jour=400), stats, t)
+    assert c["n"] == 20 and c["jours"] < A.CARNET_JOURS_MIN and c["statut"] == A.CARNET_JEUNE
+    # 40 cas perdants sur 10 jours : le carnet contredit
+    perdants = [-1.0 - (i % 3) * 0.2 for i in range(40)]
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, perdants, t), stats, t)
+    assert c["n"] == 40 and c["jours"] >= 10 and c["haut"] < 0 and c["statut"] == A.CARNET_CONTREDIT and c["gagnants"] == 0
+    assert "contredit" in A._texte_carnet(c) and "sur 40 cas nouveaux" in A._texte_carnet(c) and len(c["derniers"]) == 5
+    # 40 cas gagnants : en cours (pas encore les 60 cas du laboratoire)
+    gagnants = [1.0 + (i % 3) * 0.2 for i in range(40)]
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, gagnants, t), stats, t)
+    assert c["statut"] == A.CARNET_COURS and c["gagnants"] == 40
+    # 80 cas gagnants sur 20 jours : confirme
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, gagnants * 2, t), stats, t)
+    assert c["n"] == 80 and c["bas"] > 0 and c["statut"] == A.CARNET_CONFIRME
+    # 80 cas dont la moyenne est nulle ou negative : contredit, meme sans certitude statistique
+    A._avancer_carnet(c, _mesure_carnet([2.0] * 100, [5.0, -5.5] * 40, t), stats, t)
+    assert c["statut"] == A.CARNET_CONTREDIT
+    # les frais et les temoins sont retires comme dans le calcul de l'agent
+    m = _mesure_carnet([3.0] * 100, [3.0] * 40, t)
+    m["fk"] = 1.6
+    c2 = A._carnet_neuf(ag, t)
+    A._avancer_carnet(c2, m, stats, t)
+    assert abs(c2["promis"] - 1.4) < 1e-9 and abs(c2["effet"] - 1.4) < 1e-9
+
+
+def test_premiers_carnets_dates_du_premier_oui_y_compris_ceux_qui_sont_tombes(etat):
+    a, b = MT.catalogue()[0]["code"], MT.catalogue()[1]["code"]
+    par_code = {x["code"]: x for x in MT.catalogue()}
+    assert A._premiers_carnets(par_code) == {}
+    bureau = next(x["code"] for x in MT.catalogue() if x["type"] == "bureau")                   # le bureau ne mesure rien : pas de carnet
+    A._ajouter(A._chemin("historique.jsonl"), {"t": 2000.0, "jour": "j2", "oui": [a, b, "code-inconnu", bureau]})
+    A._ajouter(A._chemin("historique.jsonl"), {"t": 1000.0, "jour": "j1", "oui": [a]})
+    A._ajouter(A._chemin("historique.jsonl"), {"t": 3000.0, "jour": "j3", "oui": [a]})          # b n'est plus « oui »
+    A._ajouter(A._chemin("historique.jsonl"), {"jour": "j4", "oui": [b]})                        # ligne sans instant : ignoree
+    c = A._premiers_carnets(par_code)
+    assert sorted(c) == sorted([a, b]) and c[a]["t"] == 1000.0 and c[b]["t"] == 2000.0
+    assert c[a]["promis"] is None and c[a]["statut"] == A.CARNET_JEUNE and c[a]["id"] == 1
+
+
+def test_tour_ouvre_un_carnet_par_oui_et_les_fait_avancer(truque):
+    carnets, verdicts = truque["carnets"], truque["verdicts"]
+    oui = {c for c, v in verdicts.items() if v["verdict"] == "oui" and not c.startswith("bureau")}
+    assert oui and oui <= set(carnets)
+    assert all(c["statut"] == A.CARNET_JEUNE and c["n"] == 0 for c in carnets.values())           # marche fige : aucun cas nouveau
+    assert all(c["oui"] == (k in oui) for k, c in carnets.items())
+    un = carnets[sorted(oui)[0]]
+    assert un["promis"] == verdicts[sorted(oui)[0]]["effet"] and un["date"].startswith("2026-12-05")
+    assert "CARNETS VIRTUELS DES « OUI »" in truque["rapport"] and f"- {len(carnets)} carnets ouverts" in truque["rapport"].replace("\n", " ")
+    assert truque["fichiers"] == ["agents_mille_etat"]
+
+
+def test_un_carnet_repris_avance_au_tour_suivant(etat):
+    """Un carnet ouvert au milieu de l'historique : le tour y range les cas arrives depuis."""
+    M = marche(11, derive=0.0004, paires={s for s, _ in MT.PAIRES[:3]}, jours=300, n1h=720)
+    ag = next(a for a in MT.catalogue() if a["type"] == "evt" and a["p"].get("ev") == "en_hausse" and not a["p"].get("sym") and a["p"]["h"] == 1)
+    ouverture = FIN - 120 * 86400
+    A._ajouter(A._chemin("historique.jsonl"), {"t": ouverture, "jour": "2026-08-07", "oui": [ag["code"]]})
+    A.tour(M, MT.Journal(), maintenant=FIN + 3600)
+    c = A.lire_carnets()[ag["code"]]
+    m = MT.mesurer(ag, M, MT.Journal())
+    apres = [x for x in A._centre(m) if x[0] > ouverture]
+    assert c["t"] == ouverture and c["n"] == len(apres) > 60 and c["statut"] != A.CARNET_JEUNE
+    assert abs(c["effet"] - sum(x[1] for x in apres) / len(apres)) < 1e-9 and c["promis"] is not None
+    assert c["oui"] == (A.lire_verdicts()["verdicts"][ag["code"]]["verdict"] == "oui")
+    avant = dict(c)
+    A.tour(M, MT.Journal(), maintenant=FIN + 7200)                                               # rejoue : meme carnet
+    apres_tour = A.lire_carnets()[ag["code"]]
+    assert {k: apres_tour[k] for k in ("t", "n", "effet", "promis", "statut")} == {k: avant[k] for k in ("t", "n", "effet", "promis", "statut")}
+
+
+def test_le_carnet_fait_tomber_une_proposition_en_reunion_generale(etat, capsys):
+    ag = MT.catalogue()[0]
+    audit = {"audit": {"p_seuil_bonferroni": 1e-4, "fraicheur": {"60": 32, "240": 32, "1440": 32}}}
+    lignes = A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None)
+    assert _decisions(lignes)["carnet"] == "sans objet"                                          # pas de carnet : ne bloque rien
+    c = A._carnet_neuf(ag, 1796000000.0, promis=1.5)
+    A._ecrire_json(A._chemin("carnets.json"), {ag["code"]: c})
+    assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None))["carnet"] == "sans objet"
+    c.update({"n": 45, "jours": 9, "effet": -0.8, "statut": A.CARNET_CONTREDIT})
+    A._ecrire_json(A._chemin("carnets.json"), {ag["code"]: c})
+    ligne = [x for x in A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None) if x[0] == "carnet"][0]
+    assert ligne[1] == "tombe" and "-0.80 % par cas sur 45 cas nouveaux" in ligne[2] and "+1.50 % par cas" in ligne[2]
+    assert A._nom_controle("carnet") == "teneur des carnets virtuels"
+    for statut in (A.CARNET_COURS, A.CARNET_CONFIRME):
+        c.update({"effet": 0.9, "statut": statut})
+        A._ecrire_json(A._chemin("carnets.json"), {ag["code"]: c})
+        assert _decisions(A.auditer(ag, _mesure_gagnante(itv=60), {"p_dec": 1e-9}, audit, None, None))["carnet"] == "tient"
+    assert A.main(["agents_mille.py", "carnets"]) == 0
+    sortie = capsys.readouterr().out
+    assert "n° 1 " in sortie and "confirmé" in sortie and "Il ne promet aucun gain" in sortie
