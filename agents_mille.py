@@ -1403,6 +1403,7 @@ def rapport(ecrire=False, maintenant=None):
         l.append(f"- n° {s['id']} {s['intitule']} : {s['statut']} ; {s.get('n', 0)}/{LABO_N_MIN} cas nouveaux, {s.get('jours', 0)}/{LABO_JOURS_MIN} jours, effet {eff}")
     l += _lignes_carnets(par_code)
     l += _lignes_donnees(etat, now)
+    l += _lignes_banc(now)
     veilleurs = _lignes_veilleurs(now)
     if veilleurs:
         l += ["", "CE QUE LES VEILLEURS SIGNALENT"] + veilleurs
@@ -1487,6 +1488,80 @@ def _lignes_carnets(par_code, maximum=8):
     fermes = lire_carnets_fermes()
     if fermes:
         l.append(f"- {len(fermes)} carnet(s) rangé(s) (métier remplacé ou « presque oui » contredit) : python3 agents_mille.py carnets fermes")
+    return l
+
+
+BANC_JOURS_MIN = 5            # en dessous, pas de marge sur le banc d'entrainement : « trop tôt »
+
+
+def _lignes_banc(now):
+    """Le banc d'entrainement du bot (une position virtuelle toutes les 2 minutes, sans argent, ecrite par le bot dans
+    banc_essai_eval.jsonl) juge avec les calculs des agents : moyenne et marge PAR JOUR, signaux bruts contre temoin
+    (achat sans raison). Lecture seule de deux fichiers du dossier du bot ; aucune ligne si le banc n'a jamais tourne."""
+    d = _lire_json(os.path.join(RACINE, "banc_essai_etat.json"), None)
+    if not isinstance(d, dict):
+        return []
+    evs = []
+    try:
+        with open(os.path.join(RACINE, "banc_essai_eval.jsonl"), encoding="utf-8") as f:
+            for ligne in f.readlines()[-60000:]:
+                try:
+                    e = json.loads(ligne)
+                    if isinstance(e, dict) and e.get("net_papier") is not None:
+                        evs.append((float(e["ts"]), float(e["ts_fin"]), str(e.get("genre")), str(e.get("strategie")),
+                                    float(e["net_papier"]), float(e["net_kraken"])))
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    ouvertes = len(d.get("ouvertes") or [])
+    l = ["", "BANC D'ENTRAÎNEMENT DU BOT (positions virtuelles, sans argent)",
+         f"- {ouvertes} ouverte(s) en ce moment, {int(d.get('total_ouvertes') or 0)} depuis le début, {len(evs)} soldée(s) gardée(s) "
+         f"dont {sum(1 for e in evs if now - e[1] < 86400)} en 24 h."]
+    if not evs:
+        return l + ["- Aucune position soldée pour l'instant."]
+
+    def ligne(nom, cas):
+        net = [e[4] for e in cas]
+        m, se, k = K.moyenne_grappes(net, [int(e[0] // 86400) for e in cas])
+        if se is None or k < BANC_JOURS_MIN:
+            avis = f"trop tôt ({k} jour(s), il en faut {BANC_JOURS_MIN})"
+        elif m - 2 * se > 0:
+            avis = "gagne, marge comprise"
+        elif m + 2 * se < 0:
+            avis = "perd, marge comprise"
+        else:
+            avis = "ne se distingue pas de zéro"
+        return (f"- {nom} : {len(cas)} cas sur {k} j, {sum(1 for x in net if x > 0) / len(net) * 100:.0f} % gagnants, "
+                f"net bot à blanc {m:+.2f} %, net Kraken {sum(e[5] for e in cas) / len(cas):+.2f} % ; {avis}")
+
+    temoins = [e for e in evs if e[2] == "temoin"]
+    signaux = [e for e in evs if e[2] == "signal"]
+    if temoins:
+        l.append(ligne("témoin (achat sans raison)", temoins))
+    if signaux:
+        l.append(ligne("signaux bruts (avant tout filtre)", signaux))
+    par = {}
+    for e in signaux:
+        par.setdefault(e[3], []).append(e)
+    for nom, cas in sorted(par.items(), key=lambda x: -len(x[1]))[:6]:
+        l.append(ligne("  " + nom, cas))
+    jours = {}
+    for e in temoins + signaux:
+        jours.setdefault(int(e[0] // 86400), {"temoin": [], "signal": []})[e[2]].append(e[4])
+    ecarts = [sum(j["signal"]) / len(j["signal"]) - sum(j["temoin"]) / len(j["temoin"]) for j in jours.values() if j["signal"] and j["temoin"]]
+    if ecarts:
+        k = len(ecarts)
+        m = sum(ecarts) / k
+        if k < BANC_JOURS_MIN:
+            avis = f"trop tôt pour le dire ({k} jour(s), il en faut {BANC_JOURS_MIN})"
+        else:
+            marge = 2 * (sum((x - m) ** 2 for x in ecarts) / (k - 1)) ** 0.5 / k ** 0.5
+            avis = ("les signaux font mieux que le témoin, marge comprise" if m - marge > 0 else
+                    "les signaux font moins bien que le témoin, marge comprise" if m + marge < 0 else
+                    "les signaux ne se distinguent pas du témoin")
+        l.append(f"- Signaux contre témoin : écart moyen {m:+.2f} % par position sur {k} jour(s) communs ; {avis}.")
+    l.append("- Ces positions sont virtuelles : elles ne donnent aucun droit d'ouvrir et ne promettent aucun gain.")
     return l
 
 

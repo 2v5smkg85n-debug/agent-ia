@@ -2919,6 +2919,13 @@ def tick():
             _lab_o.observer(tous_signaux, prix)
         except Exception:
             pass
+        # BANC D'ENTRAINEMENT (13/12/2026) : une position VIRTUELLE toutes les 2 minutes, dans un carnet a part
+        # (banc_essai.py). Ne lit ni n'ecrit le portefeuille, n'ouvre aucun ordre. Coupure : BANC=0 dans .env.
+        try:
+            import banc_essai as _banc
+            _banc.tic(tous_signaux, prix)
+        except Exception:
+            pass
         if tous_signaux:
             # Les signaux du Professeur Virtuel bypassent l'apprentissage (strategies nouvelles)
             _signaux_prof_avant = [s for s in tous_signaux if _saute_couches(s)]
@@ -3368,6 +3375,13 @@ def boucle():
         try:
             signal.alarm(TEMPS_MAX_TICK)
             tick()
+            try:        # banc d'entrainement : sert aussi les cycles ou le bot s'arrete avant de lire les prix
+                import banc_essai as _banc_r
+                _banc_r.rattrapage(tous_les_prix)
+            except TickTimeout:
+                raise
+            except Exception:
+                pass
         except TickTimeout as e:
             print(f"\n[WATCHDOG] {e}")
             print("    Sauvegarde de l'etat et passage au prochain tick.")

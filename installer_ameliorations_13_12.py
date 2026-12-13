@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """installer_ameliorations_13_12.py — tout ce qui a ete demande le 13/12/2026, en une seule commande.
 
-Six etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
+Sept etapes independantes : si l'une echoue, elle est annulee et dite, les autres continuent.
   1. AGENTS      met a jour les 1000 agents et les 70 veilleurs (installer_agents_mille.py, a la version exacte) :
                  la strategie « hausse_hebdo » a ses 33 agents et son controleur, une proposition ne reste plus
                  « en attente » pour toujours, la memoire du service passe de 500 Mo a 1 500 Mo.
@@ -18,11 +18,16 @@ Six etapes independantes : si l'une echoue, elle est annulee et dite, les autres
                  cryptos en dollars de Kraken, retirees de la cote comprises : agents_mille_donnees.py poser), fait un
                  premier releve (ecart achat-vente, contrat a terme Bitcoin), active le message Telegram des carnets
                  dans agents_mille_etat/reglages.env, relance le service.
+  7. BANC        (13/12, nuit) pose le banc d'entrainement (banc_essai.py : une position VIRTUELLE toutes les 2 minutes,
+                 dans un carnet a part, sans argent), l'appelle depuis le cycle du bot (deux ajouts dans
+                 paper_trading.py), corrige le plafond de risque du cerveau (cerveau.py oubliait les liquidites),
+                 relance le bot. N'est PAS dans les etapes par defaut : ETAPES=1,7.
 Ce script ne lit jamais le contenu de .env, ne touche a aucun filtre, a aucun reglage de trading, ni au mode reel.
 
   python3 installer_ameliorations_13_12.py <version : 40 caracteres>
   python3 installer_ameliorations_13_12.py etat
   python3 installer_ameliorations_13_12.py annuler       (agents d'avant, kraken_paper.py d'avant, droits d'avant)
+  python3 installer_ameliorations_13_12.py retirer_banc  (seulement l'etape 7 : paper_trading.py et cerveau.py d'avant)
 Options : SANS_REDEMARRAGE=1 (ne relance aucun service), ETAPES=1,3 (seulement ces etapes).
 """
 import json
@@ -325,6 +330,114 @@ def etape_kraken(version):
     return True, "positions oubliees soldees ; " + suite
 
 
+# ------------------------------------------------------------------ 7. banc d'entrainement
+ANCRE_BANC_TIC = """            _lab_o.observer(tous_signaux, prix)
+        except Exception:
+            pass
+"""
+POSE_BANC_TIC = """        # BANC D'ENTRAINEMENT (13/12/2026) : une position VIRTUELLE toutes les 2 minutes, dans un carnet a part
+        # (banc_essai.py). Ne lit ni n'ecrit le portefeuille, n'ouvre aucun ordre. Coupure : BANC=0 dans .env.
+        try:
+            import banc_essai as _banc
+            _banc.tic(tous_signaux, prix)
+        except Exception:
+            pass
+"""
+ANCRE_BANC_BOUCLE = """            signal.alarm(TEMPS_MAX_TICK)
+            tick()
+"""
+POSE_BANC_BOUCLE = """            try:        # banc d'entrainement : sert aussi les cycles ou le bot s'arrete avant de lire les prix
+                import banc_essai as _banc_r
+                _banc_r.rattrapage(tous_les_prix)
+            except TickTimeout:
+                raise
+            except Exception:
+                pass
+"""
+ANCRE_CERVEAU = '_pe0.blocage_global({"positions": positions})'
+POSE_CERVEAU = '_pe0.blocage_global({"positions": positions, "liquidites": liquidites})'
+GARDE_BANC = {"paper_trading.py": "paper_trading.py.avant_banc", "cerveau.py": "cerveau.py.avant_banc"}
+
+
+def poser_banc(ancien):
+    """Le texte de paper_trading.py avec les deux appels du banc. Rend (texte, etat) : 'deja', 'pose' ou le message d'arret."""
+    if "banc_essai" in ancien:
+        return ancien, "deja"
+    for nom, ancre in (("l'appel du laboratoire", ANCRE_BANC_TIC), ("la boucle", ANCRE_BANC_BOUCLE)):
+        if ancien.count(ancre) != 1:
+            return ancien, f"paper_trading.py du serveur n'a pas la forme attendue ({nom})"
+    if "class TickTimeout" not in ancien or "def tous_les_prix(" not in ancien:
+        return ancien, "paper_trading.py du serveur n'a pas la forme attendue (noms absents)"
+    texte = ancien.replace(ANCRE_BANC_TIC, ANCRE_BANC_TIC + POSE_BANC_TIC).replace(ANCRE_BANC_BOUCLE, ANCRE_BANC_BOUCLE + POSE_BANC_BOUCLE)
+    try:
+        compile(texte, "paper_trading.py", "exec")
+    except Exception as e:
+        return ancien, f"paper_trading.py avec le banc ne se compile pas ({str(e)[:80]})"
+    return texte, "pose"
+
+
+def corriger_cerveau(ancien):
+    """Le texte de cerveau.py ou le plafond de risque compte les liquidites. Rend (texte, etat) : 'deja', 'pose' ou le message."""
+    if POSE_CERVEAU in ancien:
+        return ancien, "deja"
+    if ancien.count(ANCRE_CERVEAU) != 1 or "liquidites" not in ancien.split(ANCRE_CERVEAU)[0].rsplit("def decider(", 1)[-1].split(")", 1)[0]:
+        return ancien, "cerveau.py du serveur n'a pas la forme attendue"
+    texte = ancien.replace(ANCRE_CERVEAU, POSE_CERVEAU)
+    try:
+        compile(texte, "cerveau.py", "exec")
+    except Exception as e:
+        return ancien, f"cerveau.py corrige ne se compile pas ({str(e)[:80]})"
+    return texte, "pose"
+
+
+def etape_banc(version):
+    bot_py, cerveau_py = os.path.join(RACINE, "paper_trading.py"), os.path.join(RACINE, "cerveau.py")
+    try:
+        module = _telecharger(version, "banc_essai.py")
+        compile(module, "banc_essai.py", "exec")
+    except Exception as e:
+        return False, f"banc_essai.py n'a pas pu etre telecharge ({str(e)[:100]}) ; rien n'a ete change"
+    avant_bot = _lire(bot_py)
+    texte_bot, etat_bot = poser_banc(avant_bot)
+    if etat_bot not in ("deja", "pose"):
+        return False, etat_bot + " ; rien n'a ete change"
+    avant_cerveau, texte_cerveau, etat_cerveau = None, None, "absent"
+    if os.path.isfile(cerveau_py):
+        avant_cerveau = _lire(cerveau_py)
+        texte_cerveau, etat_cerveau = corriger_cerveau(avant_cerveau)
+    os.makedirs(GARDE, exist_ok=True)
+    module_avant = _lire(os.path.join(RACINE, "banc_essai.py")) if os.path.isfile(os.path.join(RACINE, "banc_essai.py")) else None
+    _ecrire(os.path.join(RACINE, "banc_essai.py"), module)
+    if etat_bot == "pose":
+        if not os.path.isfile(os.path.join(GARDE, GARDE_BANC["paper_trading.py"])):
+            shutil.copy2(bot_py, os.path.join(GARDE, GARDE_BANC["paper_trading.py"]))
+        _ecrire(bot_py, texte_bot)
+    if etat_cerveau == "pose":
+        if not os.path.isfile(os.path.join(GARDE, GARDE_BANC["cerveau.py"])):
+            shutil.copy2(cerveau_py, os.path.join(GARDE, GARDE_BANC["cerveau.py"]))
+        _ecrire(cerveau_py, texte_cerveau)
+    _noter(banc_pose=True)
+    note_cerveau = {"pose": "plafond de risque du cerveau corrige", "deja": "cerveau deja corrige",
+                    "absent": "cerveau.py absent (non corrige)"}.get(etat_cerveau, "cerveau NON corrige (" + etat_cerveau + ")")
+    change = etat_bot == "pose" or etat_cerveau == "pose" or module != module_avant
+    if not change:
+        return True, "banc deja pose, " + note_cerveau + " ; rien a relancer"
+    if not _actif(SERVICE_BOT):
+        return True, "banc pose, " + note_cerveau + " ; le bot ne tournait pas : il les prendra a son prochain lancement"
+    if not _sudo("systemctl", "restart", SERVICE_BOT):
+        return True, "banc pose, " + note_cerveau + f" ; bot NON relance (sudo indisponible ou relances coupees) : sudo systemctl restart {SERVICE_BOT}"
+    if _attendre_actif(SERVICE_BOT):
+        return True, "banc pose, " + note_cerveau + " ; bot relance, premiere position virtuelle au prochain cycle"
+    if etat_bot == "pose":
+        _ecrire(bot_py, avant_bot)
+    if etat_cerveau == "pose":
+        _ecrire(cerveau_py, avant_cerveau)
+    _sudo("systemctl", "restart", SERVICE_BOT)
+    ok = _attendre_actif(SERVICE_BOT)
+    return False, ("RETOUR ARRIERE : le bot ne repartait pas, paper_trading.py et cerveau.py d'avant ont ete remis, "
+                   + ("le bot tourne." if ok else f"ATTENTION : le bot ne tourne pas (sudo systemctl status {SERVICE_BOT})."))
+
+
 # ------------------------------------------------------------------ 4. programmes au code ancien
 def programmes_anciens():
     """[(script, service, fichiers modifies depuis le lancement)] d'apres les veilleurs. None s'ils sont absents."""
@@ -441,7 +554,7 @@ def installer(version):
     etapes = [(1, "AGENTS", lambda: etape_agents(version)), (2, "HISTORIQUE", etape_historique),
               (3, "KRAKEN VIRTUEL", lambda: etape_kraken(version)),
               (4, "PROGRAMMES", lambda: etape_programmes(deja=(SERVICE_AGENTS,))), (5, "REGLAGES", etape_reglages),
-              (6, "DONNEES DES AGENTS", etape_donnees)]
+              (6, "DONNEES DES AGENTS", etape_donnees), (7, "BANC D'ENTRAINEMENT", lambda: etape_banc(version))]
     bilan = []
     for n, nom, faire in etapes:
         if n not in choix:
@@ -485,9 +598,32 @@ def etat():
         _lancer(["agents_mille_archive.py", "etat"], 120)
     if os.path.isfile(os.path.join(RACINE, "agents_mille_donnees.py")):
         _lancer(["agents_mille_donnees.py", "etat"], 120)
+    if os.path.isfile(os.path.join(RACINE, "banc_essai.py")):
+        _lancer(["banc_essai.py", "etat"], 60)
     if os.path.isfile(os.path.join(RACINE, "kraken_paper.py")) and "def orphelines(" in _lire(os.path.join(RACINE, "kraken_paper.py")):
         _lancer(["kraken_paper.py", "orphelines"], 60)
     return 0
+
+
+def retirer_banc():
+    """Remet paper_trading.py et cerveau.py d'avant le banc (etape 7) et relance le bot. Ne touche a rien d'autre."""
+    remis = []
+    for nom, copie in GARDE_BANC.items():
+        garde = os.path.join(GARDE, copie)
+        if os.path.isfile(garde):
+            shutil.copy2(garde, os.path.join(RACINE, nom))
+            os.remove(garde)
+            remis.append(nom)
+    if not remis:
+        return 0
+    relance = _sudo("systemctl", "restart", SERVICE_BOT) and _attendre_actif(SERVICE_BOT)
+    dire("--- banc d'entrainement retire : " + ", ".join(remis) + " d'avant remis" + (" ; bot relance." if relance else " ; bot non relance (il gardera le banc en memoire jusqu'a sa prochaine relance)."))
+    dire("    Le carnet du banc reste sur le disque (banc_essai_etat.json, banc_essai_eval.jsonl) : plus rien ne l'ecrit.")
+    try:
+        _noter(banc_pose=False)
+    except Exception:
+        pass
+    return len(remis)
 
 
 def annuler():
@@ -505,6 +641,7 @@ def annuler():
         relance = _sudo("systemctl", "restart", SERVICE_BOT) and _attendre_actif(SERVICE_BOT)
         dire("--- kraken_paper.py d'avant remis" + (" ; bot relance." if relance else " ; bot non relance (il gardera l'ancien code en memoire jusqu'a sa prochaine relance)."))
         dire(f"    Les positions soldees le restent ; le portefeuille virtuel d'avant est garde dans {GARDE}.")
+    retirer_banc()
     if "env_mode" in f:
         try:
             os.chmod(os.path.join(RACINE, ".env"), int(f["env_mode"]))
@@ -536,4 +673,8 @@ if __name__ == "__main__":
         sys.exit(etat())
     if args and args[0] == "annuler":
         sys.exit(annuler())
+    if args and args[0] == "retirer_banc":
+        if not retirer_banc():
+            dire("Rien a retirer : le banc d'entrainement n'a pas ete pose par ce script.")
+        sys.exit(0)
     sys.exit(installer(args[0].strip().lower() if args else ""))

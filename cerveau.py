@@ -524,7 +524,7 @@ def decider(prix_data, rsi_data, patterns_data, lignes_marche, positions, liquid
     # l'ouverture, inutile de depenser un appel de modele (quotas sans cle limites, modele local lent).
     try:
         import porte_entree as _pe0
-        _bloque, _ = _pe0.blocage_global({"positions": positions})
+        _bloque, _ = _pe0.blocage_global({"positions": positions, "liquidites": liquidites})
     except Exception:
         _bloque = None
     if _bloque:
