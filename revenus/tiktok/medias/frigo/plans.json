@@ -1,5 +1,5 @@
 {
- "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque.",
+ "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque. acteurs : les personnages de l'image qui jouent (jeu.py) — boite [x0, y0, x1, y1], yeux [[cx, cy, rx, ry]], bouche {c, type ouverte/fermee, angle, repos}, geste (respire, descend, tremble, marche, agite, trace, guette, dort, fige).",
  "plans": [
   {
    "nom": "rosie",
@@ -26,6 +26,41 @@
    ],
    "effets": [
     "neons"
+   ],
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.14,
+      0.05,
+      0.77,
+      0.47
+     ],
+     "yeux": [
+      [
+       0.4996,
+       0.3153,
+       0.0621,
+       0.0316
+      ],
+      [
+       0.654,
+       0.2876,
+       0.0411,
+       0.0338
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.623,
+       0.36,
+       0.036,
+       0.016
+      ],
+      "type": "ouverte",
+      "angle": -20
+     }
+    }
    ]
   },
   {
@@ -53,6 +88,62 @@
    ],
    "effets": [
     "neons"
+   ],
+   "acteurs": [
+    {
+     "nom": "bruno",
+     "boite": [
+      0.05,
+      0.25,
+      0.34,
+      0.42
+     ]
+    },
+    {
+     "nom": "marcel",
+     "boite": [
+      0.33,
+      0.31,
+      0.5,
+      0.46
+     ]
+    },
+    {
+     "nom": "rosie",
+     "boite": [
+      0.12,
+      0.39,
+      0.35,
+      0.5
+     ]
+    },
+    {
+     "nom": "kiki",
+     "boite": [
+      0.41,
+      0.41,
+      0.54,
+      0.51
+     ]
+    },
+    {
+     "nom": "gaby",
+     "boite": [
+      0.52,
+      0.31,
+      0.7,
+      0.49
+     ]
+    },
+    {
+     "nom": "doyen",
+     "boite": [
+      0.7,
+      0.36,
+      0.93,
+      0.52
+     ]
+    }
    ]
   },
   {
@@ -80,6 +171,41 @@
    ],
    "effets": [
     "neons"
+   ],
+   "acteurs": [
+    {
+     "nom": "marcel",
+     "boite": [
+      0.2,
+      0.08,
+      0.8,
+      0.58
+     ],
+     "yeux": [
+      [
+       0.445,
+       0.255,
+       0.06,
+       0.014
+      ],
+      [
+       0.625,
+       0.241,
+       0.058,
+       0.015
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.555,
+       0.312,
+       0.075,
+       0.006
+      ],
+      "type": "fermee",
+      "angle": -14
+     }
+    }
    ]
   },
   {
@@ -107,6 +233,123 @@
    ],
    "effets": [
     "neons"
+   ],
+   "acteurs": [
+    {
+     "nom": "main",
+     "boite": [
+      0.1,
+      0.02,
+      0.94,
+      0.4
+     ],
+     "geste": "descend"
+    },
+    {
+     "nom": "rosie",
+     "boite": [
+      0.06,
+      0.41,
+      0.41,
+      0.67
+     ],
+     "geste": "tremble",
+     "yeux": [
+      [
+       0.2587,
+       0.5065,
+       0.025,
+       0.017
+      ],
+      [
+       0.3433,
+       0.496,
+       0.0272,
+       0.0137
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.325,
+       0.55,
+       0.022,
+       0.02
+      ],
+      "type": "ouverte",
+      "angle": 0,
+      "repos": 1.0
+     }
+    },
+    {
+     "nom": "kiki",
+     "boite": [
+      0.39,
+      0.47,
+      0.63,
+      0.67
+     ],
+     "geste": "tremble",
+     "yeux": [
+      [
+       0.495,
+       0.532,
+       0.04,
+       0.017
+      ],
+      [
+       0.5613,
+       0.5212,
+       0.024,
+       0.0069
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.555,
+       0.565,
+       0.025,
+       0.014
+      ],
+      "type": "ouverte",
+      "angle": -10,
+      "repos": 1.0
+     }
+    },
+    {
+     "nom": "marcel",
+     "boite": [
+      0.59,
+      0.38,
+      1.0,
+      0.67
+     ],
+     "geste": "tremble",
+     "yeux": [
+      [
+       0.7243,
+       0.4486,
+       0.0352,
+       0.0116
+      ],
+      [
+       0.8126,
+       0.4328,
+       0.0323,
+       0.0129
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.795,
+       0.49,
+       0.045,
+       0.02
+      ],
+      "type": "ouverte",
+      "angle": -18,
+      "repos": 1.0
+     }
+    }
    ]
   },
   {
@@ -129,6 +372,75 @@
    ],
    "effets": [
     "neons"
+   ],
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.11,
+      0.24,
+      0.49,
+      0.53
+     ],
+     "yeux": [
+      [
+       0.3082,
+       0.3873,
+       0.0394,
+       0.0182
+      ],
+      [
+       0.4035,
+       0.3846,
+       0.0299,
+       0.0185
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.33,
+       0.415,
+       0.027,
+       0.008
+      ],
+      "type": "ouverte",
+      "angle": -5,
+      "repos": 0.9
+     }
+    },
+    {
+     "nom": "kiki",
+     "boite": [
+      0.57,
+      0.3,
+      0.87,
+      0.53
+     ],
+     "yeux": [
+      [
+       0.6491,
+       0.4038,
+       0.0252,
+       0.0162
+      ],
+      [
+       0.7235,
+       0.3956,
+       0.0362,
+       0.0171
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.7,
+       0.425,
+       0.022,
+       0.005
+      ],
+      "type": "fermee",
+      "angle": -8
+     }
+    }
    ]
   },
   {
@@ -157,7 +469,77 @@
    "effets": [
     "neons"
    ],
-   "depuis": 2
+   "depuis": 2,
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.03,
+      0.17,
+      0.53,
+      0.59
+     ],
+     "yeux": [
+      [
+       0.3016,
+       0.3483,
+       0.0527,
+       0.0265
+      ],
+      [
+       0.428,
+       0.3232,
+       0.0378,
+       0.027
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.405,
+       0.393,
+       0.036,
+       0.018
+      ],
+      "type": "ouverte",
+      "angle": -12,
+      "repos": 0.8
+     }
+    },
+    {
+     "nom": "marcel",
+     "boite": [
+      0.45,
+      0.14,
+      0.94,
+      0.58
+     ],
+     "yeux": [
+      [
+       0.6,
+       0.29,
+       0.05,
+       0.013
+      ],
+      [
+       0.722,
+       0.269,
+       0.052,
+       0.015
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.7,
+       0.335,
+       0.058,
+       0.017
+      ],
+      "type": "ouverte",
+      "angle": -22,
+      "repos": 0.75
+     }
+    }
+   ]
   },
   {
    "nom": "kiki",
@@ -180,7 +562,42 @@
    "effets": [
     "neons"
    ],
-   "depuis": 2
+   "depuis": 2,
+   "acteurs": [
+    {
+     "nom": "kiki",
+     "boite": [
+      0.14,
+      0.24,
+      0.54,
+      0.57
+     ],
+     "yeux": [
+      [
+       0.3168,
+       0.3762,
+       0.0383,
+       0.0216
+      ],
+      [
+       0.4347,
+       0.3546,
+       0.0398,
+       0.0239
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.385,
+       0.402,
+       0.033,
+       0.008
+      ],
+      "type": "fermee",
+      "angle": -10
+     }
+    }
+   ]
   },
   {
    "nom": "gaby",
@@ -203,7 +620,42 @@
    "effets": [
     "neons"
    ],
-   "depuis": 2
+   "depuis": 2,
+   "acteurs": [
+    {
+     "nom": "gaby",
+     "boite": [
+      0.12,
+      0.07,
+      0.84,
+      0.63
+     ],
+     "yeux": [
+      [
+       0.465,
+       0.257,
+       0.055,
+       0.017
+      ],
+      [
+       0.655,
+       0.243,
+       0.05,
+       0.017
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.555,
+       0.288,
+       0.05,
+       0.007
+      ],
+      "type": "fermee",
+      "angle": -8
+     }
+    }
+   ]
   },
   {
    "nom": "conseil",
@@ -231,7 +683,88 @@
    "effets": [
     "neons"
    ],
-   "depuis": 3
+   "depuis": 3,
+   "acteurs": [
+    {
+     "nom": "marcel",
+     "boite": [
+      0.31,
+      0.11,
+      0.7,
+      0.37
+     ],
+     "yeux": [
+      [
+       0.465,
+       0.195,
+       0.035,
+       0.009
+      ],
+      [
+       0.56,
+       0.184,
+       0.035,
+       0.009
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.535,
+       0.225,
+       0.045,
+       0.012
+      ],
+      "type": "ouverte",
+      "angle": -18,
+      "repos": 0.8
+     }
+    },
+    {
+     "nom": "rosie",
+     "boite": [
+      0.0,
+      0.32,
+      0.25,
+      0.48
+     ]
+    },
+    {
+     "nom": "gaby",
+     "boite": [
+      0.13,
+      0.42,
+      0.4,
+      0.62
+     ]
+    },
+    {
+     "nom": "kiki",
+     "boite": [
+      0.4,
+      0.47,
+      0.6,
+      0.62
+     ]
+    },
+    {
+     "nom": "doyen",
+     "boite": [
+      0.6,
+      0.43,
+      0.92,
+      0.63
+     ]
+    },
+    {
+     "nom": "bruno",
+     "boite": [
+      0.72,
+      0.26,
+      1.0,
+      0.5
+     ]
+    }
+   ]
   },
   {
    "nom": "porte",
@@ -254,7 +787,27 @@
    "effets": [
     "neons"
    ],
-   "depuis": 4
+   "depuis": 4,
+   "acteurs": [
+    {
+     "nom": "kiki",
+     "boite": [
+      0.27,
+      0.31,
+      0.55,
+      0.52
+     ]
+    },
+    {
+     "nom": "rosie",
+     "boite": [
+      0.5,
+      0.21,
+      0.87,
+      0.51
+     ]
+    }
+   ]
   },
   {
    "nom": "bruno",
@@ -277,7 +830,42 @@
    "effets": [
     "neons"
    ],
-   "depuis": 5
+   "depuis": 5,
+   "acteurs": [
+    {
+     "nom": "bruno",
+     "boite": [
+      0.06,
+      0.02,
+      0.9,
+      0.59
+     ],
+     "yeux": [
+      [
+       0.49,
+       0.207,
+       0.04,
+       0.012
+      ],
+      [
+       0.6,
+       0.215,
+       0.04,
+       0.012
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.52,
+       0.238,
+       0.05,
+       0.006
+      ],
+      "type": "fermee",
+      "angle": 5
+     }
+    }
+   ]
   },
   {
    "nom": "bord",
@@ -306,7 +894,53 @@
     "neons"
    ],
    "depuis": 5,
-   "jusqua": 6
+   "jusqua": 6,
+   "acteurs": [
+    {
+     "nom": "bruno",
+     "boite": [
+      0.05,
+      0.08,
+      0.6,
+      0.55
+     ],
+     "yeux": [
+      [
+       0.275,
+       0.247,
+       0.03,
+       0.013
+      ],
+      [
+       0.355,
+       0.262,
+       0.03,
+       0.013
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.305,
+       0.283,
+       0.055,
+       0.008
+      ],
+      "type": "ouverte",
+      "angle": 12,
+      "repos": 1.0
+     }
+    },
+    {
+     "nom": "doyen",
+     "boite": [
+      0.4,
+      0.27,
+      0.98,
+      0.62
+     ],
+     "geste": "dort"
+    }
+   ]
   },
   {
    "nom": "doyen",
@@ -329,7 +963,18 @@
    "effets": [
     "neons"
    ],
-   "depuis": 5
+   "depuis": 5,
+   "acteurs": [
+    {
+     "nom": "doyen",
+     "boite": [
+      0.13,
+      0.15,
+      0.8,
+      0.61
+     ]
+    }
+   ]
   },
   {
    "nom": "bac",
@@ -358,7 +1003,42 @@
    "effets": [
     "neons"
    ],
-   "depuis": 8
+   "depuis": 8,
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.2,
+      0.12,
+      0.8,
+      0.59
+     ],
+     "yeux": [
+      [
+       0.5068,
+       0.3135,
+       0.0614,
+       0.0316
+      ],
+      [
+       0.6536,
+       0.2875,
+       0.0408,
+       0.0338
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.605,
+       0.357,
+       0.036,
+       0.015
+      ],
+      "type": "ouverte",
+      "angle": -15
+     }
+    }
+   ]
   },
   {
    "nom": "moitie",
@@ -386,7 +1066,76 @@
    "effets": [
     "neons"
    ],
-   "depuis": 10
+   "depuis": 10,
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.03,
+      0.16,
+      0.47,
+      0.54
+     ],
+     "yeux": [
+      [
+       0.2925,
+       0.3177,
+       0.0458,
+       0.0256
+      ],
+      [
+       0.3916,
+       0.2932,
+       0.0266,
+       0.0259
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.372,
+       0.345,
+       0.014,
+       0.012
+      ],
+      "type": "ouverte",
+      "angle": 0,
+      "repos": 0.9
+     }
+    },
+    {
+     "nom": "marcel",
+     "boite": [
+      0.43,
+      0.13,
+      0.9,
+      0.54
+     ],
+     "yeux": [
+      [
+       0.505,
+       0.268,
+       0.022,
+       0.01
+      ],
+      [
+       0.5673,
+       0.2554,
+       0.034,
+       0.0145
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.535,
+       0.315,
+       0.03,
+       0.006
+      ],
+      "type": "fermee",
+      "angle": 20
+     }
+    }
+   ]
   },
   {
    "nom": "dehors",
@@ -407,7 +1156,42 @@
     ]
    ],
    "effets": [],
-   "depuis": 11
+   "depuis": 11,
+   "acteurs": [
+    {
+     "nom": "rosie",
+     "boite": [
+      0.18,
+      0.12,
+      0.8,
+      0.59
+     ],
+     "yeux": [
+      [
+       0.4989,
+       0.3103,
+       0.0475,
+       0.0278
+      ],
+      [
+       0.6524,
+       0.291,
+       0.0396,
+       0.0296
+      ]
+     ],
+     "bouche": {
+      "c": [
+       0.6,
+       0.357,
+       0.034,
+       0.014
+      ],
+      "type": "ouverte",
+      "angle": -18
+     }
+    }
+   ]
   },
   {
    "nom": "liste",

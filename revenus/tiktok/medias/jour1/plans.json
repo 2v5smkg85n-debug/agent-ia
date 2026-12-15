@@ -1,5 +1,5 @@
 {
- "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque.",
+ "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque. acteurs : les personnages de l'image qui jouent (jeu.py) — boite [x0, y0, x1, y1], yeux [[cx, cy, rx, ry]], bouche {c, type ouverte/fermee, angle, repos}, geste (respire, descend, tremble, marche, agite, trace, guette, dort, fige).",
  "plans": [
   {
    "nom": "lea",
@@ -24,7 +24,32 @@
      1.5
     ]
    ],
-   "effets": []
+   "effets": [],
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.0,
+      0.04,
+      0.74,
+      0.78
+     ],
+     "yeux": [
+      [
+       0.408,
+       0.164,
+       0.03,
+       0.009
+      ],
+      [
+       0.553,
+       0.165,
+       0.03,
+       0.009
+      ]
+     ]
+    }
+   ]
   },
   {
    "nom": "rue",
@@ -49,7 +74,19 @@
      1.3
     ]
    ],
-   "effets": []
+   "effets": [],
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.45,
+      0.35,
+      0.63,
+      0.58
+     ],
+     "geste": "marche"
+    }
+   ]
   },
   {
    "nom": "regards",
@@ -74,7 +111,32 @@
      1.4
     ]
    ],
-   "effets": []
+   "effets": [],
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.27,
+      0.21,
+      0.65,
+      0.85
+     ],
+     "yeux": [
+      [
+       0.49,
+       0.261,
+       0.014,
+       0.005
+      ],
+      [
+       0.533,
+       0.261,
+       0.014,
+       0.005
+      ]
+     ]
+    }
+   ]
   },
   {
    "nom": "foule",
@@ -101,7 +163,19 @@
     ]
    ],
    "effets": [],
-   "depuis": 2
+   "depuis": 2,
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.42,
+      0.47,
+      0.56,
+      0.69
+     ],
+     "geste": "marche"
+    }
+   ]
   },
   {
    "nom": "fenetre",
@@ -141,7 +215,19 @@
      1.3
     ]
    ],
-   "effets": []
+   "effets": [],
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.0,
+      0.02,
+      0.74,
+      0.72
+     ],
+     "geste": "agite"
+    }
+   ]
   },
   {
    "nom": "reveil",
@@ -210,7 +296,19 @@
    ],
    "effets": [],
    "depuis": 2,
-   "jusqua": 2
+   "jusqua": 2,
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.0,
+      0.0,
+      0.27,
+      0.55
+     ],
+     "geste": "trace"
+    }
+   ]
   },
   {
    "nom": "craie",
@@ -273,7 +371,18 @@
     ]
    ],
    "effets": [],
-   "depuis": 4
+   "depuis": 4,
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.2,
+      0.24,
+      0.52,
+      0.73
+     ]
+    }
+   ]
   },
   {
    "nom": "emile",
@@ -303,7 +412,33 @@
     "voyants",
     "poussiere"
    ],
-   "depuis": 5
+   "depuis": 5,
+   "acteurs": [
+    {
+     "nom": "emile",
+     "boite": [
+      0.42,
+      0.09,
+      0.78,
+      0.62
+     ],
+     "geste": "guette",
+     "yeux": [
+      [
+       0.591,
+       0.184,
+       0.02,
+       0.007
+      ],
+      [
+       0.669,
+       0.172,
+       0.02,
+       0.007
+      ]
+     ]
+    }
+   ]
   },
   {
    "nom": "banc",
@@ -351,7 +486,18 @@
     ]
    ],
    "effets": [],
-   "depuis": 6
+   "depuis": 6,
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.13,
+      0.13,
+      0.43,
+      0.8
+     ]
+    }
+   ]
   },
   {
    "nom": "radio",
@@ -455,7 +601,19 @@
    "effets": [
     "poussiere"
    ],
-   "depuis": 10
+   "depuis": 10,
+   "acteurs": [
+    {
+     "nom": "lea",
+     "boite": [
+      0.0,
+      0.46,
+      1.0,
+      1.0
+     ],
+     "geste": "dort"
+    }
+   ]
   },
   {
    "nom": "chambre",

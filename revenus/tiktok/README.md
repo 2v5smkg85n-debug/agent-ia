@@ -39,6 +39,7 @@ Réglages `.env` (facultatifs) : `STUDIO_DUREE` (40 = durée visée en secondes 
 `STUDIO_PHOTOS=0` (revenir aux décors dessinés pour toutes les séries), `STUDIO_DEFILE=0` (tunnel figé), `STUDIO_VIBRATION=0` (cabine sans vibration),
 `STUDIO_PLAN_MAXI` (durée maximale d'un plan photographique, en secondes : 2.4 en mode viral, 3.4 en mode classique),
 `STUDIO_STYLE=classique` (le montage d'avant le 15 décembre), `STUDIO_APERCU=0` (pas d'images éclair en ouverture), `STUDIO_BRUITAGES` (1 = volume des bruitages, 0 = aucun).
+`STUDIO_JEU=0` (personnages immobiles : les images redeviennent de simples photos animées).
 
 ## La durée : 40 secondes par défaut
 
@@ -217,6 +218,34 @@ Mêmes fiches que la ligne 13 (`medias/<série>/plans.json`). Deux réglages com
 `depuis` (l'image n'existe pas avant cet épisode : la tour à partir du 2, la chambre au 10, la vraie liste au 12) et `jusqua`
 (elle disparaît ensuite : le premier trait de craie ne sert qu'à l'épisode 2). Chaque image a sa carte de profondeur (`_prof.png`) :
 sans elle, l'image reste fixe au lieu de bouger en relief.
+
+### Le jeu des personnages (16 décembre 2026)
+
+Dans « Le Frigo » et « Jour 1 », les personnages bougent sur leur image, sans clip vidéo et sans rien générer : tout est calculé au
+rendu par `jeu.py` (pillow + numpy), à partir de l'image de la série et de sa carte de profondeur.
+
+- Le corps : respiration, léger balancement, petit saut sur les syllabes quand le personnage parle, sursaut à la première
+  syllabe ; les autres se penchent vers celui qui parle. La carte de profondeur détache le personnage du décor : le fond ne bouge pas.
+- Le visage : les paupières se ferment (un battement toutes les trois secondes environ, parfois double) ; la bouche suit la voix
+  (une bouche ouverte se resserre et s'élargit, une bouche fermée s'ouvre).
+- Les gestes (`geste` dans la fiche) : `descend` (la Main), `tremble` (la peur), `marche`, `agite` (une main devant un visage),
+  `trace` (la craie), `guette`, `dort`, `fige` (ne bouge jamais). Sans geste, le personnage respire.
+- Qui parle quand : le narrateur de la série (`"animation": {"jeu": "dessin", "moi": "rosie"}` dans `bible.json`) parle pendant le
+  récit ; « Marcel dit : … » fait parler Marcel, et le premier plan de sa phrase le montre (on le voit la dire).
+- Deux styles : `dessin` (« Le Frigo » : ampleur franche, bouches animées) et `photo` (« Jour 1 » : respiration, regard et gestes
+  seulement, aucune bouche déformée sur un vrai visage ; les passants figés par l'histoire ne sont pas déclarés, ils restent immobiles).
+
+Déclarer un personnage sur une image, dans `medias/<série>/plans.json` (fractions de l'image, 0 à 1) :
+
+```json
+"acteurs": [{"nom": "marcel", "boite": [0.2, 0.15, 0.8, 0.9],
+             "yeux": [[0.41, 0.36, 0.05, 0.03], [0.6, 0.36, 0.05, 0.03]],
+             "bouche": {"c": [0.5, 0.5, 0.09, 0.02], "type": "fermee", "angle": 0}, "geste": "respire"}]
+```
+
+`yeux` et `bouche` sont facultatifs (un personnage vu de loin respire et se penche, sans battement de paupières). Limites : c'est une
+animation de marionnette sur image fixe ; les bras et les jambes ne se plient pas comme dans un vrai clip. Le calcul allonge le rendu
+d'environ 15 %. « Numéro inconnu » n'est pas concerné : son écran de téléphone est déjà animé. `STUDIO_JEU=0` coupe tout.
 
 ## La voix (ce qui fait rester)
 

@@ -758,6 +758,16 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     except Exception as ex:
         ecran = None
         _log(f"Écran de téléphone indisponible ({ex}) : montage habituel.")
+    try:  # le jeu des personnages : chaque plan sait qui parle quand (jeu.py)
+        import jeu
+        import photos
+        regl_jeu = jeu.reglages(serie, texte, mots)
+        if regl_jeu:
+            jeu.montrer_qui_parle(plans, photos.banque(serie.get("id")), numero, regl_jeu)
+            for p_ in plans:
+                p_["jeu"] = regl_jeu
+    except Exception as ex:
+        _log(f"Jeu des personnages indisponible ({ex}) : images animées sans lui.")
     if nerveux:  # trois images de la suite en ouverture
         plans = viral.apercu(plans)
     BILAN.clear()
@@ -1382,6 +1392,11 @@ def cmd_test():
                 clips = [c for n in bq.noms for c in bq.clips(photos.PREFIXE + n)]
                 if clips and photos.clips_actifs():
                     rapport.append((f"clips vidéo de « {s['titre']} » : {len(clips)} ({sum(d for _, d in clips):.0f} s)", True))
+                import jeu
+                joueurs = [n for n in bq.noms if bq.fiches[n].get("acteurs")]
+                if joueurs and jeu.actif() and (s.get("animation") or {}).get("jeu") in ("dessin", "photo"):
+                    nb = sum(len(bq.fiches[n]["acteurs"]) for n in joueurs)
+                    rapport.append((f"jeu des personnages de « {s['titre']} » : {nb} personnages sur {len(joueurs)} images", True))
     except Exception as ex:
         print(f"INFO plans photographiques indisponibles ({ex}) : décors dessinés pour toutes les séries")
     try:  # le programme : les séries qui passent d'abord, et l'épisode que le studio fabriquera au prochain passage

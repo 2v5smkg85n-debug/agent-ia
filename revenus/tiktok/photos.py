@@ -10,6 +10,8 @@ avec elles plutôt qu'avec les décors dessinés de scenes.py. Chaque image vit 
   limitée aux zones lointaines de la carte de profondeur), et la cabine vibre au passage des joints de rail ;
 - lumière : les néons froids vacillent, les lampes chaudes respirent ou suivent la voix,
   les lumières du tunnel passent sur la cabine, la poussière flotte dans les faisceaux ;
+- jeu des personnages : là où plans.json déclare des « acteurs », ils respirent, clignent des yeux, parlent quand la
+  voix parle et réagissent (jeu.py) ; le décor derrière eux ne bouge pas ;
 - pellicule : vignettage et grain refaits à chaque image.
 
 Clips : quand une image possède un vrai clip vidéo (medias/<serie>/clips/<nom>_01.mp4, tourné à partir d'elle),
@@ -18,7 +20,7 @@ prend le passage suivant du clip ; quand il est épuisé, ou s'il est illisible,
 
 Rien n'est téléchargé ni généré au rendu : pillow + numpy suffisent, comme pour les décors dessinés (ffmpeg lit les clips).
 STUDIO_PHOTOS=0 force les décors dessinés ; STUDIO_CLIPS=0 garde les photos animées partout ;
-STUDIO_DEFILE=0 fige le tunnel ; STUDIO_VIBRATION=0 coupe les vibrations.
+STUDIO_DEFILE=0 fige le tunnel ; STUDIO_VIBRATION=0 coupe les vibrations ; STUDIO_JEU=0 fige les personnages.
 """
 import json
 import math
@@ -454,6 +456,16 @@ def fabriquer(plan):
     grains_p = [(_hasard(graine, k, 1), _hasard(graine, k, 2), 0.004 + 0.012 * _hasard(graine, k, 3),
                  1.0 + 2.2 * _hasard(graine, k, 4), _hasard(graine, k, 6) * 6.28) for k in range(34)] if "poussiere" in effets else []
     couleur_p = Image.new("RGB", (LARGEUR, HAUTEUR), (255, 232, 190))
+    # --- le jeu : les personnages de l'image respirent, clignent des yeux, parlent (jeu.py)
+    acteurs = None
+    try:
+        import jeu
+        acteurs = jeu.preparer(fiche, plan, (ws, hs), prof)
+    except Exception:
+        acteurs = None
+
+    def relief_px(x, y):
+        return _relief(prof, x / ws, y / hs)
 
     def plein(tl, p, v, i, zoom, glisse=0.0, tremble=(0.0, 0.0), noirceur=0.0):
         """L'image du plan à l'instant tl (s) : caméra + relief + lumières + pellicule, en 1080×1920."""
@@ -487,8 +499,13 @@ def fabriquer(plan):
             lat = 13.0 * math.sin(tl * 0.85 + phase) * cote
             fuite = 0.052 * (e if camera == "avant" else 1 - e)
         haut = 6.0 * math.sin(tl * 0.6 + phase * 1.7) + 2.0 * math.sin(tl * 1.4)
-        qx = np.clip(sx - dp * (lat + (sx - fxs) * fuite), 0, ws - 1)
-        qy = np.clip(sy - dp * (haut + (sy - fys) * fuite), 0, hs - 1)
+        qx = sx - dp * (lat + (sx - fxs) * fuite)
+        qy = sy - dp * (haut + (sy - fys) * fuite)
+        if acteurs:  # les corps bougent dans le maillage : le décor derrière eux reste en place
+            jx, jy = acteurs.deformer(sx, sy, relief_px, tt, tl, p, v)
+            qx, qy = qx - jx, qy - jy
+        qx = np.clip(qx, 0, ws - 1)
+        qy = np.clip(qy, 0, hs - 1)
         quads = np.stack([qx[:-1, :-1], qy[:-1, :-1], qx[1:, :-1], qy[1:, :-1],
                           qx[1:, 1:], qy[1:, 1:], qx[:-1, 1:], qy[:-1, 1:]], axis=-1).reshape(-1, 8).tolist()
         source = im
@@ -506,6 +523,8 @@ def fabriquer(plan):
             bx0, by0, bx1, by1 = defile["boite"]
             source = im.copy()
             source.paste(melange.resize((bx1 - bx0, by1 - by0), Image.BILINEAR), (bx0, by0), defile["masque"])
+        if acteurs:  # les visages : paupières et bouches
+            source = acteurs.retoucher(source, source is not im, tt, v)
         vue = source.transform((LARGEUR, HAUTEUR), MESH, list(zip(o["cases"], quads)), Image.BILINEAR)
         # lumières : les néons vacillent (avec de rares creux), les lampes chaudes respirent ou suivent la voix
         kc = kw = 0.0

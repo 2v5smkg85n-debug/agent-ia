@@ -315,6 +315,18 @@ def choix_de_fin(question, donnes=None):
     return "OUI", "NON"
 
 
+def mots_de_question(question):
+    """Les mots de la question, en capitales ; un signe seul (« ? », « ! », « : ») reste collé au mot qui le précède :
+    il ne part jamais seul à la ligne."""
+    mots = []
+    for m in str(question or "").upper().split():
+        if mots and not any(c.isalnum() for c in m):
+            mots[-1] += " " + m
+        else:
+            mots.append(m)
+    return mots
+
+
 def carte_de_fin(plein, d, carte, t, question, choix, numero, suivant, accent, sombre, rebond, doux, largeur, hauteur, maxi,
                  duree_restante, rdv="DEMAIN À 20 H"):
     """Dessine la carte de fin du mode viral : la question en grand, deux réponses à choisir, puis le rendez-vous."""
@@ -322,7 +334,7 @@ def carte_de_fin(plein, d, carte, t, question, choix, numero, suivant, accent, s
     y = hauteur * 0.30
     # la question, en grand
     f_q = police(92)
-    mots = question.upper().split()
+    mots = mots_de_question(question)
     while True:
         lignes, cour = [], []
         for m in mots:

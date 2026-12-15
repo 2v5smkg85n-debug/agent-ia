@@ -1065,6 +1065,9 @@ def test_studio_tiktok_mode_viral(monkeypatch, tmp_path):
     assert viral.choix_de_fin("Où sont passées les neuf minutes ?") is None
     assert viral.choix_de_fin("") is None and viral.choix_de_fin("Une phrase.") is None
     assert viral.choix_de_fin("Tu restes ?", ["Je reste", "Je pars"]) == ("JE RESTE", "JE PARS")
+    assert viral.mots_de_question("Qui a écrit ça ?") == ["QUI", "A", "ÉCRIT", "ÇA ?"]  # le « ? » ne part jamais seul à la ligne
+    assert viral.mots_de_question("Stop ! Tu restes ou tu fuis ?") == ["STOP !", "TU", "RESTES", "OU", "TU", "FUIS ?"]
+    assert viral.mots_de_question("") == [] and viral.mots_de_question("? Quoi") == ["?", "QUOI"]
     for q in ("La rame ou la lanterne ?", "Où sont passées les neuf minutes ?",
               "Une question vraiment très longue pour voir si tout tient dans la largeur utile ?"):
         im = Image.new("RGB", (1080, 1920), (0, 0, 0))
@@ -1171,3 +1174,190 @@ def test_studio_tiktok_nouvelles_series(monkeypatch, tmp_path):
     # STUDIO_TELEPHONE=0 : retour au montage habituel
     monkeypatch.setenv("STUDIO_TELEPHONE", "0")
     assert not telephone.actif(s)
+
+
+def test_studio_tiktok_jeu_des_personnages(monkeypatch):
+    """Le jeu des personnages : sur une image fixe, ils respirent, clignent des yeux et parlent, sans rien générer."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("PIL.Image")
+    sys.path.insert(0, os.path.join(RACINE, "revenus", "tiktok"))
+    import jeu  # noqa: E402
+    import photos  # noqa: E402
+    import scenes  # noqa: E402
+    import studio  # noqa: E402
+    import voix  # noqa: E402
+    import numpy as np
+    from PIL import Image
+    for cle in ("STUDIO_DUREE", "STUDIO_JEU", "STUDIO_PHOTOS", "STUDIO_MEDIAS", "STUDIO_STYLE"):
+        monkeypatch.delenv(cle, raising=False)
+    photos._BANQUES.clear()
+    b = studio.bible()
+    series = {s["id"]: s for s in b["series"]}
+    assert series["frigo"]["animation"] == {"jeu": "dessin", "moi": "rosie"}
+    assert series["jour1"]["animation"] == {"jeu": "photo", "moi": "lea"}
+    assert not (series["inconnu"].get("animation") or {}).get("jeu")  # un écran de téléphone : pas de personnage
+
+    # --- les acteurs déclarés sur les images : boîtes, yeux et bouches tiennent dans l'image et dans leur personnage
+    for sid in ("frigo", "jour1"):
+        banque = photos.banque(sid)
+        noms = set()
+        for nom, f in banque.fiches.items():
+            for a in f.get("acteurs") or []:
+                noms.add(a["nom"])
+                x0, y0, x1, y1 = a["boite"]
+                assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1, (sid, nom, a["nom"])
+                assert a.get("geste", "respire") in jeu.GESTES, (sid, nom, a)
+                zones = list(a.get("yeux") or [])
+                bouche = a.get("bouche")
+                if bouche:
+                    assert bouche["type"] in ("ouverte", "fermee") and -60 <= bouche.get("angle", 0) <= 60, (sid, nom, a)
+                    zones.append(bouche["c"])
+                assert len(a.get("yeux") or []) in (0, 2), (sid, nom, a["nom"])
+                for cx, cy, rx, ry in zones:
+                    assert x0 < cx < x1 and y0 < cy < y1 and 0 < rx < (x1 - x0) / 2 and 0 < ry < (y1 - y0) / 2, (sid, nom, a)
+                if sid == "jour1":  # des personnes réelles : on ne déforme pas une vraie bouche
+                    assert not bouche, (nom, a)
+        assert series[sid]["animation"]["moi"] in noms and len(noms) >= 2
+
+    # --- qui parle quand : le récit au narrateur, « Marcel dit : … » à Marcel
+    def minutage(s, n):
+        texte = studio.texte_ecrit(s, n)
+        mots, t = [], 2.0
+        for p in voix.decouper(texte, s.get("voix_personnages")):
+            for m in p["mots"]:
+                mots.append((m, t, t + 0.36))
+                t += 0.4
+        return texte, mots, t + 4
+
+    s = series["frigo"]
+    for n in (1, 2, 3):
+        texte, mots, fin = minutage(s, n)
+        regl = jeu.reglages(s, texte, mots)
+        assert regl["style"] == "dessin" and regl["moi"] == "rosie"
+        par = regl["paroles"]
+        assert par and par[0][0] == mots[0][1] and par[-1][1] == mots[-1][2]
+        assert all(x[0] < x[1] for x in par) and all(x[1] <= y[0] + 1e-9 for x, y in zip(par, par[1:]))
+        assert any(q == jeu.NARRATEUR and not c for _, _, q, c in par)
+        cites = [q for _, _, q, c in par if c]
+        assert cites and all(q == jeu.NARRATEUR or q.split() for q in cites)
+        if n == 1:
+            assert "marcel" in " ".join(cites).split()
+        # on montre celui qui parle : le premier plan de chaque parole citée porte une image où il est
+        banque = photos.banque("frigo")
+        plans = scenes.decouper_plans(mots, s, n, fin, mini=1.5, maxi=3.8, nerveux=True)
+        avant = [p["scene"] for p in plans]
+        change = jeu.montrer_qui_parle(plans, banque, n, regl)
+        assert change == sum(1 for p, sc in zip(plans, avant) if p["scene"] != sc)
+        assert all(p["scene"] in banque.scenes(n) for p in plans)
+        vus = 0
+        for t0, t1, qui, cite in par:
+            if not cite:
+                continue
+            premier = next((p for p in plans if min(t1, p["t1"]) - max(t0, p["t0"])
+                            >= max(0.4, 0.25 * min(p["t1"] - p["t0"], t1 - t0))), None)
+            if premier is None:
+                continue
+            cherche = {"rosie"} if qui == jeu.NARRATEUR else set(qui.split())
+            connus = {a["nom"] for sc in banque.scenes(n) for a in banque.fiches[sc[6:]].get("acteurs") or []}
+            if cherche & connus:
+                assert cherche & {a["nom"] for a in banque.fiches[premier["scene"][6:]].get("acteurs") or []}, (n, qui, premier)
+                vus += 1
+        assert vus >= 1
+        assert jeu.montrer_qui_parle(plans, banque, n, regl) == 0  # rejouer ne change plus rien
+    # l'annonce (« Marcel dit : ») et la pause de la voix occupent plus de la moitié du plan ; le dernier plan dure
+    # jusqu'à la carte de fin ; une parole qui déborde d'un quart de seconde ne prend pas le plan suivant
+    essai = [{"scene": "photo:kiki", "t0": 10.0, "t1": 13.0}, {"scene": "photo:frigo", "t0": 13.0, "t1": 15.0},
+             {"scene": "photo:marcel", "t0": 15.0, "t1": 16.6}, {"scene": "photo:rosie", "t0": 16.6, "t1": 24.0}]
+    dit = {"style": "dessin", "moi": "rosie",
+           "paroles": [(11.9, 13.25, "marcel dit", True), (13.3, 16.0, jeu.NARRATEUR, False), (16.1, 19.0, "gaby dit", True)]}
+    assert jeu.montrer_qui_parle(essai, banque, 2, dit) == 2
+    assert [p["scene"] for p in essai] == ["photo:marcel", "photo:frigo", "photo:gaby", "photo:rosie"]
+    assert jeu.paroles(texte, mots[:-2], s) == []  # texte et minutage qui ne se recouvrent pas : personne ne « parle »
+    assert jeu.montrer_qui_parle(plans, None, 1, regl) == 0
+    s1 = series["jour1"]
+    texte1, mots1, fin1 = minutage(s1, 1)
+    regl1 = jeu.reglages(s1, texte1, mots1)
+    plans1 = scenes.decouper_plans(mots1, s1, 1, fin1, mini=1.5, maxi=3.8, nerveux=True)
+    assert regl1["style"] == "photo" and jeu.montrer_qui_parle(plans1, photos.banque("jour1"), 1, regl1) == 0
+    assert jeu.reglages(series["inconnu"], texte, mots) is None
+    monkeypatch.setenv("STUDIO_JEU", "0")
+    assert jeu.reglages(s, texte, mots) is None and not jeu.actif()
+    assert jeu.preparer({"acteurs": [{"nom": "x", "boite": [0, 0, 1, 1]}]}, {"jeu": regl}, (90, 160), np.zeros((16, 9))) is None
+    monkeypatch.delenv("STUDIO_JEU")
+
+    # --- le corps : l'acteur bouge, le décor derrière lui et hors de sa boîte ne bouge pas
+    ws, hs = 360, 640
+    prof = np.full((64, 36), 0.2, dtype="float32")
+    prof[24:48, 13:23] = 0.85  # le personnage, plus proche que le fond
+    fiche = {"acteurs": [{"nom": "Rosie", "boite": [0.3, 0.3, 0.7, 0.8],
+                          "yeux": [[0.44, 0.45, 0.035, 0.022], [0.56, 0.45, 0.035, 0.022]]}]}
+    paroles = [(1.0, 2.0, jeu.NARRATEUR, False)]
+    regl_d = {"style": "dessin", "moi": "rosie", "paroles": paroles}
+
+    def relief(x, y):
+        j = np.clip((y / hs * 64).astype(int), 0, 63)
+        i = np.clip((x / ws * 36).astype(int), 0, 35)
+        return prof[j, i]
+
+    sy, sx = np.meshgrid(np.linspace(0, hs - 1, 65), np.linspace(0, ws - 1, 37), indexing="ij")
+    j = jeu.preparer(fiche, {"jeu": regl_d, "graine": 3}, (ws, hs), prof)
+    assert j and j.acteurs[0].nom == "rosie" and j.acteurs[0].seuils and len(j.acteurs[0].yeux) == 2
+    assert j.prise(1.5) == (jeu.NARRATEUR, 1.0) and j.prise(5.0) == (None, 0.0)
+    dx, dy = j.deformer(sx, sy, relief, 1.5, 1.5, 0.5, 0.8)
+    dehors = (sx < 0.3 * ws) | (sx > 0.7 * ws) | (sy < 0.3 * hs) | (sy > 0.8 * hs)
+    dedans = (sx > 0.42 * ws) & (sx < 0.58 * ws) & (sy > 0.42 * hs) & (sy < 0.66 * hs)
+    assert np.abs(dx[dehors]).max() == 0 and np.abs(dy[dehors]).max() == 0
+    assert np.abs(dy[dedans]).max() > 2.0 and np.isfinite(dx).all() and np.isfinite(dy).all()
+    fond = ~dehors & (relief(sx, sy) < 0.3) & (relief(sx - dx, sy - dy) < 0.3)
+    assert fond.any() and np.abs(dy[fond]).max() < 0.5  # le fond visible dans la boîte reste en place
+    calme = j.deformer(sx, sy, relief, 5.0, 5.0, 0.5, 0.0)
+    assert np.abs(calme[1][dedans]).max() < np.abs(dy[dedans]).max()  # il bouge davantage quand il parle
+    assert np.abs(calme[1][dedans]).max() > 0.05  # et il respire quand il se tait
+    fige = jeu.preparer({"acteurs": [dict(fiche["acteurs"][0], geste="fige")]}, {"jeu": regl_d}, (ws, hs), prof)
+    assert not np.any(fige.deformer(sx, sy, relief, 1.5, 1.5, 0.5, 0.8))
+    photo = jeu.preparer(fiche, {"jeu": dict(regl_d, style="photo")}, (ws, hs), prof)
+    assert np.abs(photo.deformer(sx, sy, relief, 1.5, 1.5, 0.5, 0.8)[1][dedans]).max() < np.abs(dy[dedans]).max()
+    assert jeu.preparer({"acteurs": []}, {"jeu": regl_d}, (ws, hs), prof) is None
+    assert jeu.preparer(fiche, {}, (ws, hs), prof) is None
+    assert not jeu.preparer({"acteurs": [{"nom": "cassé"}]}, {"jeu": regl_d}, (ws, hs), prof)  # fiche illisible : ignorée
+
+    # --- le visage : les paupières se ferment par moments, la bouche suit la voix ; sinon l'image est rendue telle quelle
+    a = j.acteurs[0]
+    temps = [k / 50 for k in range(0, 1000)]
+    ferme = max(temps, key=a.clignement)
+    ouvert = next(t for t in temps if t > 3.0 and a.clignement(t) == 0)
+    assert a.clignement(ferme) > 0.9 and 0.01 < sum(a.clignement(t) > 0.5 for t in temps) / len(temps) < 0.12
+    yy, xx = np.mgrid[0:hs, 0:ws]
+    base = Image.fromarray(np.stack([(xx * 3 + yy) % 256, (yy * 2) % 256, (xx + yy * 5) % 256], axis=-1).astype("uint8"))
+    copie = base.copy()
+    assert j.retoucher(base, False, ouvert, 0.0) is base
+    vue = j.retoucher(base, False, ferme, 0.0)
+    assert vue is not base and base.tobytes() == copie.tobytes()  # l'image de la série n'est jamais abîmée
+    ecart = np.abs(np.asarray(vue, dtype=int) - np.asarray(copie, dtype=int)).sum(axis=2) > 0
+    ys, xs = np.nonzero(ecart)
+    assert ecart.any() and ys.min() > 0.38 * hs and ys.max() < 0.52 * hs and xs.min() > 0.35 * ws and xs.max() < 0.65 * ws
+    for sorte in ("ouverte", "fermee"):
+        f2 = {"acteurs": [dict(fiche["acteurs"][0], bouche={"c": [0.5, 0.62, 0.06, 0.02], "type": sorte})]}
+        jd = jeu.preparer(f2, {"jeu": regl_d}, (ws, hs), prof)
+        parle = np.asarray(jd.retoucher(base, False, 1.5, 0.9), dtype=int)
+        tait = np.asarray(jd.retoucher(base, False, ouvert, 0.0), dtype=int)
+        ecart = np.abs(parle - tait).sum(axis=2) > 0
+        ys, xs = np.nonzero(ecart)
+        assert ecart.any() and ys.min() > 0.5 * hs and ys.max() < 0.8 * hs, sorte  # seule la bouche change
+        jp = jeu.preparer(f2, {"jeu": dict(regl_d, style="photo")}, (ws, hs), prof)
+        t_parle = next(t for t in temps if 1.0 <= t <= 2.0 and a.clignement(t) == 0)
+        assert jp.retoucher(base, False, t_parle, 0.9) is base, sorte  # style photo : aucune bouche animée
+    assert base.tobytes() == copie.tobytes()
+
+    # --- dans le rendu : le plan qui porte le jeu bouge, STUDIO_JEU=0 rend l'image d'avant
+    palette = tuple(studio.hexa(c) for c in s["palette"])
+    plan = {"scene": "photo:rosie", "serie": "frigo", "cadrage": 0, "graine": 2, "camera": "avant", "t0": 0.0}
+    joue = dict(plan, jeu={"style": "dessin", "moi": "rosie", "paroles": [(0.0, 3.0, jeu.NARRATEUR, False)]})
+    sans = scenes.fabriquer(plan, palette).plein(1.2, 0.5, 0.8, 0, 1.05)
+    avec = scenes.fabriquer(joue, palette).plein(1.2, 0.5, 0.8, 0, 1.05)
+    assert avec.size == sans.size == (1080, 1920)
+    assert np.abs(np.asarray(avec, dtype=int) - np.asarray(sans, dtype=int)).mean() > 0.3
+    monkeypatch.setenv("STUDIO_JEU", "0")
+    coupe = scenes.fabriquer(joue, palette).plein(1.2, 0.5, 0.8, 0, 1.05)
+    assert np.abs(np.asarray(coupe, dtype=int) - np.asarray(sans, dtype=int)).mean() < 0.01
+    photos._BANQUES.clear()
