@@ -79,6 +79,519 @@
         {"accroche": "La porte du 7B était entrouverte, et derrière, l'appartement de 1961 avait disparu.", "beats": ["à la place : le chantier de 1904, poussière suspendue, douze silhouettes immobiles, un tramway à moitié dans le mur", "Lucienne, très vieille, assise sur une poutre : « J'ai tenu soixante ans. Décide. »", "Nour compte : douze ouvriers, douze appartements dans l'immeuble, un par étage, elle comprend ce que le lieu propose"], "suspens": "Elle pose la main sur l'épaule du premier ouvrier, et quelque part en dessous, la lumière du 1er étage s'allume toute seule."},
         {"accroche": "Chaque ouvrier que je touche rallume un étage, et il m'en reste onze avant de savoir ce que ça coûte.", "beats": ["un par un, les ouvriers se décollent de la seconde et descendent l'escalier, tels qu'en 1904, et disparaissent dans les appartements", "les locataires du matin racontent un rêve commun : un homme en casquette qui dit merci dans leur cuisine", "Lucienne, libérée, n'a plus qu'une seconde à vivre et la passe à sourire"], "suspens": "Le matin, Nour compte les marches : 96. Puis le syndic l'appelle : « Pourquoi le cadastre indique sept étages, et pourquoi le 7B est à votre nom ? »"}
       ]
+    },
+    {
+      "id": "inconnu",
+      "saison_unique": true,
+      "titre": "Numéro inconnu",
+      "palette": [
+        "#07090f",
+        "#17233b",
+        "#35d0a5"
+      ],
+      "ambiance": "écran de téléphone dans le noir, messages qui arrivent, immeuble la nuit",
+      "voix": "femme",
+      "voix_personnages": {
+        "homme": [
+          "il",
+          "inconnu",
+          "Karim"
+        ],
+        "femme": [
+          "Lina"
+        ]
+      },
+      "animation": {
+        "telephone": true,
+        "contact": "Numéro inconnu",
+        "expediteurs": {
+          "soeur": "Lina",
+          "karim": "Karim"
+        },
+        "fissure": 4,
+        "brouillon": 11
+      },
+      "narrateur": "Sarah, 27 ans, vit seule au sixième étage. Pratique, méfiante, répond du tac au tac.",
+      "univers": "Un numéro inconnu écrit à Sarah ce qui va lui arriver dix minutes avant que cela arrive. Il ne se trompe jamais. Ses messages sont datés de dix minutes plus tard que l'heure qu'il est. Les messages s'écrivent « Il écrit : Phrase. » et « J'écris : Phrase. », une phrase par message.",
+      "hashtags": "#histoire #storytime #messages #mystere #frisson #serie #pourtoi",
+      "episodes": [
+        {
+          "accroche": "Un inconnu vient de m'écrire ce qui va m'arriver dans dix minutes.",
+          "choc": "Il sait ce qui m'arrive dans *dix minutes*.",
+          "beats": [
+            "22 h 50, Sarah rentre, un numéro inconnu lui écrit de ne pas prendre l'ascenseur",
+            "il connaît son prénom, elle monte à pied",
+            "à 23 h, l'ascenseur se bloque entre deux étages, vide"
+          ],
+          "suspens": "Un dernier message : demain, n'ouvre pas le colis.",
+          "question": "L'ascenseur ou l'escalier ?"
+        },
+        {
+          "accroche": "Ce matin, un colis m'attend devant ma porte, et on m'a interdit de l'ouvrir.",
+          "choc": "Un colis à mon nom. *Interdit* de l'ouvrir.",
+          "beats": [
+            "le colis porte son nom, aucun expéditeur",
+            "l'inconnu : dedans, ce que tu vas perdre",
+            "à 9 h 10, le colis vibre en même temps que son téléphone"
+          ],
+          "suspens": "Trop tard, il s'est allumé.",
+          "question": "Tu ouvres le colis ?"
+        },
+        {
+          "accroche": "Dans le colis, il y a mon téléphone, et je tiens déjà le mien dans la main.",
+          "choc": "Dans le colis : *mon* téléphone. *Fissuré*.",
+          "beats": [
+            "même coque, même rayure, même fond d'écran",
+            "une seule différence : son écran est fissuré",
+            "elle écrit que le sien n'est pas fissuré"
+          ],
+          "suspens": "Il le sera à 23 h 12.",
+          "question": "Elle peut éviter la fissure ?"
+        },
+        {
+          "accroche": "Il est 23 h 02, et mon téléphone doit se fissurer dans dix minutes.",
+          "choc": "À *23 h 12*, mon écran doit se *fissurer*.",
+          "beats": [
+            "elle pose le téléphone au milieu du lit et ne le touche plus",
+            "23 h 12 : rien, elle le reprend pour écrire « Raté »",
+            "il vibre, glisse, tombe : la même fissure"
+          ],
+          "suspens": "Regarde l'heure de mes messages.",
+          "question": "Tu regardes l'heure ?"
+        },
+        {
+          "accroche": "Tous ses messages sont datés de dix minutes plus tard que l'heure qu'il est.",
+          "choc": "Ses messages arrivent du *futur*.",
+          "beats": [
+            "il est 8 h 30, son dernier message affiche 8 h 40",
+            "dix minutes, pas plus ; elle n'est pas la première",
+            "elle demande de quoi il veut la protéger"
+          ],
+          "suspens": "Ce n'est pas toi que je protège.",
+          "question": "Qui protège-t-il ?"
+        },
+        {
+          "accroche": "L'inconnu ne me protège pas, moi : il protège ma petite sœur.",
+          "choc": "Ce n'est pas *moi* qu'il protège.",
+          "beats": [
+            "18 h 05 : appelle Lina, maintenant",
+            "dis-lui de ne pas traverser ; Lina s'arrête au bord du trottoir",
+            "une voiture grise grille le feu juste devant elle"
+          ],
+          "suspens": "La voiture grise reviendra.",
+          "question": "Tu préviens Lina ?"
+        },
+        {
+          "accroche": "La voiture grise est garée en bas de chez moi, moteur allumé.",
+          "choc": "La voiture *grise* est en bas de *chez moi*.",
+          "beats": [
+            "8 h 10 : ne descends pas avant 8 h 20",
+            "8 h 19 : sa sœur écrit qu'elle est en bas",
+            "elle dévale l'escalier et tire Lina dans le hall, la voiture monte sur le trottoir"
+          ],
+          "suspens": "Je ne vois plus la suite.",
+          "question": "Descendre ou attendre ?"
+        },
+        {
+          "accroche": "L'inconnu qui voyait tout dix minutes avant ne voit plus rien.",
+          "choc": "Il ne voit *plus rien*.",
+          "beats": [
+            "tu as changé quelque chose ; pour la voiture grise, il ne sait plus",
+            "plus de message pendant une journée",
+            "le soir, le téléphone fissuré du colis se rallume tout seul sous le lit"
+          ],
+          "suspens": "Un message daté dans dix jours, envoyé par son propre numéro.",
+          "question": "Tu lis le message ?"
+        },
+        {
+          "accroche": "Le téléphone du colis affiche des messages que je n'ai pas encore écrits.",
+          "choc": "Des messages que je n'ai *pas encore* écrits.",
+          "beats": [
+            "cette fois l'avance est de dix jours, et c'est elle qui écrit",
+            "c'est fait ; il a pris l'escalier ; je comprends, maintenant",
+            "l'inconnu : ta conversation, dans dix jours"
+          ],
+          "suspens": "Avec qui ? Avec le prochain.",
+          "question": "Qui est le prochain ?"
+        },
+        {
+          "accroche": "L'inconnu m'envoie une photo de moi, et elle sera prise dans dix jours.",
+          "choc": "Une photo de moi, prise dans *dix jours*.",
+          "beats": [
+            "sur la photo : un manteau qu'elle n'a pas, une porte vitrée inconnue, le téléphone fissuré en main",
+            "tu feras ce que j'ai fait pour toi",
+            "et toi, après ?"
+          ],
+          "suspens": "Moi, j'aurai fini.",
+          "question": "Tu y vas dans dix jours ?"
+        },
+        {
+          "accroche": "Dix jours ont passé, et je suis devant la porte vitrée de la photo.",
+          "choc": "Je suis *devant la porte* de la photo.",
+          "beats": [
+            "manteau neuf, téléphone fissuré en main, 22 h 50",
+            "une conversation déjà ouverte avec un numéro qu'elle ne connaît pas, un brouillon prêt : ne prends pas l'ascenseur",
+            "derrière la vitre, un homme appelle l'ascenseur"
+          ],
+          "suspens": "Son pouce est au-dessus du mot envoyer.",
+          "question": "Envoyer ou partir ?"
+        },
+        {
+          "accroche": "Si j'envoie ce message, je deviens le numéro inconnu de quelqu'un.",
+          "choc": "Je deviens le *numéro inconnu* de quelqu'un.",
+          "beats": [
+            "elle envoie : ne prends pas l'ascenseur",
+            "l'homme répond « Qui es-tu ? », ses mots à elle ; son prénom, Karim, s'écrit tout seul",
+            "il prend l'escalier, un bruit sec, le noir"
+          ],
+          "suspens": "Son vrai téléphone vibre : à ton tour.",
+          "question": "Tu aurais envoyé ?"
+        }
+      ]
+    },
+    {
+      "id": "jour1",
+      "saison_unique": true,
+      "titre": "Jour 1",
+      "palette": [
+        "#0b0d10",
+        "#2a3440",
+        "#f2c230"
+      ],
+      "ambiance": "ville figée au petit matin, silence, lumière grise, un ciré jaune dans la foule immobile",
+      "voix": "femme",
+      "voix_personnages": {
+        "homme": [
+          "Émile"
+        ],
+        "femme": []
+      },
+      "narrateur": "Léa, 24 ans, ciré jaune, tient un journal jour après jour. Obstinée, observe et vérifie tout.",
+      "univers": "Un matin à 6 h 42, toute la ville se fige : les habitants sont debout, immobiles, les yeux ouverts, tournés vers la plus haute tour. Seule Léa bouge. Chaque nuit, ils avancent tous d'un pas vers la tour. Aucune violence : le danger, c'est le silence et ce qui attend en haut.",
+      "hashtags": "#histoire #storytime #survie #mystere #frisson #serie #jour1 #pourtoi",
+      "episodes": [
+        {
+          "accroche": "Jour 1. Ce matin, toute ma ville s'est arrêtée, et je suis la seule à bouger.",
+          "choc": "Toute la ville est *figée*. Sauf *moi*.",
+          "ouverture": "rue",
+          "beats": [
+            "6 h 42, le réveil sonne, dehors aucun bruit",
+            "les voisins sont debout dans la rue, immobiles, les yeux ouverts ; ils respirent",
+            "elle crie, personne ne se retourne"
+          ],
+          "suspens": "Ils regardent tous dans la même direction.",
+          "question": "Tu restes ou tu fuis ?"
+        },
+        {
+          "accroche": "Jour 2. Ils regardent tous la même tour, et ils ne clignent pas des yeux.",
+          "choc": "Ils regardent tous la *même tour*.",
+          "ouverture": "foule",
+          "beats": [
+            "la tour est à l'autre bout de la ville, la plus haute",
+            "elle marche entre eux : un facteur, une femme en tailleur, un homme et son chien",
+            "elle trace à la craie le contour des chaussures d'un homme"
+          ],
+          "suspens": "Demain, elle saura s'ils bougent quand elle dort.",
+          "question": "Ils bougent la nuit ?"
+        },
+        {
+          "accroche": "Jour 3. Cette nuit, ils ont tous avancé d'un pas.",
+          "choc": "Cette nuit, ils ont *avancé d'un pas*.",
+          "ouverture": "craie",
+          "beats": [
+            "les pieds de l'homme sont devant la marque de craie : un pas, exactement",
+            "partout dans la poussière et les feuilles : un pas, vers la tour",
+            "elle court chez elle"
+          ],
+          "suspens": "Sur le mur d'en face, de la peinture rouge fraîche : ne les réveille pas.",
+          "question": "Qui a écrit ça ?"
+        },
+        {
+          "accroche": "Jour 4. Quelqu'un a peint quatre mots sur mon mur, donc je ne suis pas seule.",
+          "choc": "Je ne suis *pas seule*.",
+          "ouverture": "mur",
+          "beats": [
+            "la peinture colle encore au doigt",
+            "elle crie dans la rue, cherche toute la journée : portes ouvertes, cafés pleins de gens debout",
+            "la nuit, elle monte sur son toit"
+          ],
+          "suspens": "De l'autre côté de la place, une fenêtre s'allume et clignote trois fois.",
+          "question": "Tu y vas de nuit ?"
+        },
+        {
+          "accroche": "Jour 5. Derrière la fenêtre qui clignote, il y a un vieil homme, et il bouge.",
+          "choc": "Un vieil homme. Et il *bouge*.",
+          "ouverture": "emile",
+          "beats": [
+            "il s'appelle Émile, il parle bas",
+            "il a compté : un pas par nuit, à 3 h 33, tous ensemble",
+            "c'est lui qui a peint les mots sur le mur"
+          ],
+          "suspens": "Parce que le premier jour, j'en ai réveillé un.",
+          "question": "Tu fais confiance à Émile ?"
+        },
+        {
+          "accroche": "Jour 6. Émile me montre celui qu'il a réveillé.",
+          "choc": "Voici celui qu'il a *réveillé*.",
+          "ouverture": "banc",
+          "beats": [
+            "un homme assis sur un banc, le seul assis de la ville, le seul aux yeux fermés",
+            "Émile l'a secoué : il a ouvert la bouche et s'est assis ; depuis il dort vraiment",
+            "il n'avance plus avec les autres"
+          ],
+          "suspens": "Dans la foule du boulevard, un manteau bleu : celui de sa mère.",
+          "question": "Tu vas voir ta mère ?"
+        },
+        {
+          "accroche": "Jour 7. Ma mère est debout au milieu du boulevard, et elle ne me reconnaît pas.",
+          "choc": "Ma mère ne me *reconnaît pas*.",
+          "ouverture": "mere",
+          "beats": [
+            "son manteau bleu, son sac de courses à la main",
+            "Léa veut la secouer, Émile retient son bras",
+            "elle pose sa tête contre son épaule : elle est chaude"
+          ],
+          "suspens": "Ses lèvres bougent, un seul mot sans voix : monte.",
+          "question": "Monter ou rester ?"
+        },
+        {
+          "accroche": "Jour 8. La radio s'est rallumée, et une voix compte à l'envers.",
+          "choc": "Une voix compte *à l'envers*.",
+          "ouverture": "radio",
+          "beats": [
+            "toutes les fréquences sont mortes, sauf une",
+            "une voix d'homme dit : quatre, puis le silence jusqu'au lendemain ; Émile a noté cinq hier, six avant-hier",
+            "zéro tombe le jour 12"
+          ],
+          "suspens": "Dehors, la foule a encore avancé : elle est au pied de la tour.",
+          "question": "Que se passe-t-il à zéro ?"
+        },
+        {
+          "accroche": "Jour 9. On entre dans la tour que toute la ville regarde depuis huit jours.",
+          "choc": "On entre dans *la tour*.",
+          "ouverture": "tour",
+          "beats": [
+            "des milliers de gens figés forment des cercles autour de la tour",
+            "le hall est vide ; à la radio, la voix dit : trois",
+            "quarante étages par l'escalier, au dernier un couloir et une seule porte éclairée"
+          ],
+          "suspens": "Sur la porte, une plaque, avec son prénom.",
+          "question": "Tu ouvres la porte ?"
+        },
+        {
+          "accroche": "Jour 10. Derrière la porte, il y a ma chambre, et quelqu'un dort dans mon lit.",
+          "choc": "Quelqu'un dort dans *mon lit*.",
+          "ouverture": "porte",
+          "beats": [
+            "au dernier étage de la tour : sa chambre, son bureau, son ciré jaune sur la chaise, son réveil arrêté sur 6 h 42",
+            "des cheveux bruns sur l'oreiller, elle tire la couverture : c'est elle, endormie",
+            "Émile recule vers la porte"
+          ],
+          "suspens": "Ils ne dorment pas, Léa, ils t'attendent.",
+          "question": "Tu te réveilles ?"
+        },
+        {
+          "accroche": "Jour 11. Je me regarde dormir, et la voix à la radio vient de dire un.",
+          "choc": "Je me regarde *dormir*.",
+          "ouverture": "chambre",
+          "beats": [
+            "toute la ville attend qu'elle se réveille",
+            "Émile : celui que j'ai réveillé ne s'est jamais relevé ; demain, c'est zéro",
+            "elle va à la fenêtre : des milliers de visages en bas"
+          ],
+          "suspens": "Ils ne regardent plus la tour : ils regardent cette fenêtre.",
+          "question": "Se réveiller ou attendre ?"
+        },
+        {
+          "accroche": "Jour 12. La voix dit zéro, et je pose la main sur ma propre épaule.",
+          "choc": "La voix dit *zéro*.",
+          "ouverture": "chambre",
+          "beats": [
+            "elle secoue, le noir, 6 h 42, son réveil sonne, elle est dans son lit",
+            "dehors des voitures, des voix, un chien ; ses voisins marchent, parlent, vivent",
+            "elle ouvre la fenêtre et crie bonjour"
+          ],
+          "suspens": "La rue entière s'arrête d'un coup, et tous lèvent la tête vers elle.",
+          "question": "C'est fini, ou ça commence ?"
+        }
+      ]
+    },
+    {
+      "id": "frigo",
+      "saison_unique": true,
+      "titre": "Le Frigo",
+      "palette": [
+        "#08131c",
+        "#1d4a63",
+        "#ff5a4d"
+      ],
+      "ambiance": "intérieur d'un frigo, lumière froide bleutée, étagères de verre, petits personnages en film d'animation",
+      "voix": "femme",
+      "voix_personnages": {
+        "homme": [
+          "Marcel",
+          "Bruno",
+          "Kiki",
+          "Doyen",
+          "Octave"
+        ],
+        "femme": [
+          "Gaby"
+        ]
+      },
+      "narrateur": "Rosie, une fraise arrivée ce matin dans sa barquette. Curieuse, têtue, incapable de se taire devant une injustice.",
+      "univers": "Dans un frigo, les aliments vivent en société. Quand la porte s'ouvre, la lumière s'allume et la Main emporte quelqu'un. Marcel, le citron, prétend lire la liste et annonce qui part ; en échange, on lui obéit. Gaby est une avocate (l'avocat du frigo), Bruno le brocoli fait le vigile, Kiki le kiwi est le nouveau, le Doyen est un yaourt périmé, Octave un demi-oignon. Le bac à légumes, c'est l'exil. Comédie à suspense, jamais cruelle.",
+      "hashtags": "#histoire #storytime #frigo #fruits #drama #serie #animation #pourtoi",
+      "episodes": [
+        {
+          "accroche": "Dans ce frigo, à chaque fois que la lumière s'allume, l'un de nous disparaît.",
+          "choc": "La lumière s'allume. *Quelqu'un* disparaît.",
+          "ouverture": "main",
+          "beats": [
+            "Rosie, une fraise, arrive le matin ; tout le monde écoute Marcel, le citron, qui seul sait lire la liste",
+            "Marcel annonce : ce soir, c'est la tomate",
+            "la porte s'ouvre, la Main prend la tomate, tout le monde applaudit Marcel"
+          ],
+          "suspens": "Marcel roule vers elle : demain, sur la liste, c'est toi.",
+          "question": "Tu crois Marcel ?"
+        },
+        {
+          "accroche": "Demain, la Main vient me chercher, et un citron me propose un marché.",
+          "choc": "Demain, la Main vient pour *moi*.",
+          "ouverture": "chuchote",
+          "beats": [
+            "Marcel peut effacer son nom",
+            "en échange : voter l'exil de Kiki, le petit nouveau, au bac à légumes",
+            "Gaby, l'avocate, la tire à l'écart"
+          ],
+          "suspens": "Cette liste, personne ne l'a jamais vue.",
+          "question": "Trahir Kiki ou risquer la Main ?"
+        },
+        {
+          "accroche": "Ce soir, le frigo vote, et ma voix décide si Kiki part en exil.",
+          "choc": "Ma voix décide de *l'exil* de Kiki.",
+          "ouverture": "conseil",
+          "beats": [
+            "tout le monde la regarde, elle vote non",
+            "la porte s'ouvre, la Main descend vers elle",
+            "la Main prend le pot de moutarde, juste à côté"
+          ],
+          "suspens": "Marcel, tout pâle : ce n'était pas prévu.",
+          "question": "Marcel ment ?"
+        },
+        {
+          "accroche": "Marcel s'est trompé, alors cette nuit, je vais voir sa liste moi-même.",
+          "choc": "Je vais voir sa *liste* moi-même.",
+          "ouverture": "porte",
+          "beats": [
+            "Marcel dit qu'il lit la liste sur le mur d'en face quand la porte s'ouvre",
+            "Kiki lui fait la courte échelle, ils grimpent jusqu'à la porte et attendent",
+            "la porte s'ouvre : du carrelage blanc, une horloge, rien d'autre"
+          ],
+          "suspens": "Il n'y a pas de liste. Mais alors, comment savait-il pour la tomate ?",
+          "question": "Comment il savait ?"
+        },
+        {
+          "accroche": "Il n'y a pas de liste, et pourtant Marcel sait toujours qui va partir.",
+          "choc": "Il n'y a *pas de liste*.",
+          "ouverture": "bruno",
+          "beats": [
+            "Rosie guette la nuit",
+            "Bruno, le brocoli vigile, pousse quelqu'un tout doucement vers le bord de l'étagère, là où la Main se sert en premier",
+            "Marcel ne lit rien : il choisit"
+          ],
+          "suspens": "Celui qui dort au bord, c'est le Doyen, le plus vieux yaourt.",
+          "question": "Tu réveilles le Doyen ?"
+        },
+        {
+          "accroche": "Cette nuit, j'ai réveillé le Doyen juste avant que la porte s'ouvre.",
+          "choc": "La Main ne veut *jamais* de lui.",
+          "ouverture": "doyen",
+          "beats": [
+            "le Doyen, vieux yaourt, ne panique pas : il est périmé depuis mars",
+            "la Main le soulève, le retourne, le repose",
+            "il se penche vers Rosie"
+          ],
+          "suspens": "Demande à Marcel pourquoi il cache son dos.",
+          "question": "Que cache Marcel ?"
+        },
+        {
+          "accroche": "J'ai accusé Marcel devant tout le frigo, et c'est moi qu'on a condamnée.",
+          "choc": "C'est *moi* qu'on a condamnée.",
+          "ouverture": "conseil",
+          "beats": [
+            "au conseil, Rosie dit qu'il n'y a pas de liste",
+            "Marcel fait témoigner Bruno, qui accuse la fraise",
+            "vote rapide : l'exil, on la jette dans le bac à légumes"
+          ],
+          "suspens": "Dans le noir du bac, une voix : enfin de la visite.",
+          "question": "Bruno a menti ?"
+        },
+        {
+          "accroche": "Au fond du bac à légumes, ceux qu'on croyait disparus sont encore là.",
+          "choc": "Les *disparus* sont encore là.",
+          "ouverture": "bac",
+          "beats": [
+            "une carotte toute molle, un poireau très digne, Octave le demi-oignon : là depuis des semaines",
+            "Octave connaît Marcel : il a vécu ici",
+            "la Main l'a pris, puis elle l'a rapporté"
+          ],
+          "suspens": "Il lui manque une moitié.",
+          "question": "Marcel est une victime ?"
+        },
+        {
+          "accroche": "La Main vient d'ouvrir le bac à légumes, et c'est ma seule chance de sortir.",
+          "choc": "C'est ma *seule chance* de sortir.",
+          "ouverture": "bac",
+          "beats": [
+            "le bac glisse, la Main prend le poireau, Rosie saute et s'accroche au bord de l'étagère",
+            "Kiki la rattrape",
+            "Bruno, le vigile, la regarde longtemps : je n'ai rien vu"
+          ],
+          "suspens": "Bruno, tout bas : ce soir, il a mis ma sœur devant.",
+          "question": "Tu fais confiance à Bruno ?"
+        },
+        {
+          "accroche": "Devant tout le frigo, je fais tourner Marcel, et tout le monde voit son dos.",
+          "choc": "Tout le monde voit *son dos*.",
+          "ouverture": "moitie",
+          "beats": [
+            "il lui manque une moitié, un film plastique à la place du dos",
+            "Marcel avoue : la Main l'a pris une fois, il ne veut plus y retourner, alors il envoyait les autres",
+            "la porte s'ouvre"
+          ],
+          "suspens": "La Main ne cherche pas : elle va droit sur Marcel.",
+          "question": "Il mérite son sort ?"
+        },
+        {
+          "accroche": "La Main tient Marcel, et je suis la seule assez près pour le retenir.",
+          "choc": "Sauver celui qui nous a *menti* ?",
+          "ouverture": "main",
+          "beats": [
+            "Marcel la supplie ; tout le frigo crie de le laisser partir ; Gaby : il aurait donné chacun de nous",
+            "Rosie s'accroche à lui quand même, la Main hésite et lâche Marcel",
+            "la Main attrape la barquette de Rosie, avec elle dedans"
+          ],
+          "suspens": "Elle traverse la lumière : pour la première fois, elle voit dehors.",
+          "question": "Sauver le menteur ?"
+        },
+        {
+          "accroche": "Je suis dehors, et je découvre que la liste existe vraiment.",
+          "choc": "La liste existe *vraiment*.",
+          "ouverture": "dehors",
+          "beats": [
+            "sur la porte, côté cuisine : un papier, un aimant ; citron barré, fraises barré, dessous un dernier mot : kiwi",
+            "la Main la passe sous l'eau, hésite, la repose dans le frigo",
+            "tous l'entourent, Kiki demande ce qu'il y a dehors"
+          ],
+          "suspens": "Elle sait qui est le prochain, et ne sait pas si elle doit le dire.",
+          "question": "Dire la vérité ou se taire ?"
+        }
+      ]
     }
-  ]
+  ],
+  "programme": {
+    "series": ["inconnu", "jour1", "frigo"],
+    "rotation": "alternance"
+  }
 }

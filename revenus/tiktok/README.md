@@ -23,7 +23,7 @@ python3 revenus/tiktok/studio.py test        # vérifie ffmpeg / pillow / numpy 
 python3 revenus/tiktok/studio.py voix        # installe les deux voix (une fois, 5 à 8 minutes, 1 Go de disque)
 python3 revenus/tiktok/studio.py apercu      # 25 s de rendu envoyées sur Telegram (les deux voix : Malik, puis l'annonce de la radio)
 python3 revenus/tiktok/studio.py episode     # l'épisode suivant, tout de suite
-python3 revenus/tiktok/studio.py episode sept_b   # force une série (ligne13 | lettres2043 | sept_b)
+python3 revenus/tiktok/studio.py episode sept_b   # force une série (inconnu | jour1 | frigo | ligne13 | lettres2043 | sept_b)
 python3 revenus/tiktok/studio.py refaire     # refait le dernier épisode envoyé, même texte, sans avancer la série (refaire ligne13 : le dernier de cette série)
 python3 revenus/tiktok/studio.py etat        # avancement des séries
 ```
@@ -32,7 +32,8 @@ Réglages `.env` (facultatifs) : `STUDIO_DUREE` (40 = durée visée en secondes 
 `STUDIO_VOIX_HOMME` (`M2` par défaut ; `M5` et `M3` sont aussi graves, `M4` et `M1` plus aiguës), `STUDIO_DIALOGUES=0` (une seule voix par épisode), `STUDIO_NETTETE=0` (finition plus ronde du narrateur, comme avant),
 `STUDIO_MOTEUR_VOIX=piper` (revenir à l'ancienne voix ;
 `STUDIO_VITESSE` 1.06 règle alors son débit, plus grand = plus lent),
-`STUDIO_NAPPE` (0.10 = volume de la nappe), `STUDIO_ROTATION=alternance` (une série différente chaque jour au lieu d'une série jusqu'au bout),
+`STUDIO_NAPPE` (0.10 = volume de la nappe), `STUDIO_ROTATION` (`alternance` = une série différente chaque jour, `suite` = une série jusqu'au bout ; voir « Le programme »), `STUDIO_SERIES=a,b,c` (les séries qui passent d'abord),
+`STUDIO_TELEPHONE=0` (« Numéro inconnu » sans son écran de téléphone),
 `STUDIO_GARDER` (7 vidéos conservées dans `revenus/donnees/tiktok/videos/`), `STUDIO_CRF` / `STUDIO_PRESET` / `STUDIO_DEBIT` (qualité ffmpeg),
 `STUDIO_FPS` (24 images par seconde ; 20 allège le calcul sur un petit VPS), `STUDIO_FLASH=0` (coupes sans flash ni parasites),
 `STUDIO_PHOTOS=0` (revenir aux décors dessinés pour toutes les séries), `STUDIO_DEFILE=0` (tunnel figé), `STUDIO_VIBRATION=0` (cabine sans vibration),
@@ -168,6 +169,55 @@ pour finir. Tout est fabriqué sur le serveur (`viral.py`), sans clé, sans tél
 `STUDIO_STYLE=classique` dans le `.env` remet le montage d'avant, à l'identique (sous-titres mot à mot surlignés, plans de 3,4 s, aucun
 bruitage, ancienne carte de fin). Les voix, les images, les clips et les textes ne changent pas d'un mode à l'autre.
 
+## Les trois nouvelles séries (15 décembre 2026)
+
+Trois histoires neuves, une saison de 12 épisodes de 40 secondes chacune, écrites en entier (`textes/<série>/court/ep01…12.txt`) :
+
+| Série | Identifiant | Forme | Images |
+|---|---|---|---|
+| Numéro inconnu | `inconnu` | une conversation par messages, vue sur l'écran du téléphone | aucune : tout est dessiné par `telephone.py` |
+| Jour 1 | `jour1` | survie, journal filmé à la première personne | 21 photographies dans `medias/jour1/` |
+| Le Frigo | `frigo` | des aliments qui parlent, comédie à suspens | 17 photographies dans `medias/frigo/` |
+
+### Le programme
+
+`bible.json`, clé `programme` : `{"series": ["inconnu", "jour1", "frigo"], "rotation": "alternance"}`. Ces séries passent d'abord, tant qu'il
+leur reste des épisodes ; en `alternance`, une série différente chaque jour, à tour de rôle (la carte de fin annonce alors « LA SUITE DANS
+3 JOURS », le vrai délai, au lieu de « DEMAIN À 20 H »). Quand le programme est fini, les anciennes séries reprennent où elles en étaient.
+
+- `STUDIO_ROTATION=suite` dans `.env` : une série du programme jusqu'au bout, puis la suivante (la suite revient chaque soir).
+- `STUDIO_SERIES=frigo,jour1` : un autre programme, sans toucher au fichier. `STUDIO_SERIES=ligne13` remet la ligne 13 en tête.
+- `python3 revenus/tiktok/studio.py episode ligne13` fabrique un épisode d'une ancienne série sans déranger le tour de rôle.
+- `"saison_unique": true` dans une série : l'histoire a une vraie fin, Ollama n'écrit pas de saison suivante.
+- `python3 revenus/tiktok/studio.py test` affiche le programme et le prochain épisode.
+
+### L'écran de téléphone (« Numéro inconnu »)
+
+`"animation": {"telephone": true, …}` dans la série : chaque plan devient l'écran du téléphone de Sarah (`telephone.py`).
+Le texte dit tout, l'écran le montre :
+
+- « Il écrit : … » → bulle grise à gauche, lue par la voix d'homme, précédée des trois points « en train d'écrire », avec une vibration
+  et deux notes à la réception ;
+- « J'écris : … », « Je réponds : … », « Je tape : … », « J'envoie : … » → le message se tape lettre à lettre dans la barre de saisie
+  (un petit clic par mot), puis part en bulle verte à droite ;
+- « Je lis : … » → des messages déjà dans la conversation (à droite : ce sont les siens) ; à l'épisode du réglage `brouillon`, le texte
+  reste dans la barre, pas encore envoyé ;
+- une heure dite par le récit (« 22 h 50 ») → écran verrouillé avec l'heure en grand, et la notification du message qui arrive ;
+- l'heure sous les bulles : celle du récit, avec `avance` minutes de plus pour l'inconnu (10 : ses messages viennent du futur — l'indice
+  est à l'écran dès l'épisode 1, l'histoire ne le dit qu'à l'épisode 4) ;
+- `expediteurs` (`{"soeur": "Lina", "karim": "Karim"}`) : « Ma sœur écrit : … » affiche le prénom au-dessus de la bulle ;
+- `fissure` (4) : l'écran se fissure à l'épisode 4, au mot « fissure », et le reste jusqu'à la fin de la saison.
+
+Pendant qu'un message est dit, les gros sous-titres se taisent : on lit la bulle. Si le texte et le minutage ne se recouvrent pas, le
+montage habituel reprend et le journal le dit (« Écran de téléphone indisponible »).
+
+### Les images de « Jour 1 » et du « Frigo »
+
+Mêmes fiches que la ligne 13 (`medias/<série>/plans.json`). Deux réglages comptent pour ne rien dévoiler trop tôt :
+`depuis` (l'image n'existe pas avant cet épisode : la tour à partir du 2, la chambre au 10, la vraie liste au 12) et `jusqua`
+(elle disparaît ensuite : le premier trait de craie ne sert qu'à l'épisode 2). Chaque image a sa carte de profondeur (`_prof.png`) :
+sans elle, l'image reste fixe au lieu de bouger en relief.
+
 ## La voix (ce qui fait rester)
 
 `voix.py` fait parler deux voix naturelles, calculées sur le VPS, sans clé :
@@ -262,7 +312,7 @@ l'`accroche` de `bible.json`. `python3 -m pytest tests/test_revenus.py -q` dit c
 ## Ajouter ou corriger des histoires
 
 `bible.json` : chaque série a `titre`, `palette` (3 couleurs), `ambiance`, `narrateur`, `univers`, `hashtags`, `episodes` (liste de `accroche`, `beats`, `suspens`, `question` si tu veux une question sur la carte de fin, `choc` et `ouverture` pour la phrase et l'image de la première seconde).
-Quand les 12 épisodes d'une série sont épuisés, Ollama écrit une saison suivante dans `revenus/donnees/tiktok/saisons.json` (2 épisodes avant la fin, puis à la demande).
+Quand les 12 épisodes d'une série sont épuisés, Ollama écrit une saison suivante dans `revenus/donnees/tiktok/saisons.json` (2 épisodes avant la fin, puis à la demande), sauf pour les séries marquées `"saison_unique": true`.
 Un épisode de cette saison écrite par Ollama peut être repris à la main : `"reecrits": {"17": {...}}` dans la série (mêmes champs qu'un
 épisode) remplace la graine d'Ollama au même numéro, et `textes/<série>/ep17.txt` (long) et `court/ep17.txt` (40 s) donnent le texte dit.
 L'épisode 17 de la ligne 13 est repris ainsi (il ouvre sur le clip de la femme du quai).

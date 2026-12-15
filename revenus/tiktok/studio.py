@@ -80,6 +80,29 @@ def etat():
     return lire_json(ETAT, {"serie_courante": 0, "episodes": {}, "historique": []})
 
 
+def programme(b):
+    """(séries en tête de programme, rotation) : bible.json « programme », ou STUDIO_SERIES=a,b,c et STUDIO_ROTATION."""
+    prog = b.get("programme") or {}
+    voulu = [x.strip() for x in (env("STUDIO_SERIES", "") or ",".join(prog.get("series") or [])).replace(";", ",").split(",")]
+    par_id = {s["id"]: s for s in b["series"]}
+    return [par_id[i] for i in dict.fromkeys(voulu) if i in par_id], env("STUDIO_ROTATION", "") or str(prog.get("rotation") or "suite")
+
+
+def rendez_vous(serie, b=None, e=None):
+    """Le rendez-vous de la carte de fin. En alternance, la suite d'une série ne revient pas le lendemain :
+    on annonce le vrai délai (« DANS 3 JOURS »), sinon « DEMAIN À 20 H »."""
+    try:
+        b, e = b or bible(), e or etat()
+        tete, mode = programme(b)
+        if mode == "alternance" and serie.get("id") in [s["id"] for s in tete]:
+            n = sum(1 for s in tete if e["episodes"].get(s["id"], 0) < len(s["episodes"]))
+            if n > 1:
+                return f"DANS {n} JOURS"
+    except Exception:
+        pass
+    return "DEMAIN À 20 H"
+
+
 def choisir(b, e, force=None):
     """Retourne (serie, numero_episode 1-based). Rotation : une série jusqu'au bout, puis la suivante."""
     series = b["series"]
@@ -89,7 +112,23 @@ def choisir(b, e, force=None):
             raise SystemExit(f"Série inconnue : {force}. Choix : {', '.join(s['id'] for s in series)}")
         s = cand[0]
         return s, e["episodes"].get(s["id"], 0) + 1
-    mode = env("STUDIO_ROTATION", "suite")
+    # le programme (bible.json, « programme », ou STUDIO_SERIES=a,b,c) : ces séries passent d'abord, tant qu'il leur reste
+    # des épisodes ; « alternance » en change chaque jour. Les autres séries reprennent ensuite là où elles en étaient.
+    tete, mode = programme(b)
+    if any(e["episodes"].get(s["id"], 0) < len(s["episodes"]) for s in tete):
+        k = int(e.get("rang_programme", 0)) if mode == "alternance" else 0
+        for _ in range(len(tete)):
+            s = tete[k % len(tete)]
+            k += 1
+            fait = e["episodes"].get(s["id"], 0)
+            if fait < len(s["episodes"]):
+                if mode == "alternance":
+                    e["rang_programme"] = k % len(tete)
+                return s, fait + 1
+    series = [s for s in series if s not in tete]
+    if not series:
+        return None, 0
+    mode = env("STUDIO_ROTATION", "suite")  # les autres séries gardent leur réglage d'origine
     for _ in range(len(series)):
         s = series[e["serie_courante"] % len(series)]
         fait = e["episodes"].get(s["id"], 0)
@@ -156,7 +195,8 @@ def texte_ecrit(s, n):
     Format court (STUDIO_DUREE < 55) : la version courte textes/<série>/court/epNN.txt passe d'abord."""
     if env("STUDIO_TEXTES", "1") == "0":
         return None
-    dossiers = [(os.path.join("court", ""), 50), ("", 100)] if format_court() else [("", 100)]
+    # format long sans texte long : la version courte vaut mieux qu'un texte improvisé (séries écrites pour 40 secondes)
+    dossiers = [(os.path.join("court", ""), 50), ("", 100)] if format_court() else [("", 100), (os.path.join("court", ""), 50)]
     for sous, mini in dossiers:
         try:
             with open(os.path.join(TEXTES, str(s.get("id")), sous + f"ep{int(n):02d}.txt"), encoding="utf-8") as f:
@@ -706,10 +746,20 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     volume = enveloppe(voix, sr, fps, n_images, debut_voix if voix_wav else 0.0) if voix is not None else np.zeros(n_images)
     grp = viral.groupes(mots, mot_fort) if nerveux else groupes(mots)
     fin_voix = mots[-1][2] if mots else debut_voix + duree_voix
-    if nerveux:  # plans plus courts, puis trois images de la suite en ouverture
-        plans = viral.apercu(scenes.decouper_plans(mots, serie, numero, duree_totale, mini=1.5, maxi=3.8, nerveux=True))
-    else:
-        plans = scenes.decouper_plans(mots, serie, numero, duree_totale)
+    plans = (scenes.decouper_plans(mots, serie, numero, duree_totale, mini=1.5, maxi=3.8, nerveux=True) if nerveux
+             else scenes.decouper_plans(mots, serie, numero, duree_totale))
+    ecran = None  # histoire par messages : la conversation tient l'écran (telephone.py)
+    try:
+        import telephone
+        if telephone.actif(serie):
+            ecran = telephone.fil(texte, mots, serie, numero)
+            if ecran is not None:
+                plans = telephone.habiller(plans, ecran, any(str(p["scene"]).startswith("photo:") for p in plans))
+    except Exception as ex:
+        ecran = None
+        _log(f"Écran de téléphone indisponible ({ex}) : montage habituel.")
+    if nerveux:  # trois images de la suite en ouverture
+        plans = viral.apercu(plans)
     BILAN.clear()
     BILAN.update({"plans": len(plans), "photos": sum(1 for p in plans if str(p["scene"]).startswith("photo:")),
                   "clips": sum(1 for p in plans if p.get("clip")), "panne": False})
@@ -726,6 +776,8 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
               "eclairs": [p["t0"] for a_, p in zip(plans, plans[1:]) if p.get("eclair") or a_.get("eclair")],
               "chocs": list(chocs), "t_suspens": t_suspens if t_suspens < fin_voix else None, "fin_voix": fin_voix,
               "t_carte": t_carte, "graine": numero}
+    if ecran is not None:  # un son de notification à chaque message reçu, un souffle à chaque message envoyé
+        bruits["recus"], bruits["envoyes"], bruits["touches"] = ecran.recus(), ecran.envoyes(), ecran.touches()
     chocs.append(t_carte + 0.20)
     duree_choc, zoom_choc = (0.50, 0.085) if nerveux else (0.30, 0.03)
 
@@ -783,7 +835,8 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
         f_haut = scenes.police(int(30 * 760 / f_haut.getlength(entete)))
     w_haut = f_haut.getlength(entete) + 110
     # carte de fin
-    l1, l2 = ("LA SUITE", "DEMAIN À 20 H") if suivant else ("FIN DE", "LA SAISON")
+    rdv = rendez_vous(serie)
+    l1, l2 = ("LA SUITE", rdv) if suivant else ("FIN DE", "LA SAISON")
     e_l1 = _etiquette(l1, scenes.police(132), (255, 255, 255), 8, 16)
     e_l2 = _etiquette(l2, scenes.police(100), accent, 8, 16)
     bas = f"Épisode {numero + 1} · abonne-toi pour la suite" if suivant else "Merci d'avoir suivi cette histoire"
@@ -974,7 +1027,8 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                                     fill=accent + (int(255 * ae),))
                 d.text((LARGEUR / 2, ye), txt_ep, font=f_ep, fill=sombre + (int(255 * ae),), anchor="mm")
 
-        if t < t_noir and not (e_choc and t < t_choc) and sous_titres:
+        if (t < t_noir and not (e_choc and t < t_choc) and sous_titres
+                and not (ecran is not None and str(plan["scene"]).startswith("tel:") and ecran.muet(t))):
             # --- sous-titres : chaque mot arrive quand il est dit, le mot en cours est surligné
             while i_grp < len(grp) - 1 and t >= grp[i_grp + 1][0][1]:
                 i_grp += 1
@@ -1008,7 +1062,7 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
         if carte >= 0 and nerveux and question:
             # --- carte de fin du mode viral : la question, deux réponses à choisir, puis le rendez-vous
             viral.carte_de_fin(plein, d, carte, t, question, choix_fin, numero, suivant, accent, sombre, _rebond, scenes.doux,
-                               LARGEUR, HAUTEUR, MAXI, duree_totale - t_carte)
+                               LARGEUR, HAUTEUR, MAXI, duree_totale - t_carte, rdv=rdv)
         elif carte >= 0:
             # --- carte de fin : « LA SUITE / DEMAIN À 20 H », puis l'épisode suivant dans un cercle qui se remplit
             yc = HAUTEUR * 0.37
@@ -1203,7 +1257,7 @@ def cmd_episode(force=None):
     e["historique"] = e["historique"][-100:]
     ecrire_json(ETAT, e)
     livrer(s, n, mp4, taille, secours, alertes)
-    if n == len(s["episodes"]) - 2:  # anticipe : écrit la saison suivante pendant qu'il reste 2 épisodes
+    if n == len(s["episodes"]) - 2 and not s.get("saison_unique"):  # anticipe : écrit la saison suivante pendant qu'il reste 2 épisodes
         nouvelle_saison(b, s)
     menage(int(env("STUDIO_GARDER", "7")))
     _log(f"{s['id']} ép.{n} : {len(texte.split())} mots, {total:.0f} s, {taille:.1f} Mo, {time.time() - debut:.0f} s de calcul, "
@@ -1330,6 +1384,21 @@ def cmd_test():
                     rapport.append((f"clips vidéo de « {s['titre']} » : {len(clips)} ({sum(d for _, d in clips):.0f} s)", True))
     except Exception as ex:
         print(f"INFO plans photographiques indisponibles ({ex}) : décors dessinés pour toutes les séries")
+    try:  # le programme : les séries qui passent d'abord, et l'épisode que le studio fabriquera au prochain passage
+        import copy
+        tete, mode = programme(b)
+        if tete:
+            rythme = "une par jour, à tour de rôle" if mode == "alternance" else "une série après l'autre"
+            rapport.append(("programme : " + ", ".join(x["titre"] for x in tete) + " (" + rythme + ")", True))
+        import telephone
+        for x in b["series"]:
+            if telephone.actif(x):
+                rapport.append((f"écran de téléphone de « {x['titre']} »", True))
+        s_p, n_p = choisir(b, copy.deepcopy(etat()))
+        if s_p:
+            print(f"INFO prochain épisode : « {s_p['titre']} », épisode {n_p}")
+    except Exception as ex:
+        print(f"INFO programme illisible ({ex})")
     for nom, ok in rapport:
         print(("OK   " if ok else "MANQUE ") + nom)
     manque = [n for n, ok in rapport if not ok]

@@ -72,7 +72,8 @@ MOTS_HOMME = {"homme", "masculine", "monsieur", "garcon", "pere", "papa", "frere
               "regulateur", "syndic", "facteur", "inconnu"}
 # « je dis : … », « je demande à Josiane : … » : c'est le narrateur qui parle, sa voix ne change pas
 VERBES_DIRE = {"dis", "demande", "reponds", "murmure", "lance", "crie", "souffle", "repete", "ajoute", "chuchote", "appelle",
-               "articule", "insiste", "hurle", "bredouille", "annonce", "ordonne", "supplie", "interroge", "previens", "lis", "ecris"}
+               "articule", "insiste", "hurle", "bredouille", "annonce", "ordonne", "supplie", "interroge", "previens", "lis", "ecris",
+               "tape", "envoie"}
 CLITIQUES = {"me", "m", "te", "t", "lui", "leur", "le", "la", "l", "les", "ne", "n", "y", "en", "nous", "vous"}
 ONDES = ("radio", "annonce", "haut-parleur", "hautparleur", "gresill", "frequence")  # là où parle la « voix_radio » de la série
 
@@ -291,7 +292,7 @@ def genre_cite(contexte, noms=None):
 def decouper(texte, noms=None):
     """Découpe le texte en prises : une par phrase, les paroles rapportées à part.
     → [{"mots": [...], "texte": à dire, "radio": bool (sort d'un haut-parleur), "ondes": bool (annonce radio),
-        "cite": bool, "genre": qui parle (paroles rapportées),
+        "cite": bool, "genre": qui parle (paroles rapportées), "moi": bool (le narrateur se cite), "contexte": ce qui annonce,
         "fin": bool (fin de phrase), "rang": n° de phrase}]"""
     mots, cites = jetons_cites(texte)
     phrases, debut = [], 0
@@ -322,7 +323,7 @@ def decouper(texte, noms=None):
             cite = marques[i - a]
             prises.append({"mots": mots[i:j], "texte": prononcer(" ".join(mots[i:j])), "cite": cite,
                            "radio": bool(cite and radio), "ondes": bool(cite and ondes), "genre": genre if cite else None,
-                           "fin": j == b, "rang": rang})
+                           "fin": j == b, "rang": rang, "moi": bool(cite and moi), "contexte": contexte if cite else ""})
             i = j
         avant = hors if hors.strip() else avant
     return prises

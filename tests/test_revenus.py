@@ -150,18 +150,45 @@ def test_studio_tiktok_bible_et_texte_de_secours(monkeypatch, tmp_path):
     monkeypatch.setattr(studio, "ETAT", str(tmp_path / "etat.json"))
     monkeypatch.setattr(studio, "SAISONS", str(tmp_path / "saisons.json"))
     b = studio.bible()
-    assert len(b["series"]) == 3
+    assert [x["id"] for x in b["series"]] == ["ligne13", "lettres2043", "sept_b", "inconnu", "jour1", "frigo"]
     for s in b["series"]:
         assert len(s["episodes"]) == 12 and len(s["palette"]) == 3
         for ep in s["episodes"]:
             assert ep["accroche"] and ep["suspens"] and len(ep["beats"]) >= 2
-    # rotation : la série 1 jusqu'au bout, puis la 2
+    # le programme passe d'abord (les trois nouvelles séries, une par jour à tour de rôle)
+    monkeypatch.delenv("STUDIO_SERIES", raising=False)
+    monkeypatch.delenv("STUDIO_ROTATION", raising=False)
     e = studio.etat()
+    suite = []
+    for _ in range(5):
+        s, n = studio.choisir(b, e)
+        e["episodes"][s["id"]] = n
+        suite.append((s["id"], n))
+    assert suite == [("inconnu", 1), ("jour1", 1), ("frigo", 1), ("inconnu", 2), ("jour1", 2)]
+    assert studio.rendez_vous(b["series"][3], b, e) == "DANS 3 JOURS"  # la suite d'une série revient trois jours après
+    assert studio.rendez_vous(b["series"][0], b, e) == "DEMAIN À 20 H"
+    # une série demandée à la main ne dérange pas le tour de rôle
+    s, n = studio.choisir(b, e, "ligne13")
+    assert (s["id"], n) == ("ligne13", 1) and studio.choisir(b, e)[0]["id"] == "frigo"
+    # STUDIO_ROTATION=suite : une série du programme jusqu'au bout, puis la suivante
+    monkeypatch.setenv("STUDIO_ROTATION", "suite")
+    assert studio.choisir(b, e)[0]["id"] == "inconnu" and studio.rendez_vous(b["series"][3], b, e) == "DEMAIN À 20 H"
+    e["episodes"]["inconnu"] = 12
+    assert studio.choisir(b, e) == (b["series"][4], 3)
+    monkeypatch.delenv("STUDIO_ROTATION")
+    # STUDIO_SERIES : un autre programme, sans toucher au fichier
+    monkeypatch.setenv("STUDIO_SERIES", "sept_b, inconnue")
+    assert studio.choisir(b, e)[0]["id"] == "sept_b"
+    monkeypatch.delenv("STUDIO_SERIES")
+    # programme terminé : les autres séries reprennent, la série 1 jusqu'au bout, puis la 2
+    e["episodes"].update({"inconnu": 12, "jour1": 12, "frigo": 12})
+    e["episodes"].pop("ligne13", None)
     s, n = studio.choisir(b, e)
     assert s["id"] == "ligne13" and n == 1
     e["episodes"]["ligne13"] = 12
     s, n = studio.choisir(b, e)
     assert s["id"] == "lettres2043" and n == 1
+    assert all(x.get("saison_unique") for x in b["series"][3:]) and not any(x.get("saison_unique") for x in b["series"][:3])
     # sans Ollama : texte de secours qui commence par l'accroche et finit par le suspens
     texte, secours = studio.ecrire_episode(b, b["series"][0], 3)
     assert secours and texte.startswith("Mon matricule") and texte.endswith("comme toi.")
@@ -442,7 +469,7 @@ def test_studio_tiktok_scenes_animees(monkeypatch):
     for s in b["series"]:
         palette = tuple(studio.hexa(c) for c in s["palette"])
         regl = scenes.reglages_serie(s)
-        assert regl["decor"] in ("metro", "lettres", "immeuble")
+        assert regl["decor"] in ("metro", "lettres", "immeuble", "mystere")
         # toutes les scènes du décor + les deux scènes communes se dessinent en 540×960
         for nom in scenes.DECORS[regl["decor"]] + ["horloge", "nombre"]:
             info = dict(regl, heure=(2, 14), nombre=640, etiquette="EUROS", suspens=True)
@@ -1045,3 +1072,102 @@ def test_studio_tiktok_mode_viral(monkeypatch, tmp_path):
                            studio._rebond, scenes.doux, 1080, 1920, 840, 3.4)
         x0, y0, x1, y1 = im.getbbox()
         assert x0 >= 100 and x1 <= 980 and y0 > 300 and y1 < 1920 * 0.80, (q, im.getbbox())  # hors boutons et légende TikTok
+
+
+def test_studio_tiktok_nouvelles_series(monkeypatch, tmp_path):
+    """Les trois séries du programme : textes écrits, images, voix des messages, et l'écran de téléphone de « Numéro inconnu »."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("PIL.Image")
+    import re
+    sys.path.insert(0, os.path.join(RACINE, "revenus", "tiktok"))
+    import photos  # noqa: E402
+    import scenes  # noqa: E402
+    import studio  # noqa: E402
+    import telephone  # noqa: E402
+    import viral  # noqa: E402
+    import voix  # noqa: E402
+    import numpy as np
+    for cle in ("STUDIO_DUREE", "STUDIO_STYLE", "STUDIO_TEXTES", "STUDIO_TELEPHONE", "STUDIO_PHOTOS", "STUDIO_CHOC"):
+        monkeypatch.delenv(cle, raising=False)
+    b = studio.bible()
+    series = {s["id"]: s for s in b["series"]}
+    for sid in ("inconnu", "jour1", "frigo"):
+        s = series[sid]
+        banque = photos.banque(sid)
+        assert (banque is None) == (sid == "inconnu")  # « Numéro inconnu » se passe d'images : tout est dessiné
+        for n in range(1, 13):
+            ep = s["episodes"][n - 1]
+            texte = studio.texte_ecrit(s, n)
+            assert texte and 70 <= len(texte.split()) <= 100, (sid, n)
+            assert texte.startswith(ep["accroche"]), (sid, n)
+            assert all(len(ph.split()) <= 19 for ph in re.split(r"(?<=[.!?…])\s+", texte)), (sid, n)
+            assert 8 <= len(ep["question"]) <= 36 and ep["question"].endswith("?"), (sid, n)
+            assert 4 <= len(ep["choc"].split()) <= 10, (sid, n)
+            mots = studio.minuter(texte, 0.4, 40.0)
+            assert sum(len(p["mots"]) for p in voix.decouper(texte, s.get("voix_personnages"))) == len(mots), (sid, n)
+            if sid == "inconnu":
+                continue
+            # chaque épisode a ses images, l'ouverture existe et elle est permise à cet épisode
+            permis = banque.scenes(n)
+            assert len(permis) >= 3 and "photo:" + ep["ouverture"] in permis, (sid, n, ep.get("ouverture"))
+            plans = scenes.decouper_plans(mots, s, n, 45.0)
+            assert plans[0]["scene"] == "photo:" + ep["ouverture"], (sid, n, plans[0]["scene"])
+            assert all(p["scene"].startswith("photo:") for p in plans), (sid, n)
+        if sid != "inconnu":
+            dossier = os.path.join(RACINE, "revenus", "tiktok", "medias", sid)
+            for nom in banque.noms:
+                assert os.path.getsize(os.path.join(dossier, nom + ".jpg")) > 20000
+                assert os.path.exists(os.path.join(dossier, nom + "_prof.png")), (sid, nom)
+    # ce qui n'arrive que plus tard ne se montre pas avant, et ce qui n'a qu'un temps disparaît ensuite (« depuis », « jusqua »)
+    j, f = photos.banque("jour1"), photos.banque("frigo")
+    assert "photo:tour" not in j.scenes(1) and "photo:tour" in j.scenes(2)
+    assert "photo:chambre" not in j.scenes(9) and "photo:chambre" in j.scenes(10)
+    assert "photo:craie_trace" in j.scenes(2) and "photo:craie_trace" not in j.scenes(3)
+    assert "photo:liste" not in f.scenes(11) and "photo:liste" in f.scenes(12) and "photo:moitie" not in f.scenes(9)
+    # --- « Numéro inconnu » : la voix d'homme lit les messages reçus, la narratrice ceux qu'elle écrit
+    s = series["inconnu"]
+    assert telephone.actif(s) and not telephone.actif(series["jour1"]) and not telephone.actif(series["ligne13"])
+    cites = [p for p in voix.decouper(studio.texte_ecrit(s, 1), s["voix_personnages"]) if p.get("cite")]
+    assert [(p["genre"], p["moi"], " ".join(p["mots"])) for p in cites][:2] == [
+        ("homme", False, "Ne prends pas l'ascenseur."), (None, True, "Qui es-tu ?")]
+    fils = {}
+    for n in range(1, 13):
+        texte = studio.texte_ecrit(s, n)
+        fils[n] = telephone.fil(texte, studio.minuter(texte, 0.4, 40.0), s, n)
+        assert fils[n] is not None and fils[n].messages, n
+        for m in fils[n].messages:
+            assert m["mode"] in ("recu", "tape", "lu", "brouillon") and m["cote"] in ("g", "d") and m["t0"] < m["t1"], (n, m)
+            assert (m["cote"] == "g") == (m["mode"] == "recu"), (n, m)
+    def vus(n):
+        return [(m["mode"], m.get("nom"), m.get("heure"), " ".join(x[0] for x in m["mots"])) for m in fils[n].messages]
+    # dès l'épisode 1, ses messages sont datés dix minutes plus tard : l'indice est à l'écran avant d'être dit (épisode 4)
+    assert vus(1)[:2] == [("recu", None, "23:00", "Ne prends pas l'ascenseur."), ("tape", None, "22:50", "Qui es-tu ?")]
+    assert vus(4) == [("tape", None, "23:12", "Raté."), ("recu", None, "23:22", "Regarde l'heure de mes messages.")]  # dix minutes d'avance
+    assert ("recu", "Lina", "08:19", "Je suis en bas, descends.") in vus(7)  # la sœur écrit à l'heure juste, sous son prénom
+    assert [m[0] for m in vus(9)][:3] == ["lu", "lu", "lu"]  # « Je lis : » = ses propres messages, déjà là
+    assert vus(11) == [("brouillon", None, "22:50", "Ne prends pas l'ascenseur.")]
+    assert ("recu", "Karim", None, "Qui es-tu ?") in vus(12) and vus(12)[-1][3] == "À ton tour."
+    # la fissure : absente jusqu'à l'épisode 3, elle arrive au mot dit à l'épisode 4, puis elle reste
+    assert fils[3].fissure is None and fils[4].fissure > 20 and fils[5].fissure < 0 and fils[12].fissure < 0
+    # bruitages : une note par message reçu, un souffle par envoi, des touches pendant la frappe
+    e1 = fils[1]
+    assert len(e1.recus()) == 4 and len(e1.envoyes()) == 1 and len(e1.touches()) == 2
+    assert e1.muet(e1.messages[0]["t0"] + 0.1) and not e1.muet(e1.messages[0]["t0"] - 0.5)
+    piste = np.abs(viral.bruitages(12.0, 22050, recus=[2.0], envoyes=[5.0], touches=[4.0, 4.3]))
+
+    def fort(t0, t1):
+        return float(piste[int(t0 * 22050):int(t1 * 22050)].max())
+    assert fort(2.0, 2.4) > 0 and fort(4.9, 5.4) > 0 and fort(4.0, 4.1) > 0 and fort(9.0, 11.0) == 0
+    # l'habillage : tous les plans passent sur le téléphone ; l'accroche se lit sur l'écran verrouillé
+    texte = studio.texte_ecrit(s, 1)
+    mots = studio.minuter(texte, 0.4, 40.0)
+    plans = scenes.decouper_plans(mots, s, 1, 45.0)
+    telephone.habiller(plans, fils[1], False)
+    assert all(p["scene"].startswith("tel:") for p in plans) and plans[0]["scene"].startswith("tel:verrou")
+    palette = tuple(studio.hexa(c) for c in s["palette"])
+    for p in (plans[0], next(p for p in plans if fils[1].entre(p["t0"], p["t1"]))):
+        img = scenes.fabriquer(p, palette).plein((p["t1"] - p["t0"]) / 2, 0.5, 0.2, 0, 1.05)
+        assert img.size == (1080, 1920) and len(set(img.convert("L").resize((27, 48)).tobytes())) > 12
+    # STUDIO_TELEPHONE=0 : retour au montage habituel
+    monkeypatch.setenv("STUDIO_TELEPHONE", "0")
+    assert not telephone.actif(s)

@@ -1,0 +1,447 @@
+{
+ "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque.",
+ "plans": [
+  {
+   "nom": "rosie",
+   "fichier": "rosie.jpg",
+   "repli": true,
+   "dessin": "porte",
+   "mots": "rosie fraise moi arrivee ferme yeux guette dors saute accroche verite sais",
+   "cadrages": [
+    [
+     0.5,
+     0.4,
+     1.0
+    ],
+    [
+     0.5,
+     0.35,
+     1.3
+    ],
+    [
+     0.5,
+     0.38,
+     1.5
+    ]
+   ],
+   "effets": [
+    "neons"
+   ]
+  },
+  {
+   "nom": "frigo",
+   "fichier": "frigo.jpg",
+   "repli": true,
+   "dessin": "porte",
+   "mots": "frigo tout monde ici notre applaudit regarde crie entourent tous vote visages rapetissent etagere",
+   "cadrages": [
+    [
+     0.5,
+     0.45,
+     1.0
+    ],
+    [
+     0.5,
+     0.42,
+     1.5
+    ],
+    [
+     0.4,
+     0.45,
+     1.3
+    ]
+   ],
+   "effets": [
+    "neons"
+   ]
+  },
+  {
+   "nom": "marcel",
+   "fichier": "marcel.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "marcel citron liste lit lisait lire sourit roule pale trompe jure choisit choisissait ment menti tremble envoyait savait manque",
+   "cadrages": [
+    [
+     0.5,
+     0.33,
+     1.0
+    ],
+    [
+     0.5,
+     0.3,
+     1.35
+    ],
+    [
+     0.5,
+     0.32,
+     1.55
+    ]
+   ],
+   "effets": [
+    "neons"
+   ]
+  },
+  {
+   "nom": "main",
+   "fichier": "main.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "main lumiere geante prend emporte emportait descend claque noir souleve hesite lache attrape cherche porte ouvre ouverture repose retourne tient",
+   "cadrages": [
+    [
+     0.5,
+     0.3,
+     1.0
+    ],
+    [
+     0.5,
+     0.2,
+     1.3
+    ],
+    [
+     0.5,
+     0.5,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ]
+  },
+  {
+   "nom": "vide",
+   "fichier": "vide.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "disparait tomate moutarde",
+   "cadrages": [
+    [
+     0.5,
+     0.45,
+     1.0
+    ],
+    [
+     0.5,
+     0.45,
+     1.3
+    ]
+   ],
+   "effets": [
+    "neons"
+   ]
+  },
+  {
+   "nom": "chuchote",
+   "fichier": "chuchote.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "chuchote marche effacer nom propose contre",
+   "cadrages": [
+    [
+     0.55,
+     0.35,
+     1.0
+    ],
+    [
+     0.7,
+     0.3,
+     1.4
+    ],
+    [
+     0.35,
+     0.38,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 2
+  },
+  {
+   "nom": "kiki",
+   "fichier": "kiki.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "kiki nouveau petit echelle",
+   "cadrages": [
+    [
+     0.35,
+     0.45,
+     1.0
+    ],
+    [
+     0.35,
+     0.42,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 2
+  },
+  {
+   "nom": "gaby",
+   "fichier": "gaby.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "gaby avocate ecart",
+   "cadrages": [
+    [
+     0.5,
+     0.33,
+     1.0
+    ],
+    [
+     0.5,
+     0.25,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 2
+  },
+  {
+   "nom": "conseil",
+   "fichier": "conseil.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "conseil vote exil accuse condamnee rapide trahis prevu",
+   "cadrages": [
+    [
+     0.5,
+     0.35,
+     1.0
+    ],
+    [
+     0.5,
+     0.22,
+     1.5
+    ],
+    [
+     0.5,
+     0.5,
+     1.3
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 3
+  },
+  {
+   "nom": "porte",
+   "fichier": "porte.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "porte grimpe attend ouvre carrelage horloge",
+   "cadrages": [
+    [
+     0.55,
+     0.4,
+     1.0
+    ],
+    [
+     0.8,
+     0.35,
+     1.3
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 4
+  },
+  {
+   "nom": "bruno",
+   "fichier": "bruno.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "bruno brocoli vigile ombre enorme menteur",
+   "cadrages": [
+    [
+     0.5,
+     0.3,
+     1.0
+    ],
+    [
+     0.5,
+     0.25,
+     1.35
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 5
+  },
+  {
+   "nom": "bord",
+   "fichier": "bord.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "pousse doucement bord devant premier sert",
+   "cadrages": [
+    [
+     0.5,
+     0.35,
+     1.0
+    ],
+    [
+     0.62,
+     0.4,
+     1.4
+    ],
+    [
+     0.3,
+     0.3,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 5,
+   "jusqua": 6
+  },
+  {
+   "nom": "doyen",
+   "fichier": "doyen.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "doyen yaourt vieux rit perime penche",
+   "cadrages": [
+    [
+     0.5,
+     0.38,
+     1.0
+    ],
+    [
+     0.5,
+     0.33,
+     1.35
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 5
+  },
+  {
+   "nom": "bac",
+   "fichier": "bac.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "bac legumes couvercle fond carotte poireau octave oignon disparus exilee semaines glisse ricane visite",
+   "cadrages": [
+    [
+     0.5,
+     0.4,
+     1.0
+    ],
+    [
+     0.6,
+     0.78,
+     1.5,
+     "carotte poireau octave oignon ricane"
+    ],
+    [
+     0.45,
+     0.3,
+     1.3
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 8
+  },
+  {
+   "nom": "moitie",
+   "fichier": "moitie.jpg",
+   "repli": false,
+   "dessin": "porte",
+   "mots": "moitie dos film plastique pivote tourner pousse",
+   "cadrages": [
+    [
+     0.55,
+     0.4,
+     1.0
+    ],
+    [
+     0.72,
+     0.4,
+     1.5
+    ],
+    [
+     0.4,
+     0.4,
+     1.4
+    ]
+   ],
+   "effets": [
+    "neons"
+   ],
+   "depuis": 10
+  },
+  {
+   "nom": "dehors",
+   "fichier": "dehors.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "dehors barquette sol eloigne traverse eau",
+   "cadrages": [
+    [
+     0.55,
+     0.33,
+     1.0
+    ],
+    [
+     0.55,
+     0.28,
+     1.3
+    ]
+   ],
+   "effets": [],
+   "depuis": 11
+  },
+  {
+   "nom": "liste",
+   "fichier": "liste.jpg",
+   "repli": false,
+   "dessin": "lettre",
+   "mots": "cuisine cote barre mot kiwi fraises lis dernier dessous",
+   "cadrages": [
+    [
+     0.55,
+     0.36,
+     1.0
+    ],
+    [
+     0.55,
+     0.27,
+     1.6,
+     "citron"
+    ],
+    [
+     0.56,
+     0.37,
+     1.6,
+     "fraises barre"
+    ],
+    [
+     0.52,
+     0.47,
+     1.7,
+     "kiwi dernier mot dessous"
+    ]
+   ],
+   "effets": [],
+   "depuis": 12
+  }
+ ]
+}

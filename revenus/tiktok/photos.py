@@ -259,8 +259,9 @@ class Banque:
 
     def scenes(self, numero=None):
         """Les plans utilisables ; « depuis » réserve une image aux épisodes qui ont le droit de la montrer
-        (la femme du quai n'apparaît pas avant que l'histoire la révèle)."""
-        return [PREFIXE + n for n in self.noms if numero is None or int(self.fiches[n].get("depuis", 1) or 1) <= int(numero)]
+        (la femme du quai n'apparaît pas avant que l'histoire la révèle) ; « jusqua » la retire ensuite (le carnet « Jour 1 »)."""
+        return [PREFIXE + n for n in self.noms if numero is None
+                or int(self.fiches[n].get("depuis", 1) or 1) <= int(numero) <= int(self.fiches[n].get("jusqua") or 10 ** 6)]
 
     def mots(self, scene):
         return str(self.fiches[scene[len(PREFIXE):]].get("mots", "")).split()

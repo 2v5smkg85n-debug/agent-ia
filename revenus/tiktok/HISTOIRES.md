@@ -73,3 +73,73 @@ Pourquoi ces formats : TikTok paie les vidéos originales de plus d'une minute, 
 ## Après l'épisode 36
 
 Quand les 36 épisodes sont passés, Ollama écrit la saison suivante de chaque série (12 nouvelles fiches, même univers, nouvel arc) dans `revenus/donnees/tiktok/saisons.json`. Tu peux aussi ajouter tes propres fiches dans `revenus/tiktok/bible.json` : accroche, 3 étapes, suspens, c'est tout.
+
+# Les trois nouvelles histoires — 15 décembre 2026
+
+Une saison de 12 épisodes de 40 secondes chacune, écrite en entier (`textes/<série>/court/`). Chaque épisode ouvre sur une phrase choc, finit sur un suspens et pose une question à deux réponses.
+
+## Numéro inconnu
+
+- Ambiance : écran de téléphone dans le noir, messages qui arrivent, immeuble la nuit
+- Narrateur : Sarah, 27 ans, vit seule au sixième étage. Pratique, méfiante, répond du tac au tac.
+- Univers : Un numéro inconnu écrit à Sarah ce qui va lui arriver dix minutes avant que cela arrive. Il ne se trompe jamais. Ses messages sont datés de dix minutes plus tard que l'heure qu'il est. Les messages s'écrivent « Il écrit : Phrase. » et « J'écris : Phrase. », une phrase par message.
+- Hashtags : #histoire #storytime #messages #mystere #frisson #serie #pourtoi
+
+| Épisode | Accroche | Suspens | Question |
+|---|---|---|---|
+| 1 | Un inconnu vient de m'écrire ce qui va m'arriver dans dix minutes. | Un dernier message : demain, n'ouvre pas le colis. | L'ascenseur ou l'escalier ? |
+| 2 | Ce matin, un colis m'attend devant ma porte, et on m'a interdit de l'ouvrir. | Trop tard, il s'est allumé. | Tu ouvres le colis ? |
+| 3 | Dans le colis, il y a mon téléphone, et je tiens déjà le mien dans la main. | Il le sera à 23 h 12. | Elle peut éviter la fissure ? |
+| 4 | Il est 23 h 02, et mon téléphone doit se fissurer dans dix minutes. | Regarde l'heure de mes messages. | Tu regardes l'heure ? |
+| 5 | Tous ses messages sont datés de dix minutes plus tard que l'heure qu'il est. | Ce n'est pas toi que je protège. | Qui protège-t-il ? |
+| 6 | L'inconnu ne me protège pas, moi : il protège ma petite sœur. | La voiture grise reviendra. | Tu préviens Lina ? |
+| 7 | La voiture grise est garée en bas de chez moi, moteur allumé. | Je ne vois plus la suite. | Descendre ou attendre ? |
+| 8 | L'inconnu qui voyait tout dix minutes avant ne voit plus rien. | Un message daté dans dix jours, envoyé par son propre numéro. | Tu lis le message ? |
+| 9 | Le téléphone du colis affiche des messages que je n'ai pas encore écrits. | Avec qui ? Avec le prochain. | Qui est le prochain ? |
+| 10 | L'inconnu m'envoie une photo de moi, et elle sera prise dans dix jours. | Moi, j'aurai fini. | Tu y vas dans dix jours ? |
+| 11 | Dix jours ont passé, et je suis devant la porte vitrée de la photo. | Son pouce est au-dessus du mot envoyer. | Envoyer ou partir ? |
+| 12 | Si j'envoie ce message, je deviens le numéro inconnu de quelqu'un. | Son vrai téléphone vibre : à ton tour. | Tu aurais envoyé ? |
+
+## Jour 1
+
+- Ambiance : ville figée au petit matin, silence, lumière grise, un ciré jaune dans la foule immobile
+- Narrateur : Léa, 24 ans, ciré jaune, tient un journal jour après jour. Obstinée, observe et vérifie tout.
+- Univers : Un matin à 6 h 42, toute la ville se fige : les habitants sont debout, immobiles, les yeux ouverts, tournés vers la plus haute tour. Seule Léa bouge. Chaque nuit, ils avancent tous d'un pas vers la tour. Aucune violence : le danger, c'est le silence et ce qui attend en haut.
+- Hashtags : #histoire #storytime #survie #mystere #frisson #serie #jour1 #pourtoi
+
+| Épisode | Accroche | Suspens | Question |
+|---|---|---|---|
+| 1 | Jour 1. Ce matin, toute ma ville s'est arrêtée, et je suis la seule à bouger. | Ils regardent tous dans la même direction. | Tu restes ou tu fuis ? |
+| 2 | Jour 2. Ils regardent tous la même tour, et ils ne clignent pas des yeux. | Demain, elle saura s'ils bougent quand elle dort. | Ils bougent la nuit ? |
+| 3 | Jour 3. Cette nuit, ils ont tous avancé d'un pas. | Sur le mur d'en face, de la peinture rouge fraîche : ne les réveille pas. | Qui a écrit ça ? |
+| 4 | Jour 4. Quelqu'un a peint quatre mots sur mon mur, donc je ne suis pas seule. | De l'autre côté de la place, une fenêtre s'allume et clignote trois fois. | Tu y vas de nuit ? |
+| 5 | Jour 5. Derrière la fenêtre qui clignote, il y a un vieil homme, et il bouge. | Parce que le premier jour, j'en ai réveillé un. | Tu fais confiance à Émile ? |
+| 6 | Jour 6. Émile me montre celui qu'il a réveillé. | Dans la foule du boulevard, un manteau bleu : celui de sa mère. | Tu vas voir ta mère ? |
+| 7 | Jour 7. Ma mère est debout au milieu du boulevard, et elle ne me reconnaît pas. | Ses lèvres bougent, un seul mot sans voix : monte. | Monter ou rester ? |
+| 8 | Jour 8. La radio s'est rallumée, et une voix compte à l'envers. | Dehors, la foule a encore avancé : elle est au pied de la tour. | Que se passe-t-il à zéro ? |
+| 9 | Jour 9. On entre dans la tour que toute la ville regarde depuis huit jours. | Sur la porte, une plaque, avec son prénom. | Tu ouvres la porte ? |
+| 10 | Jour 10. Derrière la porte, il y a ma chambre, et quelqu'un dort dans mon lit. | Ils ne dorment pas, Léa, ils t'attendent. | Tu te réveilles ? |
+| 11 | Jour 11. Je me regarde dormir, et la voix à la radio vient de dire un. | Ils ne regardent plus la tour : ils regardent cette fenêtre. | Se réveiller ou attendre ? |
+| 12 | Jour 12. La voix dit zéro, et je pose la main sur ma propre épaule. | La rue entière s'arrête d'un coup, et tous lèvent la tête vers elle. | C'est fini, ou ça commence ? |
+
+## Le Frigo
+
+- Ambiance : intérieur d'un frigo, lumière froide bleutée, étagères de verre, petits personnages en film d'animation
+- Narrateur : Rosie, une fraise arrivée ce matin dans sa barquette. Curieuse, têtue, incapable de se taire devant une injustice.
+- Univers : Dans un frigo, les aliments vivent en société. Quand la porte s'ouvre, la lumière s'allume et la Main emporte quelqu'un. Marcel, le citron, prétend lire la liste et annonce qui part ; en échange, on lui obéit. Gaby est une avocate (l'avocat du frigo), Bruno le brocoli fait le vigile, Kiki le kiwi est le nouveau, le Doyen est un yaourt périmé, Octave un demi-oignon. Le bac à légumes, c'est l'exil. Comédie à suspense, jamais cruelle.
+- Hashtags : #histoire #storytime #frigo #fruits #drama #serie #animation #pourtoi
+
+| Épisode | Accroche | Suspens | Question |
+|---|---|---|---|
+| 1 | Dans ce frigo, à chaque fois que la lumière s'allume, l'un de nous disparaît. | Marcel roule vers elle : demain, sur la liste, c'est toi. | Tu crois Marcel ? |
+| 2 | Demain, la Main vient me chercher, et un citron me propose un marché. | Cette liste, personne ne l'a jamais vue. | Trahir Kiki ou risquer la Main ? |
+| 3 | Ce soir, le frigo vote, et ma voix décide si Kiki part en exil. | Marcel, tout pâle : ce n'était pas prévu. | Marcel ment ? |
+| 4 | Marcel s'est trompé, alors cette nuit, je vais voir sa liste moi-même. | Il n'y a pas de liste. Mais alors, comment savait-il pour la tomate ? | Comment il savait ? |
+| 5 | Il n'y a pas de liste, et pourtant Marcel sait toujours qui va partir. | Celui qui dort au bord, c'est le Doyen, le plus vieux yaourt. | Tu réveilles le Doyen ? |
+| 6 | Cette nuit, j'ai réveillé le Doyen juste avant que la porte s'ouvre. | Demande à Marcel pourquoi il cache son dos. | Que cache Marcel ? |
+| 7 | J'ai accusé Marcel devant tout le frigo, et c'est moi qu'on a condamnée. | Dans le noir du bac, une voix : enfin de la visite. | Bruno a menti ? |
+| 8 | Au fond du bac à légumes, ceux qu'on croyait disparus sont encore là. | Il lui manque une moitié. | Marcel est une victime ? |
+| 9 | La Main vient d'ouvrir le bac à légumes, et c'est ma seule chance de sortir. | Bruno, tout bas : ce soir, il a mis ma sœur devant. | Tu fais confiance à Bruno ? |
+| 10 | Devant tout le frigo, je fais tourner Marcel, et tout le monde voit son dos. | La Main ne cherche pas : elle va droit sur Marcel. | Il mérite son sort ? |
+| 11 | La Main tient Marcel, et je suis la seule assez près pour le retenir. | Elle traverse la lumière : pour la première fois, elle voit dehors. | Sauver le menteur ? |
+| 12 | Je suis dehors, et je découvre que la liste existe vraiment. | Elle sait qui est le prochain, et ne sait pas si elle doit le dire. | Dire la vérité ou se taire ? |

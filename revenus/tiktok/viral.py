@@ -209,7 +209,8 @@ def _poser(piste, son, t, sr, gain):
         piste[i:i + len(son)] += son * gain
 
 
-def bruitages(duree, sr, coupes=(), eclairs=(), chocs=(), t_suspens=None, fin_voix=None, t_carte=None, graine=0):
+def bruitages(duree, sr, coupes=(), eclairs=(), chocs=(), t_suspens=None, fin_voix=None, t_carte=None, graine=0,
+              recus=(), envoyes=(), touches=()):
     """La piste des bruitages (float32, même longueur que l'épisode), fabriquée ici :
     souffle à chaque coupe, claquement sur les images éclair, impact sur les mots forts, montée avant le suspens,
     battements de cœur pendant le suspens, coup grave à l'arrivée de la carte de fin."""
@@ -254,6 +255,19 @@ def bruitages(duree, sr, coupes=(), eclairs=(), chocs=(), t_suspens=None, fin_vo
             _poser(piste, bat.astype("float32"), tb, sr, 0.20)
             _poser(piste, bat.astype("float32"), tb + 0.19, sr, 0.13)
             tb += 1.0 / 1.15
+    # histoires par messages : deux notes brèves quand un message arrive, un petit souffle montant quand on en envoie un
+    t = temps(0.30)
+    note = (np.sin(2 * np.pi * 1175 * t) * np.exp(-t * 26)
+            + np.where(t > 0.09, np.sin(2 * np.pi * 1568 * (t - 0.09)) * np.exp(-(t - 0.09) * 20), 0.0)).astype("float32")
+    for c in recus:
+        _poser(piste, note, c - 0.20, sr, 0.15)
+    t = temps(0.12)
+    envoi = (np.sin(2 * np.pi * (520 * t + 2600 * t ** 2)) * np.sin(np.pi * t / 0.12) ** 2).astype("float32")
+    for c in envoyes:
+        _poser(piste, envoi, c - 0.13, sr, 0.11)
+    t = temps(0.03)  # frappe du clavier : un tic très court par mot tapé
+    for k, c in enumerate(touches):
+        _poser(piste, _bruit_filtre(len(t), sr, 1500 + 300 * (k % 3), 5200, rng) * np.exp(-t * 160), c, sr, 0.10)
     # coup final : grave long + souffle qui s'éteint
     if t_carte is not None:
         t = temps(1.9)
@@ -302,7 +316,7 @@ def choix_de_fin(question, donnes=None):
 
 
 def carte_de_fin(plein, d, carte, t, question, choix, numero, suivant, accent, sombre, rebond, doux, largeur, hauteur, maxi,
-                 duree_restante):
+                 duree_restante, rdv="DEMAIN À 20 H"):
     """Dessine la carte de fin du mode viral : la question en grand, deux réponses à choisir, puis le rendez-vous."""
     cx = largeur / 2
     y = hauteur * 0.30
@@ -371,7 +385,7 @@ def carte_de_fin(plein, d, carte, t, question, choix, numero, suivant, accent, s
     c5 = carte - 1.3
     if c5 > 0:
         a5 = min(1.0, c5 / 0.25)
-        l1 = "LA SUITE DEMAIN À 20 H" if suivant else "FIN DE LA SAISON"
+        l1 = f"LA SUITE {rdv}" if suivant else "FIN DE LA SAISON"
         f_s = police(58)
         if f_s.getlength(l1) > maxi:
             f_s = police(int(58 * maxi / f_s.getlength(l1)))

@@ -1353,6 +1353,9 @@ def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8, nerveu
 def fabriquer(plan, palette):
     """Construit la fonction de dessin d'un plan : dessine(t, p, v) → Image 540×960."""
     rng = np.random.default_rng(int(plan["graine"]))
+    if str(plan["scene"]).startswith("tel:"):  # écran de téléphone (histoires par messages)
+        import telephone
+        return telephone.fabriquer(plan, palette)
     if str(plan["scene"]).startswith("photo:"):
         import photos
         try:

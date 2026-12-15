@@ -1,0 +1,511 @@
+{
+ "note": "Plans de la série (images fabriquées une fois, voir README). mots : mots de la phrase qui appellent ce plan (sans accent). repli : plan passe-partout quand aucun mot ne correspond. cadrages : [x, y, zoom, mots] du centre d'intérêt. effets : neons, voyants, poussiere. depuis / jusqua : premier et dernier épisode qui ont le droit de montrer l'image (pas de révélation avant l'heure). dessin : décor dessiné de remplacement si l'image manque.",
+ "plans": [
+  {
+   "nom": "lea",
+   "fichier": "lea.jpg",
+   "repli": true,
+   "dessin": "fenetre",
+   "mots": "moi seule recule comprends glace cours arrete idee cherche crie parle demande approche faufile ris secoue compte doigts",
+   "cadrages": [
+    [
+     0.42,
+     0.3,
+     1.0
+    ],
+    [
+     0.42,
+     0.28,
+     1.3
+    ],
+    [
+     0.42,
+     0.3,
+     1.5
+    ]
+   ],
+   "effets": []
+  },
+  {
+   "nom": "rue",
+   "fichier": "rue.jpg",
+   "repli": true,
+   "dessin": "fenetre",
+   "mots": "ville arretee figee debout immobiles voisins rue bruit voiture marche descends boulevard cafes portes journee",
+   "cadrages": [
+    [
+     0.54,
+     0.42,
+     1.0
+    ],
+    [
+     0.54,
+     0.4,
+     1.35
+    ],
+    [
+     0.3,
+     0.45,
+     1.3
+    ]
+   ],
+   "effets": []
+  },
+  {
+   "nom": "regards",
+   "fichier": "regards.jpg",
+   "repli": true,
+   "dessin": "fenetre",
+   "mots": "tous direction regardent immobiles debout voisins personne retourne ouverts figee clignent",
+   "cadrages": [
+    [
+     0.5,
+     0.33,
+     1.0
+    ],
+    [
+     0.52,
+     0.28,
+     1.35
+    ],
+    [
+     0.3,
+     0.3,
+     1.4
+    ]
+   ],
+   "effets": []
+  },
+  {
+   "nom": "foule",
+   "fichier": "foule.jpg",
+   "repli": true,
+   "dessin": "fenetre",
+   "mots": "tous direction tournes regardent facteur tailleur chien foule avance attend attendent",
+   "cadrages": [
+    [
+     0.55,
+     0.4,
+     1.0
+    ],
+    [
+     0.6,
+     0.3,
+     1.35,
+     "tour haute"
+    ],
+    [
+     0.48,
+     0.55,
+     1.4
+    ]
+   ],
+   "effets": [],
+   "depuis": 2
+  },
+  {
+   "nom": "fenetre",
+   "fichier": "fenetre.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "fenetre dehors regarde",
+   "cadrages": [
+    [
+     0.5,
+     0.42,
+     1.0
+    ],
+    [
+     0.45,
+     0.45,
+     1.3
+    ]
+   ],
+   "effets": []
+  },
+  {
+   "nom": "visage",
+   "fichier": "visage.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "epaule chaude respire yeux clignent ouverts main touche",
+   "cadrages": [
+    [
+     0.58,
+     0.3,
+     1.0
+    ],
+    [
+     0.6,
+     0.28,
+     1.3
+    ]
+   ],
+   "effets": []
+  },
+  {
+   "nom": "reveil",
+   "fichier": "reveil.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "sonne",
+   "cadrages": [
+    [
+     0.4,
+     0.72,
+     1.0
+    ],
+    [
+     0.4,
+     0.74,
+     1.25
+    ]
+   ],
+   "effets": [
+    "voyants"
+   ],
+   "heure": [
+    6,
+    42
+   ]
+  },
+  {
+   "nom": "tour",
+   "fichier": "tour.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "tour haute bout",
+   "cadrages": [
+    [
+     0.55,
+     0.33,
+     1.0
+    ],
+    [
+     0.55,
+     0.22,
+     1.3
+    ]
+   ],
+   "effets": [],
+   "depuis": 2
+  },
+  {
+   "nom": "craie_trace",
+   "fichier": "craie_trace.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "craie trace contour chaussures trottoir net",
+   "cadrages": [
+    [
+     0.55,
+     0.45,
+     1.0
+    ],
+    [
+     0.38,
+     0.5,
+     1.4
+    ]
+   ],
+   "effets": [],
+   "depuis": 2,
+   "jusqua": 2
+  },
+  {
+   "nom": "craie",
+   "fichier": "craie.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "craie trace pieds marque exactement verifie poussiere feuilles chaussures",
+   "cadrages": [
+    [
+     0.5,
+     0.42,
+     1.0
+    ],
+    [
+     0.5,
+     0.5,
+     1.4
+    ]
+   ],
+   "effets": [],
+   "depuis": 3
+  },
+  {
+   "nom": "mur",
+   "fichier": "mur.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "mur peinture rouge fraiche mots ecrit reveille colle doigt peint",
+   "cadrages": [
+    [
+     0.5,
+     0.42,
+     1.0
+    ],
+    [
+     0.52,
+     0.4,
+     1.35
+    ]
+   ],
+   "effets": [],
+   "depuis": 3
+  },
+  {
+   "nom": "toit",
+   "fichier": "toit.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "toit place allume clignote",
+   "cadrages": [
+    [
+     0.5,
+     0.42,
+     1.0
+    ],
+    [
+     0.62,
+     0.42,
+     1.5
+    ]
+   ],
+   "effets": [],
+   "depuis": 4
+  },
+  {
+   "nom": "emile",
+   "fichier": "emile.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "emile vieil homme porte fort hoche lampe mains tremblent retient arrete souffle note recule",
+   "cadrages": [
+    [
+     0.5,
+     0.25,
+     1.0
+    ],
+    [
+     0.5,
+     0.42,
+     1.5,
+     "lampe mains tremblent"
+    ],
+    [
+     0.5,
+     0.22,
+     1.35
+    ]
+   ],
+   "effets": [
+    "voyants",
+    "poussiere"
+   ],
+   "depuis": 5
+  },
+  {
+   "nom": "banc",
+   "fichier": "banc.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "banc assis fermes bouche releve",
+   "cadrages": [
+    [
+     0.45,
+     0.33,
+     1.0
+    ],
+    [
+     0.45,
+     0.3,
+     1.45
+    ]
+   ],
+   "effets": [],
+   "depuis": 6
+  },
+  {
+   "nom": "mere",
+   "fichier": "mere.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "mere maman manteau bleu sac courses reconnait tete levres monte",
+   "cadrages": [
+    [
+     0.55,
+     0.35,
+     1.0
+    ],
+    [
+     0.6,
+     0.24,
+     1.6,
+     "levres mot monte"
+    ],
+    [
+     0.55,
+     0.3,
+     1.3
+    ]
+   ],
+   "effets": [],
+   "depuis": 6
+  },
+  {
+   "nom": "radio",
+   "fichier": "radio.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "radio poste gresille frequences compte envers silence quatre cinq six trois zero",
+   "cadrages": [
+    [
+     0.6,
+     0.45,
+     1.0
+    ],
+    [
+     0.62,
+     0.45,
+     1.4
+    ]
+   ],
+   "effets": [
+    "voix",
+    "poussiere"
+   ],
+   "depuis": 8
+  },
+  {
+   "nom": "pied_tour",
+   "fichier": "pied_tour.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "pied cercles milliers arrivee forment entre",
+   "cadrages": [
+    [
+     0.5,
+     0.4,
+     1.0
+    ],
+    [
+     0.5,
+     0.45,
+     1.35
+    ]
+   ],
+   "effets": [],
+   "depuis": 8
+  },
+  {
+   "nom": "porte",
+   "fichier": "porte.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "hall escalier etages etage couloir porte lumiere dessous plaque prenom derriere dernier",
+   "cadrages": [
+    [
+     0.5,
+     0.38,
+     1.0
+    ],
+    [
+     0.5,
+     0.3,
+     1.6,
+     "plaque prenom"
+    ],
+    [
+     0.5,
+     0.5,
+     1.3
+    ]
+   ],
+   "effets": [
+    "voyants"
+   ],
+   "depuis": 9
+  },
+  {
+   "nom": "lit",
+   "fichier": "lit.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "chambre lit bureau cire chaise cheveux oreiller quelqu",
+   "cadrages": [
+    [
+     0.4,
+     0.45,
+     1.0
+    ],
+    [
+     0.2,
+     0.5,
+     1.45,
+     "cheveux oreiller lit"
+    ],
+    [
+     0.75,
+     0.5,
+     1.4,
+     "cire chaise bureau"
+    ]
+   ],
+   "effets": [
+    "poussiere"
+   ],
+   "depuis": 10
+  },
+  {
+   "nom": "chambre",
+   "fichier": "chambre.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "couverture dors dormir tire propre",
+   "cadrages": [
+    [
+     0.25,
+     0.5,
+     1.0
+    ],
+    [
+     0.22,
+     0.5,
+     1.5,
+     "moi dors"
+    ],
+    [
+     0.3,
+     0.5,
+     1.25
+    ]
+   ],
+   "effets": [
+    "poussiere"
+   ],
+   "depuis": 10
+  },
+  {
+   "nom": "visages",
+   "fichier": "visages.jpg",
+   "repli": false,
+   "dessin": "fenetre",
+   "mots": "bas visages milliers levent tete entiere",
+   "cadrages": [
+    [
+     0.5,
+     0.55,
+     1.0
+    ],
+    [
+     0.5,
+     0.6,
+     1.35
+    ]
+   ],
+   "effets": [],
+   "depuis": 11
+  }
+ ]
+}
