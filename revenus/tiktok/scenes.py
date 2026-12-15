@@ -1199,7 +1199,7 @@ def phrases(mots):
     return res
 
 
-def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8):
+def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8, nerveux=False):
     """Un plan par phrase : les phrases trop courtes sont regroupées, les trop longues coupées à la virgule.
     Retourne [{t0, t1, scene, info, graine, camera, transition, suspens}] couvrant 0 → duree_totale."""
     if not mots:
@@ -1212,7 +1212,9 @@ def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8):
     except Exception:
         banque = None
     if banque:  # de vraies images : montage plus nerveux, un plan toutes les deux à trois secondes
-        mini, maxi = min(mini, 1.5), min(maxi, float(os.environ.get("STUDIO_PLAN_MAXI", "3.4")))
+        # mode viral (nerveux) : 2,4 s au plus par défaut, au lieu de 3,4
+        mini = min(mini, 1.1 if nerveux else 1.5)
+        maxi = min(maxi, float(os.environ.get("STUDIO_PLAN_MAXI") or ("2.4" if nerveux else "3.4")))
     ph = phrases(mots)
     debut_suspens = ph[-1][0][1]
     blocs = []
@@ -1228,7 +1230,8 @@ def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8):
         pile = [b]
         while pile:
             x = pile.pop(0)
-            if x[-1][2] - x[0][1] <= (4.2 if x[0] is mots[0] else maxi) or len(x) < 6:  # l'accroche : plans courts
+            if x[-1][2] - x[0][1] <= (min(4.2, maxi + 0.9) if x[0] is mots[0] and nerveux else
+                                      4.2 if x[0] is mots[0] else maxi) or len(x) < 6:  # l'accroche : plans courts
                 coupes.append(x)
                 continue
             milieu = (x[0][1] + x[-1][2]) / 2

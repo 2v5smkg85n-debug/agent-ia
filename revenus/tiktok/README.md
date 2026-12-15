@@ -36,7 +36,8 @@ Réglages `.env` (facultatifs) : `STUDIO_DUREE` (40 = durée visée en secondes 
 `STUDIO_GARDER` (7 vidéos conservées dans `revenus/donnees/tiktok/videos/`), `STUDIO_CRF` / `STUDIO_PRESET` / `STUDIO_DEBIT` (qualité ffmpeg),
 `STUDIO_FPS` (24 images par seconde ; 20 allège le calcul sur un petit VPS), `STUDIO_FLASH=0` (coupes sans flash ni parasites),
 `STUDIO_PHOTOS=0` (revenir aux décors dessinés pour toutes les séries), `STUDIO_DEFILE=0` (tunnel figé), `STUDIO_VIBRATION=0` (cabine sans vibration),
-`STUDIO_PLAN_MAXI` (3.4 = durée maximale d'un plan photographique, en secondes).
+`STUDIO_PLAN_MAXI` (durée maximale d'un plan photographique, en secondes : 2.4 en mode viral, 3.4 en mode classique),
+`STUDIO_STYLE=classique` (le montage d'avant le 15 décembre), `STUDIO_APERCU=0` (pas d'images éclair en ouverture), `STUDIO_BRUITAGES` (1 = volume des bruitages, 0 = aucun).
 
 ## La durée : 40 secondes par défaut
 
@@ -141,6 +142,31 @@ Mesuré sur le rendu de l'épisode 17 (42 s) : 13 plans sur 15 en vraie vidéo. 
 animées (les moins fréquentes) ; `lettres2043` et `sept_b` n'ont encore ni images ni clips.
 
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
+
+## Le mode viral (montage par défaut depuis le 15 décembre 2026)
+
+Le montage reprend ce qui revient dans les histoires les plus regardées sur TikTok en 2026 : une accroche immédiate, une image qui change
+toutes les une à trois secondes, des sous-titres de un à trois mots, des images de la suite montrées en éclair, une question à deux réponses
+pour finir. Tout est fabriqué sur le serveur (`viral.py`), sans clé, sans téléchargement, sans dépense.
+
+- **Aperçu éclair** : trois images de la suite passent en six dixièmes de seconde au tout début (la dernière est celle du suspens), puis
+  l'image d'ouverture reprend. La phrase choc et la pastille « ÉPISODE N » sont à l'écran dès la première image. `STUDIO_APERCU=0` le retire.
+- **Gros sous-titres** : un à trois mots à la fois, en capitales grasses (police Montserrat Black, fournie dans `polices/`, licence OFL),
+  qui arrivent d'un bloc avec un rebond ; le mot en cours passe au jaune, le mot fort (chiffre, « fantôme », « disparue »…) est rouge,
+  seul ou en fin de groupe, et tremble un instant. Un groupe ne finit jamais sur un petit mot (« ce que la »).
+- **Plans plus courts** : 2,4 s au plus pour les séries en images (3,4 s avant ; `STUDIO_PLAN_MAXI` reste prioritaire), 3,8 s au plus pour
+  les décors dessinés (5,8 s avant). Mesuré sur l'épisode 10 de la ligne 13 (40 s) : 19 plans au lieu de 12, dont 14 en vraie vidéo.
+- **Coups de zoom** : sur chaque mot fort (une seconde d'écart au moins), la caméra serre d'un coup et tremble une demi-seconde.
+- **Bruitages** : un souffle à chaque coupe, un claquement sur les images éclair, un impact sur les mots forts, une montée d'une seconde
+  et demie avant la dernière phrase, des battements de cœur pendant le suspens (calés sur le zoom), un coup grave quand la carte de fin
+  arrive. Ils sont calculés pour chaque épisode et mélangés sous la voix. `STUDIO_BRUITAGES` règle leur volume (1 par défaut, 0 = aucun).
+- **Carte de fin en dilemme** : la question de l'épisode en grand, puis deux réponses « A » et « B » à écrire en commentaire. « La rame ou
+  la lanterne ? » donne LA RAME / LA LANTERNE ; une question fermée (« Tu ouvres les portes ? ») donne OUI / NON ; une question ouverte
+  (« Qui a écrit ces trois mots ? ») n'affiche que « Réponds en commentaire ». Pour imposer deux réponses : `"choix": ["Je reste", "Je pars"]`
+  dans l'épisode, dans `bible.json`. Un épisode sans question garde la carte « LA SUITE / DEMAIN À 20 H ».
+
+`STUDIO_STYLE=classique` dans le `.env` remet le montage d'avant, à l'identique (sous-titres mot à mot surlignés, plans de 3,4 s, aucun
+bruitage, ancienne carte de fin). Les voix, les images, les clips et les textes ne changent pas d'un mode à l'autre.
 
 ## La voix (ce qui fait rester)
 

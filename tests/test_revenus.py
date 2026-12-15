@@ -932,3 +932,116 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
     dessine = scenes.fabriquer(plan, tuple(studio.hexa(c) for c in s["palette"]))
     assert dessine.photo and not getattr(dessine, "clip", False) and "clip" not in plan
     photos._BANQUES.clear()
+
+
+def test_studio_tiktok_mode_viral(monkeypatch, tmp_path):
+    """Le mode viral : gros sous-titres de un à trois mots, aperçu éclair, bruitages fabriqués ici, carte de fin en dilemme.
+    STUDIO_STYLE=classique remet le montage d'avant."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("PIL.Image")
+    import numpy as np
+    from PIL import Image, ImageDraw
+    sys.path.insert(0, os.path.join(RACINE, "revenus", "tiktok"))
+    import photos  # noqa: E402
+    import scenes  # noqa: E402
+    import studio  # noqa: E402
+    import viral  # noqa: E402
+    monkeypatch.delenv("STUDIO_STYLE", raising=False)
+    assert viral.actif()
+    for ancien in ("classique", "Classique", "ancien", "0"):
+        monkeypatch.setenv("STUDIO_STYLE", ancien)
+        assert not viral.actif()
+    monkeypatch.delenv("STUDIO_STYLE", raising=False)
+    assert os.path.exists(viral.POLICE) and os.path.exists(os.path.join(os.path.dirname(viral.POLICE), "OFL.txt"))
+    assert viral.afficher("dit :") == "DIT" and viral.afficher("fantôme,") == "FANTÔME" and viral.afficher("toi ?") == "TOI ?"
+
+    # --- sous-titres : un à trois mots, dans l'ordre, sans rien perdre ; le mot fort ferme son groupe
+    texte = ("Cette nuit, j'ai ouvert les portes sur un quai qui n'existe pas. Sainte-Blaise, la station fantôme de la ligne 13, "
+             "murée depuis 1972. Lucienne dit : La station retient tout ce que la ville oublie. Derrière moi, un secret.")
+    mots = studio.minutage_mots(texte, 0.4, 14.0)
+    grp = viral.groupes(mots, studio.mot_fort)
+    assert [m for g in grp for m in g] == list(mots)
+    assert all(1 <= len(g) <= 3 for g in grp) and len(grp) > len(studio.groupes(mots))
+    for g in grp:
+        forts = [k for k, m in enumerate(g) if studio.mot_fort(m[0])]
+        assert all(k == len(g) - 1 for k in forts), g  # un mot fort est toujours le dernier de son groupe
+        if len(g) == 3 and not forts and not g[-1][0].endswith((".", "!", "?", ",", ":", ";")):
+            assert len(viral._net(g[-1][0])) > 3, g  # jamais « ce que la » : le petit mot part dans le groupe suivant
+    for g in grp + viral.groupes(studio.minutage_mots("Anticonstitutionnellement, l'administration désapprouverait.", 0.4, 6.0),
+                                 studio.mot_fort):
+        places = viral.mise_en_page(g, studio.mot_fort, 840, 1080, 1152)
+        assert [p[0] for p in places] == [viral.afficher(m[0]) for m in g]
+        assert len({round(p[4]) for p in places}) <= 2
+        for m, _, _, x, _, corps, _ in places:
+            w = viral.police(corps).getlength(m)
+            assert x - w / 2 >= (1080 - 840) / 2 - 1 and x + w / 2 <= (1080 + 840) / 2 + 1, m
+        im = Image.new("RGB", (1080, 1920), (10, 10, 10))
+        viral.dessiner_groupe(ImageDraw.Draw(im, "RGBA"), places, places[0][1] + 0.1, studio._rebond, 1080)
+        assert im.getbbox() and np.asarray(im).max() > 200
+
+    # --- plans plus courts et aperçu éclair : trois images de la suite, puis l'image d'ouverture, sans trou
+    monkeypatch.delenv("STUDIO_PLAN_MAXI", raising=False)
+    monkeypatch.delenv("STUDIO_APERCU", raising=False)
+    photos._BANQUES.clear()
+    b = studio.bible()
+    s = b["series"][0]
+    texte, _ = studio.ecrire_episode(b, s, 10)
+    mots = studio.minuter(texte, 0.4, 35.0)
+    classiques = scenes.decouper_plans(mots, s, 10, 39.6)
+    nerveux = scenes.decouper_plans(mots, s, 10, 39.6, mini=1.5, maxi=3.8, nerveux=True)
+    assert len(nerveux) > len(classiques)
+    assert max(p["t1"] - p["t0"] for p in nerveux[1:-1]) <= max(p["t1"] - p["t0"] for p in classiques[1:-1]) + 1e-6
+    avec = viral.apercu([dict(p) for p in nerveux])
+    eclairs = [p for p in avec if p.get("eclair")]
+    assert len(eclairs) == 3 and avec[:3] == eclairs and len(avec) == len(nerveux) + 3
+    assert avec[0]["t0"] == 0.0 and all(abs(x["t1"] - y["t0"]) < 1e-9 for x, y in zip(avec, avec[1:]))
+    assert all(0.15 < p["t1"] - p["t0"] < 0.3 and "clip" not in p and not p["suspens"] for p in eclairs)
+    assert avec[3]["scene"] == nerveux[0]["scene"] and avec[3]["t1"] == nerveux[0]["t1"] and avec[-1] == nerveux[-1]
+    assert eclairs[-1]["scene"] == nerveux[-1]["scene"]  # la dernière image éclair est celle du suspens
+    assert len({p["scene"] for p in avec[:4]}) == 4
+    assert nerveux[0]["t0"] == 0.0 and not any(p.get("eclair") for p in nerveux)  # la liste d'origine n'est pas touchée
+    monkeypatch.setenv("STUDIO_APERCU", "0")
+    assert viral.apercu(nerveux) is nerveux
+    monkeypatch.delenv("STUDIO_APERCU", raising=False)
+    assert viral.apercu(nerveux[:3]) == nerveux[:3]  # épisode trop court : rien n'est ajouté
+    chocs = viral.instants_forts(mots, studio.mot_fort)
+    assert chocs and all(b_ - a > 1.0 for a, b_ in zip(chocs, chocs[1:])) and chocs[0] > 1.6
+    photos._BANQUES.clear()
+
+    # --- bruitages : fabriqués ici, à la bonne longueur, muets là où il ne se passe rien
+    sr = 16000
+    fx = viral.bruitages(20.0, sr, coupes=[3.0, 6.0], eclairs=[0.21], chocs=[9.0], t_suspens=14.0, fin_voix=17.0, t_carte=17.4,
+                         graine=3)
+    assert len(fx) == 20 * sr and fx.dtype == np.float32 and np.isfinite(fx).all() and 0.2 < np.abs(fx).max() < 0.9
+
+    def fort_entre(a, b_):
+        return float(np.abs(fx[int(a * sr):int(b_ * sr)]).max())
+    assert fort_entre(10.5, 12.0) == 0.0 and fort_entre(1.0, 2.5) == 0.0
+    assert min(fort_entre(2.85, 3.15), fort_entre(0.2, 0.3), fort_entre(9.0, 9.3), fort_entre(13.0, 14.0),
+               fort_entre(14.0, 17.0), fort_entre(17.4, 18.5)) > 0.02
+    assert np.array_equal(fx, viral.bruitages(20.0, sr, coupes=[3.0, 6.0], eclairs=[0.21], chocs=[9.0], t_suspens=14.0,
+                                              fin_voix=17.0, t_carte=17.4, graine=3))  # même épisode, mêmes sons
+    piste, sortie = str(tmp_path / "mix.wav"), str(tmp_path / "mix_fx.wav")
+    studio.ecrire_wav(piste, (0.9 * np.sin(np.arange(20 * sr) * 0.05)).astype("float32"), sr)
+    monkeypatch.setenv("STUDIO_BRUITAGES", "0")
+    assert not viral.ajouter_bruitages(piste, sortie, studio.lire_wav, studio.ecrire_wav, coupes=[3.0]) and not os.path.exists(sortie)
+    monkeypatch.setenv("STUDIO_BRUITAGES", "abc")  # saisie illisible : le volume par défaut
+    assert viral.ajouter_bruitages(piste, sortie, studio.lire_wav, studio.ecrire_wav, coupes=[3.0], chocs=[9.0], t_carte=17.4)
+    melange, sr2 = studio.lire_wav(sortie)
+    assert sr2 == sr and len(melange) == 20 * sr and np.abs(melange).max() <= 0.99
+
+    # --- carte de fin : deux réponses pour une question fermée ou un « ou », aucune pour une question ouverte
+    assert viral.choix_de_fin("La rame ou la lanterne ?") == ("LA RAME", "LA LANTERNE")
+    assert viral.choix_de_fin("Tu ouvres les portes ?") == ("OUI", "NON")
+    assert viral.choix_de_fin("Tu t'arrêtes, toi ?") == ("OUI", "NON")
+    assert viral.choix_de_fin("Qui a écrit ces trois mots ?") is None
+    assert viral.choix_de_fin("Où sont passées les neuf minutes ?") is None
+    assert viral.choix_de_fin("") is None and viral.choix_de_fin("Une phrase.") is None
+    assert viral.choix_de_fin("Tu restes ?", ["Je reste", "Je pars"]) == ("JE RESTE", "JE PARS")
+    for q in ("La rame ou la lanterne ?", "Où sont passées les neuf minutes ?",
+              "Une question vraiment très longue pour voir si tout tient dans la largeur utile ?"):
+        im = Image.new("RGB", (1080, 1920), (0, 0, 0))
+        viral.carte_de_fin(im, ImageDraw.Draw(im, "RGBA"), 3.0, 39.0, q, viral.choix_de_fin(q), 10, True, (224, 179, 90), (4, 5, 9),
+                           studio._rebond, scenes.doux, 1080, 1920, 840, 3.4)
+        x0, y0, x1, y1 = im.getbbox()
+        assert x0 >= 100 and x1 <= 980 and y0 > 300 and y1 < 1920 * 0.80, (q, im.getbbox())  # hors boutons et légende TikTok

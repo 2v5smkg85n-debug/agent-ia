@@ -554,12 +554,13 @@ def phrase_choc(texte):
     return mots
 
 
-def corps_choc(mots, maxi, lignes_maxi=3):
+def corps_choc(mots, maxi, lignes_maxi=3, police=None):
     """Le plus gros corps (104 à 64) qui fait tenir la phrase choc en trois lignes au plus : (corps, lignes de mots)."""
     import scenes
+    police = police or scenes.police
     corps = 104
     while True:
-        lignes = _lignes([m for m, _ in mots], scenes.police(corps).getlength, maxi)
+        lignes = _lignes([m for m, _ in mots], police(corps).getlength, maxi)
         if len(lignes) <= lignes_maxi or corps <= 64:
             return corps, lignes
         corps -= 6
@@ -682,6 +683,8 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     from PIL import Image, ImageDraw
     import numpy as np
     import scenes
+    import viral
+    nerveux = viral.actif()  # le mode viral (par défaut) ; STUDIO_STYLE=classique remet le montage d'avant
     fps = max(12, min(30, int(env("STUDIO_FPS", str(FPS)))))
     eclats = env("STUDIO_FLASH", "1") != "0"
     palette = tuple(hexa(c) for c in serie["palette"])
@@ -701,9 +704,12 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     mots = minuter(texte, debut_voix, duree_voix, voix if voix_wav else None, sr,
                    voix_k.lire_reperes(voix_wav) if voix_wav else None)
     volume = enveloppe(voix, sr, fps, n_images, debut_voix if voix_wav else 0.0) if voix is not None else np.zeros(n_images)
-    grp = groupes(mots)
+    grp = viral.groupes(mots, mot_fort) if nerveux else groupes(mots)
     fin_voix = mots[-1][2] if mots else debut_voix + duree_voix
-    plans = scenes.decouper_plans(mots, serie, numero, duree_totale)
+    if nerveux:  # plans plus courts, puis trois images de la suite en ouverture
+        plans = viral.apercu(scenes.decouper_plans(mots, serie, numero, duree_totale, mini=1.5, maxi=3.8, nerveux=True))
+    else:
+        plans = scenes.decouper_plans(mots, serie, numero, duree_totale)
     BILAN.clear()
     BILAN.update({"plans": len(plans), "photos": sum(1 for p in plans if str(p["scene"]).startswith("photo:")),
                   "clips": sum(1 for p in plans if p.get("clip")), "panne": False})
@@ -713,8 +719,15 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     for m, t0, _ in mots:  # petites secousses de caméra sur les mots forts
         if mot_fort(m) and (not chocs or t0 - chocs[-1] > 1.4) and t0 > 2.4:
             chocs.append(t0)
+    if nerveux:
+        chocs = viral.instants_forts(mots, mot_fort)
     t_noir, t_carte = fin_voix + 0.30, fin_voix + 0.30 + 3.0 / fps
+    bruits = {"coupes": [p["t0"] for a_, p in zip(plans, plans[1:]) if not p.get("eclair") and not a_.get("eclair")],
+              "eclairs": [p["t0"] for a_, p in zip(plans, plans[1:]) if p.get("eclair") or a_.get("eclair")],
+              "chocs": list(chocs), "t_suspens": t_suspens if t_suspens < fin_voix else None, "fin_voix": fin_voix,
+              "t_carte": t_carte, "graine": numero}
     chocs.append(t_carte + 0.20)
+    duree_choc, zoom_choc = (0.50, 0.085) if nerveux else (0.30, 0.03)
 
     # --- éléments préparés une fois
     finir = scenes.finitions()
@@ -748,12 +761,13 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     ep_bible = serie["episodes"][numero - 1] if 0 < numero <= len(serie["episodes"]) else {}
     m_choc = phrase_choc(ep_bible.get("choc")) if env("STUDIO_CHOC", "1") != "0" else []
     e_choc, t_choc, pas_choc = [], 0.0, 0.0
+    police_choc = viral.police if nerveux else scenes.police
     if m_choc:
-        f_c, l_choc = corps_choc(m_choc, MAXI)
+        f_c, l_choc = corps_choc(m_choc, MAXI, police=police_choc)
         k_c = 0
         for ligne in l_choc:
             e_choc.append(_etiquette_mots([(m, accent if m_choc[k_c + j][1] else (255, 255, 255)) for j, m in enumerate(ligne)],
-                                          scenes.police(f_c)))
+                                          police_choc(f_c)))
             k_c += len(ligne)
         pas_choc = f_c * 1.2
         t_choc = fin_choc(mots)
@@ -782,13 +796,21 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     if question and f_q.getlength(question) > MAXI:
         f_q = scenes.police(int(58 * MAXI / f_q.getlength(question)))
     dy_q = 86 if question else 0
+    choix_fin = viral.choix_de_fin(question, ep_bible.get("choix")) if nerveux and question else None
     f_rond, f_rond2 = scenes.police(92), scenes.police(26)
 
     pages = {}
     # débit plafonné pour rester sous la limite Telegram (49 Mo), même pour un épisode long
     debit = env("STUDIO_DEBIT", "") or f"{int(max(900, min(3200, 40 * 8000 / max(1.0, duree_totale) - 140)))}k"
+    audio_fx = None
+    if nerveux:  # les bruitages (souffles, impacts, montée, cœur) rejoignent la voix et la nappe
+        try:
+            if viral.ajouter_bruitages(audio_wav, sortie + ".fx.wav", lire_wav, ecrire_wav, **bruits):
+                audio_fx = sortie + ".fx.wav"
+        except Exception as ex:
+            _log(f"Bruitages impossibles ({ex}) : épisode monté sans eux.")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-           "-s", f"{LARGEUR}x{HAUTEUR}", "-r", str(fps), "-i", "-", "-i", audio_wav,
+           "-s", f"{LARGEUR}x{HAUTEUR}", "-r", str(fps), "-i", "-", "-i", audio_fx or audio_wav,
            "-c:v", "libx264", "-preset", env("STUDIO_PRESET", "veryfast"), "-crf", env("STUDIO_CRF", "26"),
            "-maxrate", debit, "-bufsize", "6000k",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", sortie]
@@ -875,11 +897,11 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
         while i_choc < len(chocs) - 1 and t >= chocs[i_choc + 1]:
             i_choc += 1
         dc = t - chocs[i_choc] if chocs else -1
-        if 0 <= dc < 0.30:
-            force = (1 - dc / 0.30) ** 2
+        if 0 <= dc < duree_choc:
+            force = (1 - dc / duree_choc) ** 2
             tx += 7 * force * math.sin(dc * 95)
             ty += 6 * force * math.cos(dc * 71)
-            zoom += 0.03 * force
+            zoom += zoom_choc * force
         if t_noir <= t < t_carte:
             plein = noir.copy()
         else:
@@ -928,6 +950,13 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
             for n_l, etq in enumerate(e_choc):
                 _poser(plein, etq, LARGEUR / 2, y_choc + (n_l - (len(e_choc) - 1) / 2) * pas_choc, ech_c, a_c)
             d = ImageDraw.Draw(plein, "RGBA")
+            if nerveux and t > 0.10:  # la pastille « ÉPISODE N » saute au-dessus de la phrase : on sait tout de suite où on en est
+                k_p = (0.6 + 0.4 * _rebond((t - 0.10) / 0.30)) * (a_c if a_c < 1 else 1.0)
+                f_p = viral.police(50 * k_p)
+                w_p, y_p = (f_p.getlength(txt_ep) + 70 * k_p) / 2, y_choc - (len(e_choc) + 1) / 2 * pas_choc - 30
+                d.rounded_rectangle([LARGEUR / 2 - w_p, y_p - 44 * k_p, LARGEUR / 2 + w_p, y_p + 44 * k_p], radius=int(44 * k_p),
+                                    fill=viral.JAUNE + (int(255 * a_c),))
+                d.text((LARGEUR / 2, y_p), txt_ep, font=f_p, fill=(12, 12, 16, int(255 * a_c)), anchor="mm")
         elif not e_choc and t < t_titre + 0.3:
             sortie_t = scenes.doux((t - t_titre + 0.15) / 0.45)
             alpha = min(1.0, t / 0.12 + 0.35) * (1 - sortie_t)
@@ -953,10 +982,13 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
             if g and g[0][1] - 0.05 <= t < g[-1][2] + 0.8:
                 if i_grp not in pages:
                     pages.clear()
-                    pages[i_grp] = mise_en_page(g, MAXI, y_sous)
+                    pages[i_grp] = (viral.mise_en_page(g, mot_fort, MAXI, LARGEUR, y_sous) if nerveux
+                                    else mise_en_page(g, MAXI, y_sous))
                 plein.paste(noir_bande, (0, y_bande), bande)
                 d = ImageDraw.Draw(plein, "RGBA")
-                for m, t0, t1, x, y, corps, fort in pages[i_grp]:
+                if nerveux:  # un à trois gros mots d'un bloc, le mot en cours en jaune
+                    viral.dessiner_groupe(d, pages[i_grp], t, _rebond, LARGEUR)
+                for m, t0, t1, x, y, corps, fort in ([] if nerveux else pages[i_grp]):
                     if t < t0 - 0.05:
                         continue
                     age = t - t0 + 0.05
@@ -973,7 +1005,11 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                     else:
                         d.text((x, y), m, font=f, fill=(accent if fort else (255, 255, 255)) + (255,), anchor="mm",
                                stroke_width=7, stroke_fill=(0, 0, 0, 235))
-        if carte >= 0:
+        if carte >= 0 and nerveux and question:
+            # --- carte de fin du mode viral : la question, deux réponses à choisir, puis le rendez-vous
+            viral.carte_de_fin(plein, d, carte, t, question, choix_fin, numero, suivant, accent, sombre, _rebond, scenes.doux,
+                               LARGEUR, HAUTEUR, MAXI, duree_totale - t_carte)
+        elif carte >= 0:
             # --- carte de fin : « LA SUITE / DEMAIN À 20 H », puis l'épisode suivant dans un cercle qui se remplit
             yc = HAUTEUR * 0.37
             _poser(plein, e_l1, LARGEUR / 2, yc, 1.0 + min(0.9, (LARGEUR - 30) / e_l1.width - 1.0) * (1 - _rebond(carte / 0.30)),
@@ -1014,6 +1050,8 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     except Exception:
         pass
     proc.wait(timeout=600)
+    if audio_fx and os.path.exists(audio_fx):
+        os.remove(audio_fx)
     return proc.returncode == 0 and os.path.exists(sortie)
 
 
@@ -1306,6 +1344,8 @@ def cmd_etat():
     for s in b["series"]:
         n = e["episodes"].get(s["id"], 0)
         print(f"{s['id']:12s} {s['titre']:32s} {n}/{len(s['episodes'])} épisodes faits")
+    import viral
+    print("Montage : " + ("mode viral (STUDIO_STYLE=classique pour revenir à l'ancien)" if viral.actif() else "mode classique"))
     for h in e["historique"][-5:]:
         print(f"  {h['date']}  {h['serie']} ép.{h['episode']}  {h['duree']} s  {h['mo']} Mo  {'(secours)' if h.get('secours') else ''}")
     return 0
