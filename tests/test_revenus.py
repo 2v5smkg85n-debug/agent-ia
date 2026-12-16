@@ -906,6 +906,33 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
         pl = plans_de(*lignes)
         assert photos.attribuer_clips(pl, bq, numero) < 5
     assert scenes.clips_en_boucle({"animation": {"clips": "boucle"}}) and not scenes.clips_en_boucle({"id": "x"})
+    # plusieurs clips pour une même image (_01, _02, _03 : d'autres angles) : en boucle ils tournent — chaque apparition
+    # prend le moins montré, jamais celui du plan précédent, et l'ordre change d'un épisode à l'autre
+    trois = [(str(tmp_path / "clips" / ("femme_0%d.mp4" % k)), 8.0) for k in (1, 2, 3)]
+    bq._clips = {"femme": list(trois)}
+    ordres = set()
+    for numero in (0, 1, 2):
+        pl = plans_de(*lignes)
+        assert photos.attribuer_clips(pl, bq, numero, boucle=True) == 5
+        vus = [os.path.basename(p["clip"]["fichier"]) for p in pl if p.get("clip")]
+        assert set(vus) == {"femme_01.mp4", "femme_02.mp4", "femme_03.mp4"}  # tous les angles passent
+        assert all(x != y for x, y in zip(vus, vus[1:]))  # jamais deux fois de suite le même
+        assert max(vus.count(x) for x in set(vus)) - min(vus.count(x) for x in set(vus)) <= 1  # à parts égales
+        ordres.add(tuple(vus[:3]))
+    assert len(ordres) == 3  # l'épisode suivant ne commence pas par le même angle
+    # deux phrases de suite sur la même image : au lieu d'un long plan, deux angles (champ, contrechamp)
+    pl = plans_de(("tunnel", 2.0, "Le tunnel."), ("femme", 2.0, "Lucienne attend."), ("femme", 2.0, "Lucienne sourit."),
+                  ("tunnel", 2.0, "Le tunnel."))
+    assert photos.attribuer_clips(pl, bq, 0, boucle=True) == 2 and len(pl) == 4
+    assert pl[1]["clip"]["fichier"] != pl[2]["clip"]["fichier"]
+    bq._clips = {"femme": trois[:1]}  # avec un seul clip, le plan s'allonge comme avant
+    pl = plans_de(("tunnel", 2.0, "Le tunnel."), ("femme", 2.0, "Lucienne attend."), ("femme", 2.0, "Lucienne sourit."),
+                  ("tunnel", 2.0, "Le tunnel."))
+    assert photos.attribuer_clips(pl, bq, 0, boucle=True) == 1 and len(pl) == 3
+    bq._clips = {"femme": list(trois)}  # hors boucle, rien ne change : le clip qui a le plus de réserve
+    pl = plans_de(*lignes)
+    photos.attribuer_clips(pl, bq, 0)
+    assert all(p["clip"]["debut"] + p["clip"]["duree"] <= 8.0 for p in pl if p.get("clip"))
     # une série dont les personnages jouent reçoit ses clips après le choix de qui l'on montre (studio.py) :
     # le découpage ne les attribue pas lui-même quand on le lui demande
     import inspect

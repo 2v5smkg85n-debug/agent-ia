@@ -165,6 +165,26 @@ dessins de la série par un générateur de vidéo (hors VPS, payant), sans son,
 - **Limite** : dans un clip, les lèvres bougent mais ne suivent pas la voix (le jeu calculé de `jeu.py`, lui, cale la bouche
   sur la voix, mais il ne s'applique pas à un plan en clip). `STUDIO_CLIPS=0` revient aux images animées par `jeu.py`.
 
+#### Plusieurs angles par scène (16 décembre 2026)
+
+Une même image peut avoir plusieurs clips : `<image>_01.mp4`, `_02`, `_03`, `_04`. Les suivants sont d'autres plans de la même
+scène (gros plan, contre-plongée, vue de dos, vue du dessus), dessinés puis animés hors VPS (payant) ; le VPS ne fait que les monter.
+
+- **Ils tournent** : dans une série en boucle, chaque apparition de l'image prend le clip le moins montré de l'épisode, jamais
+  celui du plan précédent, et l'ordre de départ change avec le numéro d'épisode. Deux phrases de suite sur la même scène donnent
+  deux angles (champ, contrechamp) au lieu d'un long plan. Avec un seul clip, rien ne change.
+- **Ce qui est installé** : 39 clips de plus. « Le Frigo » : 24 (`frigo` 2, `rosie` 3, `marcel` 3, `main` 3, et un second angle
+  pour les 13 autres images), soit 41 clips. « Jour 1 » : 15 (`lea` 3, `rue` 3, `regards` 3, `foule` 3, `emile` 3), soit 33 clips.
+- **Coupés au montage, sans rien régénérer** : `frigo_03` à 1,6 s et `main_02` à 1,8 s (Kiki changeait d'aspect), `marcel_02` à
+  1,5 s et `gaby_02` à 1,9 s (ils ôtaient leurs lunettes), `bord_02` à 1,1 s (le Doyen tombait de l'étagère), `moitie_02` à 2,5 s,
+  `rosie_03` à 3,3 s, `rosie_04` à 2,9 s, `bac_02` à 3,3 s, `chuchote_02` à 3,2 s, `conseil_02` avec le bas du dessin fixe (des
+  personnages inconnus y entraient) ; `lea_02` à 2,9 s (elle ouvrait la bouche), `regards_03` à 1,8 s et `regards_04` à 1,5 s (un
+  passant figé bougeait), `emile_02` à 2,7 s, `emile_04` à 3,2 s.
+- **Écarté** : `frigo_02` (un personnage inconnu apparaissait dès la première seconde).
+- **Pas faits** : 15 autres angles de « Jour 1 » (trois pour `visage`, un pour `mur`, `fenetre`, `mere`, `tour`, `radio`,
+  `lit`, `craie`, `banc`, `chambre`, `reveil`, `toit`, `craie_trace`) et les trois clips écartés (`pied_tour`, `porte`,
+  `visages`) : la génération s'est arrêtée avant, faute de crédits. Ces images gardent leur clip `_01` ou leur image animée.
+
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 
 ## Le mode viral (montage par défaut depuis le 15 décembre 2026)

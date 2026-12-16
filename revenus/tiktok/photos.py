@@ -110,10 +110,14 @@ def attribuer_clips(plans, b, numero=0, boucle=False):
     D'un épisode à l'autre, un clip ne commence pas au même endroit (décalage selon le numéro), sauf celui de
     l'image d'ouverture, qui part toujours de son début : celui qui suit la série ne revoit pas chaque soir les mêmes secondes.
     boucle=True : un clip arrivé au bout (ou trop entamé pour tenir le plan) repart de son début, autant de fois qu'il
-    le faut ; chaque apparition de l'image est alors un vrai clip, quitte à remontrer un passage."""
+    le faut ; chaque apparition de l'image est alors un vrai clip, quitte à remontrer un passage. Quand l'image a
+    plusieurs clips (_01, _02, _03… : d'autres angles de la même scène), ils tournent : chaque apparition prend le
+    clip le moins montré de l'épisode, jamais celui du plan précédent, et l'ordre change d'un épisode à l'autre ;
+    le plan ne s'allonge plus sur la phrase suivante, qui reçoit son propre angle (champ, contrechamp)."""
     if not b or not clips_actifs():
         return 0
     etats, n, i = {}, 0, 0  # chemin → [position, départ, tour bouclé, secondes déjà prises]
+    fois, dernier = {}, None  # en boucle : chemin → nombre de plans déjà tenus ; clip du plan précédent
     ouverture = str(plans[0].get("scene")) if plans else ""
     while i < len(plans):
         plan = plans[i]
@@ -135,6 +139,10 @@ def attribuer_clips(plans, b, numero=0, boucle=False):
                 etats[chemin] = [depart, depart, False, 0.0]
         # le clip qui a le plus de réserve ; à égalité, le premier
         chemin, total = max(dispo, key=lambda c: c[1] - etats[c[0]][3])
+        tournant = boucle and len(dispo) > 1
+        if tournant:  # plusieurs angles : le moins montré, pas celui d'avant, ordre décalé par le numéro d'épisode
+            rang = {c[0]: (k - int(numero or 0)) % len(dispo) for k, c in enumerate(dispo)}
+            chemin, total = min(dispo, key=lambda c: (fois.get(c[0], 0), c[0] == dernier, rang[c[0]]))
         e = etats[chemin]
         d = max(0.5, float(plan["t1"]) - float(plan["t0"]))
         reste = (e[1] if e[2] else total) - e[0] - 0.05
@@ -161,6 +169,8 @@ def attribuer_clips(plans, b, numero=0, boucle=False):
                 w == c or (len(c) >= 5 and w.startswith(c)) for w in _net(q.get("texte", "")) for c in cles)
             if finie and not appelle:
                 break
+            if tournant and appelle and float(q["t1"]) - float(q["t0"]) >= CLIP_MINI:
+                break  # la même scène revient : un autre angle la montre
             if (plan is not plans[0] and not appelle and float(q["t1"]) - float(q["t0"]) >= CLIP_MINI
                     and _a_un_clip(b, q.get("scene"))):
                 break  # le plan suivant a son propre clip : on le laisse le montrer (sauf l'accroche, qui reste entière)
@@ -175,6 +185,8 @@ def attribuer_clips(plans, b, numero=0, boucle=False):
         plan["clip"] = {"fichier": chemin, "debut": round(debut, 3), "vitesse": round(vitesse, 3), "duree": round(pris, 3)}
         e[0] = debut + pris
         e[3] += pris
+        fois[chemin] = fois.get(chemin, 0) + 1
+        dernier = chemin
         n += 1
     return n
 
@@ -232,6 +244,9 @@ def _fabriquer_clip(plan, fiche, nom):
     o = _outils()
     cadrages = fiche.get("cadrages") or [[0.5, 0.4, 1.0]]
     fx, fy = (list(cadrages[0][:2]) + [0.4])[:2]
+    m = RE_CLIP.match(os.path.basename(str(c["fichier"])))
+    if m and int(m.group(2)) > 1:  # un autre angle que l'image de la fiche : son sujet est au centre, dans la moitié haute
+        fx, fy = 0.5, 0.36
 
     def plein(tl, p, v, i, zoom, glisse=0.0, tremble=(0.0, 0.0), noirceur=0.0):
         """L'image du clip à l'instant tl : le clip a déjà sa caméra, le montage n'ajoute qu'un léger zoom,
