@@ -187,6 +187,7 @@ def montrer_qui_parle(plans, banque, numero, regl):
             if commun < 0.4 or commun < 0.25 * min(p["t1"] - p["t0"], t1 - t0):
                 continue
             pris.add(i)
+            p["parole"] = qui  # ce plan montre celui qui parle : un clip voisin ne l'avale pas (photos.attribuer_clips)
             mieux = max(permis, key=lambda n: taille(n, qui), default=None)
             assez = 0.4 * taille(mieux, qui) if mieux else 0.0  # perdu dans un plan large, on ne le voit pas parler
             if assez <= 0 or taille(p["scene"][len(prefixe):], qui) >= assez:

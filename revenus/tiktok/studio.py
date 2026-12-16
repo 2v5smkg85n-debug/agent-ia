@@ -746,8 +746,10 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
     volume = enveloppe(voix, sr, fps, n_images, debut_voix if voix_wav else 0.0) if voix is not None else np.zeros(n_images)
     grp = viral.groupes(mots, mot_fort) if nerveux else groupes(mots)
     fin_voix = mots[-1][2] if mots else debut_voix + duree_voix
-    plans = (scenes.decouper_plans(mots, serie, numero, duree_totale, mini=1.5, maxi=3.8, nerveux=True) if nerveux
-             else scenes.decouper_plans(mots, serie, numero, duree_totale))
+    # une série dont les personnages jouent choisit d'abord qui l'on montre (jeu.py), puis reçoit ses clips
+    clips_apres = (serie.get("animation") or {}).get("jeu") in ("dessin", "photo")
+    plans = (scenes.decouper_plans(mots, serie, numero, duree_totale, mini=1.5, maxi=3.8, nerveux=True, clips=not clips_apres)
+             if nerveux else scenes.decouper_plans(mots, serie, numero, duree_totale, clips=not clips_apres))
     ecran = None  # histoire par messages : la conversation tient l'écran (telephone.py)
     try:
         import telephone
@@ -768,6 +770,12 @@ def rendre(texte, audio_wav, duree_totale, debut_voix, duree_voix, serie, numero
                 p_["jeu"] = regl_jeu
     except Exception as ex:
         _log(f"Jeu des personnages indisponible ({ex}) : images animées sans lui.")
+    if clips_apres:  # les vrais clips, une fois l'image de chaque plan arrêtée : celui qui parle est montré en clip
+        try:
+            import photos
+            photos.attribuer_clips(plans, photos.banque(serie.get("id")), numero, scenes.clips_en_boucle(serie))
+        except Exception as ex:
+            _log(f"Clips vidéo indisponibles ({ex}) : images animées à leur place.")
     if nerveux:  # trois images de la suite en ouverture
         plans = viral.apercu(plans)
     BILAN.clear()

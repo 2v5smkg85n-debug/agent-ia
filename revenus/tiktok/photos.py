@@ -17,6 +17,8 @@ avec elles plutôt qu'avec les décors dessinés de scenes.py. Chaque image vit 
 Clips : quand une image possède un vrai clip vidéo (medias/<serie>/clips/<nom>_01.mp4, tourné à partir d'elle),
 le plan montre le clip à la place de la photo animée : les personnages bougent vraiment. Chaque apparition
 prend le passage suivant du clip ; quand il est épuisé, ou s'il est illisible, la photo animée revient.
+Série en « boucle » (bible.json, "animation": {"clips": "boucle"}) : un clip épuisé repart de son début autant de fois
+qu'il le faut, l'image ne redevient jamais fixe (clips courts faits pour tourner en rond, aller puis retour).
 
 Rien n'est téléchargé ni généré au rendu : pillow + numpy suffisent, comme pour les décors dessinés (ffmpeg lit les clips).
 STUDIO_PHOTOS=0 force les décors dessinés ; STUDIO_CLIPS=0 garde les photos animées partout ;
@@ -97,7 +99,7 @@ def _a_un_clip(b, scene):
         return False
 
 
-def attribuer_clips(plans, b, numero=0):
+def attribuer_clips(plans, b, numero=0, boucle=False):
     """Donne aux plans qui le peuvent un passage de vrai clip vidéo : plan["clip"] = {fichier, debut, vitesse, duree}.
     Chaque apparition d'une image prend la suite de son clip (jamais deux fois le même passage) ; un passage un peu
     court est légèrement ralenti ; quand il ne reste plus assez de clip, le plan garde sa photo animée.
@@ -106,7 +108,9 @@ def attribuer_clips(plans, b, numero=0):
     Il n'absorbe pas un plan qui a son propre clip à montrer (sauf l'accroche, qui reste entière sur son image) :
     plus il y a de clips, plus le montage est vif.
     D'un épisode à l'autre, un clip ne commence pas au même endroit (décalage selon le numéro), sauf celui de
-    l'image d'ouverture, qui part toujours de son début : celui qui suit la série ne revoit pas chaque soir les mêmes secondes."""
+    l'image d'ouverture, qui part toujours de son début : celui qui suit la série ne revoit pas chaque soir les mêmes secondes.
+    boucle=True : un clip arrivé au bout (ou trop entamé pour tenir le plan) repart de son début, autant de fois qu'il
+    le faut ; chaque apparition de l'image est alors un vrai clip, quitte à remontrer un passage."""
     if not b or not clips_actifs():
         return 0
     etats, n, i = {}, 0, 0  # chemin → [position, départ, tour bouclé, secondes déjà prises]
@@ -134,11 +138,15 @@ def attribuer_clips(plans, b, numero=0):
         e = etats[chemin]
         d = max(0.5, float(plan["t1"]) - float(plan["t0"]))
         reste = (e[1] if e[2] else total) - e[0] - 0.05
-        if reste < min(CLIP_MINI, d) and not e[2] and e[1] > 0:  # fin du clip : on reprend à son début, jusqu'au départ
+        if boucle:
+            reste = total - e[0] - 0.05
+            if reste < min(total - 0.05, d * CLIP_RALENTI):  # pas de quoi tenir le plan : le clip repart de son début
+                e[0], reste = 0.0, total - 0.05
+        elif reste < min(CLIP_MINI, d) and not e[2] and e[1] > 0:  # fin du clip : on reprend à son début, jusqu'au départ
             e[3] += max(0.0, total - e[0])
             e[0], e[2] = 0.0, True
             reste = e[1] - 0.05
-        if reste < min(CLIP_MINI, d):
+        if reste < min(CLIP_MINI, d) and not boucle:
             continue
         debut = e[0]
         cles = b.mots(scene)
@@ -146,6 +154,8 @@ def attribuer_clips(plans, b, numero=0):
             q = plans[i]
             if bool(q.get("suspens")) != bool(plan.get("suspens")):
                 break
+            if q.get("parole") and str(q.get("scene")) != scene:
+                break  # le plan suivant montre celui qui parle (jeu.py) : il garde son image
             finie = str(plan.get("texte", "")).rstrip().endswith((".", "!", "?", "…", "»"))
             appelle = str(q.get("scene")) == scene or any(
                 w == c or (len(c) >= 5 and w.startswith(c)) for w in _net(q.get("texte", "")) for c in cles)

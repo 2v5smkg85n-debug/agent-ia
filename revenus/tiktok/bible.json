@@ -252,7 +252,7 @@
     {
       "id": "jour1",
       "saison_unique": true,
-      "animation": {"jeu": "photo", "moi": "lea"},
+      "animation": {"jeu": "photo", "moi": "lea", "clips": "boucle"},
       "titre": "Jour 1",
       "palette": [
         "#0b0d10",
@@ -420,7 +420,7 @@
     {
       "id": "frigo",
       "saison_unique": true,
-      "animation": {"jeu": "dessin", "moi": "rosie"},
+      "animation": {"jeu": "dessin", "moi": "rosie", "clips": "boucle"},
       "titre": "Le Frigo",
       "palette": [
         "#08131c",

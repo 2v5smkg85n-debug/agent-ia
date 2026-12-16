@@ -143,6 +143,28 @@ flamme tremble), `carnet_01` (la main de Malik écrit dans le carnet), `horloge_
 Mesuré sur le rendu de l'épisode 17 (42 s) : 13 plans sur 15 en vraie vidéo. Quatorze images de la ligne 13 restent des photos
 animées (les moins fréquentes) ; `lettres2043` et `sept_b` n'ont encore ni images ni clips.
 
+#### Les clips en boucle du « Frigo » et de « Jour 1 » (16 décembre 2026)
+
+Les deux séries ont un vrai clip par image : 17 pour « Le Frigo », 18 pour « Jour 1 » (35 clips, 24 Mo), tournés à partir des
+dessins de la série par un générateur de vidéo (hors VPS, payant), sans son, en 720×1280 à 24 images par seconde.
+
+- **La boucle** : `"animation": {…, "clips": "boucle"}` dans `bible.json`. Un clip arrivé au bout, ou trop entamé pour tenir le
+  plan, repart de son début autant de fois qu'il le faut : chaque apparition d'une image est un vrai clip, la photo animée ne
+  revient pas. La ligne 13 n'a pas ce réglage et garde sa règle (jamais deux fois le même passage).
+- **Aller puis retour** : les clips générés durent 4 s. Ceux où le mouvement se lit dans les deux sens (un personnage qui parle,
+  qui attend, un rideau) sont montés à l'endroit puis à l'envers : 6 à 8 s qui tournent sans saut. Ceux où l'envers se verrait
+  (la Main qui descend, Léa qui marche, la craie qui trace, les gouttes dans les flaques) restent en aller simple de 4 s.
+- **Celui qui parle reste à l'image** : pour une série dont les personnages jouent, les clips sont attribués après le choix de
+  qui l'on montre (`studio.py`), et un clip n'avale pas le plan qui montre celui qui parle.
+- **Ce qui a été corrigé sans rien régénérer** : `gaby` coupé à 3,0 s (une seconde paire de lunettes apparaissait), `conseil`
+  coupé à 2,6 s et le bas de l'image remplacé par le dessin fixe (deux personnages inconnus entraient sur l'étagère du bas),
+  `liste` réduit à 1,5 s (le bas du papier se détachait), `dehors` coupé à 3,3 s, `reveil` à 3,4 s (le réveil passait à 06:43),
+  `emile` à 3,1 s (la porte se refermait sur lui), `visage` à 3,4 s, `foule` avec le ciel du dessin fixe (un nuage sortait de la tour).
+- **Trois images de « Jour 1 » sans clip** : `pied_tour` (une ombre géante traversait la place), `porte` (la porte s'ouvrait
+  toute seule) et `visages` (un battant de fenêtre traversait le cadre). Elles gardent leur image animée par `jeu.py`.
+- **Limite** : dans un clip, les lèvres bougent mais ne suivent pas la voix (le jeu calculé de `jeu.py`, lui, cale la bouche
+  sur la voix, mais il ne s'applique pas à un plan en clip). `STUDIO_CLIPS=0` revient aux images animées par `jeu.py`.
+
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 
 ## Le mode viral (montage par défaut depuis le 15 décembre 2026)
@@ -222,7 +244,8 @@ sans elle, l'image reste fixe au lieu de bouger en relief.
 ### Le jeu des personnages (16 décembre 2026)
 
 Dans « Le Frigo » et « Jour 1 », les personnages bougent sur leur image, sans clip vidéo et sans rien générer : tout est calculé au
-rendu par `jeu.py` (pillow + numpy), à partir de l'image de la série et de sa carte de profondeur.
+rendu par `jeu.py` (pillow + numpy), à partir de l'image de la série et de sa carte de profondeur. Depuis l'arrivée des clips en
+boucle (plus haut), ce jeu sert aux images sans clip, et partout quand `STUDIO_CLIPS=0`.
 
 - Le style (16 décembre, deuxième passe) : les 38 images des deux séries sont redessinées en dessin animé japonais (traits nets,
   aplats, grands yeux), mêmes personnages, mêmes poses, mêmes cadrages, mêmes textes dans l'image. Leurs cartes de profondeur ont

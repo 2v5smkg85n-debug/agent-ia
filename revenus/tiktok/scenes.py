@@ -1199,7 +1199,12 @@ def phrases(mots):
     return res
 
 
-def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8, nerveux=False):
+def clips_en_boucle(serie):
+    """La série rejoue ses clips autant qu'il le faut (bible.json, "animation": {"clips": "boucle"})."""
+    return (serie.get("animation") or {}).get("clips") == "boucle"
+
+
+def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8, nerveux=False, clips=True):
     """Un plan par phrase : les phrases trop courtes sont regroupées, les trop longues coupées à la virgule.
     Retourne [{t0, t1, scene, info, graine, camera, transition, suspens}] couvrant 0 → duree_totale."""
     if not mots:
@@ -1342,9 +1347,9 @@ def decouper_plans(mots, serie, numero, duree_totale, mini=1.9, maxi=5.8, nerveu
     for a, b in zip(plans, plans[1:]):
         a["t1"] = b["t0"]
     plans[-1]["t1"] = duree_totale
-    if banque:  # les images qui ont un vrai clip vidéo (medias/<serie>/clips/) le montrent à la place de la photo animée
-        try:
-            photos.attribuer_clips(plans, banque, numero)
+    if banque and clips:  # les images qui ont un vrai clip vidéo (medias/<serie>/clips/) le montrent à la place de la photo animée
+        try:  # clips=False : l'appelant les attribue lui-même, plus tard (studio.py, après le choix de qui l'on montre)
+            photos.attribuer_clips(plans, banque, numero, clips_en_boucle(serie))
         except Exception:
             pass
     return plans

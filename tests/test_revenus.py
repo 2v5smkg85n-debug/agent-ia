@@ -894,6 +894,23 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
     pl = plans_de(*lignes[1:])  # la femme ouvre l'épisode : son clip part de son début
     photos.attribuer_clips(pl, bq, 17)
     assert pl[0]["clip"]["debut"] == 0.0
+    # série en boucle ("animation": {"clips": "boucle"}) : un clip court repart de son début autant qu'il le faut,
+    # chaque apparition de l'image est un vrai clip ; sans la boucle, la photo animée revient dès qu'il est épuisé
+    bq._clips = {"femme": [(str(tmp_path / "clips" / "femme_01.mp4"), 4.0)]}
+    for numero in (0, 2, 5):
+        pl = plans_de(*lignes)
+        assert photos.attribuer_clips(pl, bq, numero, boucle=True) == 5
+        assert all(p.get("clip") for p in pl if p["scene"] == "photo:femme")
+        assert all(0.0 <= p["clip"]["debut"] and p["clip"]["debut"] + p["clip"]["duree"] <= 4.0 for p in pl if p.get("clip"))
+        assert all(p["clip"]["duree"] >= 2.5 * photos.CLIP_RALENTI - 0.01 for p in pl if p.get("clip"))  # jamais d'image qui se fige
+        pl = plans_de(*lignes)
+        assert photos.attribuer_clips(pl, bq, numero) < 5
+    assert scenes.clips_en_boucle({"animation": {"clips": "boucle"}}) and not scenes.clips_en_boucle({"id": "x"})
+    # une série dont les personnages jouent reçoit ses clips après le choix de qui l'on montre (studio.py) :
+    # le découpage ne les attribue pas lui-même quand on le lui demande
+    import inspect
+    assert inspect.signature(scenes.decouper_plans).parameters["clips"].default is True
+    bq._clips = {"femme": [(str(tmp_path / "clips" / "femme_01.mp4"), 8.0)]}
     # les clips se reconnaissent à leur nom : <image>_<numéro>.mp4, et seulement pour une image de la série
     assert photos.RE_CLIP.match("roland_jeune_02.mp4").group(1) == "roland_jeune" and not photos.RE_CLIP.match("femme.mp4")
 
@@ -1193,8 +1210,8 @@ def test_studio_tiktok_jeu_des_personnages(monkeypatch):
     photos._BANQUES.clear()
     b = studio.bible()
     series = {s["id"]: s for s in b["series"]}
-    assert series["frigo"]["animation"] == {"jeu": "dessin", "moi": "rosie"}
-    assert series["jour1"]["animation"] == {"jeu": "photo", "moi": "lea"}
+    assert series["frigo"]["animation"] == {"jeu": "dessin", "moi": "rosie", "clips": "boucle"}
+    assert series["jour1"]["animation"] == {"jeu": "photo", "moi": "lea", "clips": "boucle"}
     assert not (series["inconnu"].get("animation") or {}).get("jeu")  # un écran de téléphone : pas de personnage
 
     # --- les acteurs déclarés sur les images : boîtes, yeux et bouches tiennent dans l'image et dans leur personnage
@@ -1244,26 +1261,39 @@ def test_studio_tiktok_jeu_des_personnages(monkeypatch):
             assert "marcel" in " ".join(cites).split()
         # on montre celui qui parle : le premier plan de chaque parole citée porte une image où il est
         banque = photos.banque("frigo")
-        plans = scenes.decouper_plans(mots, s, n, fin, mini=1.5, maxi=3.8, nerveux=True)
+        plans = scenes.decouper_plans(mots, s, n, fin, mini=1.5, maxi=3.8, nerveux=True, clips=False)
+        assert not any(p.get("clip") for p in plans)  # comme studio.py : les clips viennent après ce choix
         avant = [p["scene"] for p in plans]
         change = jeu.montrer_qui_parle(plans, banque, n, regl)
         assert change == sum(1 for p, sc in zip(plans, avant) if p["scene"] != sc)
         assert all(p["scene"] in banque.scenes(n) for p in plans)
-        vus = 0
-        for t0, t1, qui, cite in par:
-            if not cite:
-                continue
-            premier = next((p for p in plans if min(t1, p["t1"]) - max(t0, p["t0"])
-                            >= max(0.4, 0.25 * min(p["t1"] - p["t0"], t1 - t0))), None)
-            if premier is None:
-                continue
-            cherche = {"rosie"} if qui == jeu.NARRATEUR else set(qui.split())
-            connus = {a["nom"] for sc in banque.scenes(n) for a in banque.fiches[sc[6:]].get("acteurs") or []}
-            if cherche & connus:
-                assert cherche & {a["nom"] for a in banque.fiches[premier["scene"][6:]].get("acteurs") or []}, (n, qui, premier)
-                vus += 1
-        assert vus >= 1
+
+        def orateurs_montres():
+            vus = 0
+            for t0, t1, qui, cite in par:
+                if not cite:
+                    continue
+                premier = next((p for p in plans if min(t1, p["t1"]) - max(t0, p["t0"])
+                                >= max(0.4, 0.25 * min(p["t1"] - p["t0"], t1 - t0))), None)
+                if premier is None:
+                    continue
+                cherche = {"rosie"} if qui == jeu.NARRATEUR else set(qui.split())
+                connus = {a["nom"] for sc in banque.scenes(n) for a in banque.fiches[sc[6:]].get("acteurs") or []}
+                if cherche & connus:
+                    assert cherche & {a["nom"] for a in banque.fiches[premier["scene"][6:]].get("acteurs") or []}, (n, qui, premier)
+                    vus += 1
+            return vus
+
+        assert orateurs_montres() >= 1
         assert jeu.montrer_qui_parle(plans, banque, n, regl) == 0  # rejouer ne change plus rien
+        # les vrais clips viennent ensuite (série en boucle) : celui qui parle reste à l'image, et tout plan dont
+        # l'image a un clip le montre
+        if any(banque.clips(sc) for sc in banque.scenes(n)):
+            assert scenes.clips_en_boucle(s)
+            assert photos.attribuer_clips(plans, banque, n, True) >= 5
+            assert all(p.get("clip") for p in plans if banque.clips(p["scene"]))
+            assert [a["t1"] for a in plans[:-1]] == [b_["t0"] for b_ in plans[1:]]
+            assert orateurs_montres() >= 1
     # l'annonce (« Marcel dit : ») et la pause de la voix occupent plus de la moitié du plan ; le dernier plan dure
     # jusqu'à la carte de fin ; une parole qui déborde d'un quart de seconde ne prend pas le plan suivant
     essai = [{"scene": "photo:kiki", "t0": 10.0, "t1": 13.0}, {"scene": "photo:frigo", "t0": 13.0, "t1": 15.0},
