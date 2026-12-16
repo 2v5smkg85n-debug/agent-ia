@@ -161,7 +161,7 @@ dessins de la série par un générateur de vidéo (hors VPS, payant), sans son,
   `liste` réduit à 1,5 s (le bas du papier se détachait), `dehors` coupé à 3,3 s, `reveil` à 3,4 s (le réveil passait à 06:43),
   `emile` à 3,1 s (la porte se refermait sur lui), `visage` à 3,4 s, `foule` avec le ciel du dessin fixe (un nuage sortait de la tour).
 - **Trois images de « Jour 1 » sans clip** : `pied_tour` (une ombre géante traversait la place), `porte` (la porte s'ouvrait
-  toute seule) et `visages` (un battant de fenêtre traversait le cadre). Elles gardent leur image animée par `jeu.py`.
+  toute seule) et `visages` (un battant de fenêtre traversait le cadre). Refaits depuis (voir « Plusieurs angles par scène »).
 - **Limite** : dans un clip, les lèvres bougent mais ne suivent pas la voix (le jeu calculé de `jeu.py`, lui, cale la bouche
   sur la voix, mais il ne s'applique pas à un plan en clip). `STUDIO_CLIPS=0` revient aux images animées par `jeu.py`.
 
@@ -172,18 +172,21 @@ scène (gros plan, contre-plongée, vue de dos, vue du dessus), dessinés puis a
 
 - **Ils tournent** : dans une série en boucle, chaque apparition de l'image prend le clip le moins montré de l'épisode, jamais
   celui du plan précédent, et l'ordre de départ change avec le numéro d'épisode. Deux phrases de suite sur la même scène donnent
-  deux angles (champ, contrechamp) au lieu d'un long plan. Avec un seul clip, rien ne change.
-- **Ce qui est installé** : 39 clips de plus. « Le Frigo » : 24 (`frigo` 2, `rosie` 3, `marcel` 3, `main` 3, et un second angle
-  pour les 13 autres images), soit 41 clips. « Jour 1 » : 15 (`lea` 3, `rue` 3, `regards` 3, `foule` 3, `emile` 3), soit 33 clips.
+  deux angles (champ, contrechamp) au lieu d'un long plan ; la seconde garde la scène dont elle parle. Avec un seul clip,
+  rien ne change.
+- **Ce qui est installé** : 57 clips de plus. « Le Frigo » : 24 (`frigo` 2, `rosie` 3, `marcel` 3, `main` 3, et un second angle
+  pour les 13 autres images), soit 41 clips. « Jour 1 » : 33 (`lea` 3, `rue` 3, `regards` 3, `foule` 3, `emile` 3, `visage` 3,
+  un second angle pour les 12 autres images, et les trois clips écartés la première fois, refaits : `pied_tour_01`, `porte_01`,
+  `visages_01`), soit 51 clips : chaque image de la série a maintenant au moins un clip.
 - **Coupés au montage, sans rien régénérer** : `frigo_03` à 1,6 s et `main_02` à 1,8 s (Kiki changeait d'aspect), `marcel_02` à
   1,5 s et `gaby_02` à 1,9 s (ils ôtaient leurs lunettes), `bord_02` à 1,1 s (le Doyen tombait de l'étagère), `moitie_02` à 2,5 s,
   `rosie_03` à 3,3 s, `rosie_04` à 2,9 s, `bac_02` à 3,3 s, `chuchote_02` à 3,2 s, `conseil_02` avec le bas du dessin fixe (des
   personnages inconnus y entraient) ; `lea_02` à 2,9 s (elle ouvrait la bouche), `regards_03` à 1,8 s et `regards_04` à 1,5 s (un
   passant figé bougeait), `emile_02` à 2,7 s, `emile_04` à 3,2 s.
 - **Écarté** : `frigo_02` (un personnage inconnu apparaissait dès la première seconde).
-- **Pas faits** : 15 autres angles de « Jour 1 » (trois pour `visage`, un pour `mur`, `fenetre`, `mere`, `tour`, `radio`,
-  `lit`, `craie`, `banc`, `chambre`, `reveil`, `toit`, `craie_trace`) et les trois clips écartés (`pied_tour`, `porte`,
-  `visages`) : la génération s'est arrêtée avant, faute de crédits. Ces images gardent leur clip `_01` ou leur image animée.
+- **Second lot de « Jour 1 »** (18 clips, générés après les autres) : `visage_02` commence à 1,0 s (l'homme figé clignait de
+  l'œil), `visage_04` coupé à 3,0 s, `mere_02` à 2,8 s (une silhouette entrait par la droite), `radio_02` à 3,3 s. Les textes à
+  l'écran ont été relus en gros plan sur huit images réparties sur la durée : « 06:42 » (`reveil_02`) et « NE LES RÉVEILLE PAS » (`mur_02`) ne changent pas.
 
 `STUDIO_SOUS_TITRES=0` retire les sous-titres mot à mot (la phrase d'ouverture et la carte de fin restent).
 

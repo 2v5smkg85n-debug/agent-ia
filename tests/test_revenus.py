@@ -925,6 +925,12 @@ def test_studio_tiktok_clips_video(monkeypatch, tmp_path):
                   ("tunnel", 2.0, "Le tunnel."))
     assert photos.attribuer_clips(pl, bq, 0, boucle=True) == 2 and len(pl) == 4
     assert pl[1]["clip"]["fichier"] != pl[2]["clip"]["fichier"]
+    # la phrase suivante parle encore de la femme mais le découpage lui avait donné une autre image : elle garde la femme
+    pl = plans_de(("tunnel", 2.0, "Le tunnel."), ("femme", 2.0, "Lucienne attend."), ("cabine", 2.0, "Lucienne sourit."),
+                  ("tunnel", 2.0, "Le tunnel."))
+    assert photos.attribuer_clips(pl, bq, 0, boucle=True) == 2 and [p["scene"] for p in pl] == [
+        "photo:tunnel", "photo:femme", "photo:femme", "photo:tunnel"]
+    assert pl[1]["clip"]["fichier"] != pl[2]["clip"]["fichier"]
     bq._clips = {"femme": trois[:1]}  # avec un seul clip, le plan s'allonge comme avant
     pl = plans_de(("tunnel", 2.0, "Le tunnel."), ("femme", 2.0, "Lucienne attend."), ("femme", 2.0, "Lucienne sourit."),
                   ("tunnel", 2.0, "Le tunnel."))

@@ -170,7 +170,8 @@ def attribuer_clips(plans, b, numero=0, boucle=False):
             if finie and not appelle:
                 break
             if tournant and appelle and float(q["t1"]) - float(q["t0"]) >= CLIP_MINI:
-                break  # la même scène revient : un autre angle la montre
+                q["scene"] = plan["scene"]  # la phrase parle encore de cette scène : elle la garde à l'image…
+                break  # … et un autre angle la montre
             if (plan is not plans[0] and not appelle and float(q["t1"]) - float(q["t0"]) >= CLIP_MINI
                     and _a_un_clip(b, q.get("scene"))):
                 break  # le plan suivant a son propre clip : on le laisse le montrer (sauf l'accroche, qui reste entière)
