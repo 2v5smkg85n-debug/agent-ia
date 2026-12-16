@@ -224,16 +224,26 @@ sans elle, l'image reste fixe au lieu de bouger en relief.
 Dans « Le Frigo » et « Jour 1 », les personnages bougent sur leur image, sans clip vidéo et sans rien générer : tout est calculé au
 rendu par `jeu.py` (pillow + numpy), à partir de l'image de la série et de sa carte de profondeur.
 
-- Le corps : respiration, léger balancement, petit saut sur les syllabes quand le personnage parle, sursaut à la première
-  syllabe ; les autres se penchent vers celui qui parle. La carte de profondeur détache le personnage du décor : le fond ne bouge pas.
-- Le visage : les paupières se ferment (un battement toutes les trois secondes environ, parfois double) ; la bouche suit la voix
-  (une bouche ouverte se resserre et s'élargit, une bouche fermée s'ouvre).
+- Le style (16 décembre, deuxième passe) : les 38 images des deux séries sont redessinées en dessin animé japonais (traits nets,
+  aplats, grands yeux), mêmes personnages, mêmes poses, mêmes cadrages, mêmes textes dans l'image. Leurs cartes de profondeur ont
+  été recalculées sur les nouveaux dessins, et les yeux et les bouches repérés à nouveau.
+- Le corps : respiration, et surtout des attitudes tenues — le personnage garde une pose trois à cinq secondes (tête tournée,
+  inclinée, menton levé ou baissé), puis en change en une demi-seconde, au lieu de se balancer sans arrêt. La tête tourne vraiment :
+  la carte de profondeur fait avancer le nez plus que les joues, et le haut du corps suit avec un léger retard. Celui qui parle se
+  redresse et hoche sur les syllabes ; ceux qui écoutent se tournent vers lui. La carte de profondeur détache le personnage du
+  décor : le fond ne bouge pas.
+- Le visage : le regard se pose deux à quatre secondes, puis saute ailleurs en un dixième de seconde (l'iris glisse dans l'œil, le
+  contour de l'œil ne bouge pas) ; celui qui écoute regarde celui qui parle. Les paupières se ferment comme on les dessine : une
+  paupière de la couleur de la peau descend sur l'œil, soulignée d'un trait de cils (un battement toutes les trois secondes
+  environ, parfois double, souvent au moment où le regard change). La bouche suit la voix (une bouche ouverte se resserre et
+  s'élargit, une bouche fermée s'ouvre).
 - Les gestes (`geste` dans la fiche) : `descend` (la Main), `tremble` (la peur), `marche`, `agite` (une main devant un visage),
   `trace` (la craie), `guette`, `dort`, `fige` (ne bouge jamais). Sans geste, le personnage respire.
 - Qui parle quand : le narrateur de la série (`"animation": {"jeu": "dessin", "moi": "rosie"}` dans `bible.json`) parle pendant le
   récit ; « Marcel dit : … » fait parler Marcel, et le premier plan de sa phrase le montre (on le voit la dire).
-- Deux styles : `dessin` (« Le Frigo » : ampleur franche, bouches animées) et `photo` (« Jour 1 » : respiration, regard et gestes
-  seulement, aucune bouche déformée sur un vrai visage ; les passants figés par l'histoire ne sont pas déclarés, ils restent immobiles).
+- Deux styles : `dessin` (« Le Frigo » : ampleur franche, bouches animées) et `photo` (« Jour 1 » : mouvements plus retenus,
+  regard, paupières et gestes seulement, aucune bouche animée sur ces visages réalistes ; les passants figés par l'histoire ne
+  sont pas déclarés, ils restent immobiles).
 
 Déclarer un personnage sur une image, dans `medias/<série>/plans.json` (fractions de l'image, 0 à 1) :
 
@@ -243,8 +253,9 @@ Déclarer un personnage sur une image, dans `medias/<série>/plans.json` (fracti
              "bouche": {"c": [0.5, 0.5, 0.09, 0.02], "type": "fermee", "angle": 0}, "geste": "respire"}]
 ```
 
-`yeux` et `bouche` sont facultatifs (un personnage vu de loin respire et se penche, sans battement de paupières). Limites : c'est une
-animation de marionnette sur image fixe ; les bras et les jambes ne se plient pas comme dans un vrai clip. Le calcul allonge le rendu
+`yeux` et `bouche` sont facultatifs (un personnage vu de loin respire et change de pose, sans regard ni battement de paupières).
+Les ellipses des yeux doivent serrer l'œil de près : le regard ne modifie que leur intérieur, la paupière les recouvre. Limites :
+c'est une animation de marionnette sur image fixe ; les bras et les jambes ne se plient pas comme dans un vrai clip. Le calcul allonge le rendu
 d'environ 15 %. « Numéro inconnu » n'est pas concerné : son écran de téléphone est déjà animé. `STUDIO_JEU=0` coupe tout.
 
 ## La voix (ce qui fait rester)

@@ -1321,32 +1321,74 @@ def test_studio_tiktok_jeu_des_personnages(monkeypatch):
     assert jeu.preparer(fiche, {}, (ws, hs), prof) is None
     assert not jeu.preparer({"acteurs": [{"nom": "cassé"}]}, {"jeu": regl_d}, (ws, hs), prof)  # fiche illisible : ignorée
 
-    # --- le visage : les paupières se ferment par moments, la bouche suit la voix ; sinon l'image est rendue telle quelle
+    # --- l'attitude : une pose tenue, puis une autre (pas un balancement continu), et la tête tourne
     a = j.acteurs[0]
     temps = [k / 50 for k in range(0, 1000)]
+    longs = [k / 25 for k in range(0, 3000)]  # deux minutes : assez de poses pour en voir de franches
+    for canal in (0, 1, 2):
+        suite = [a.pose(t)[canal] for t in longs]
+        pas = [abs(suite[k + 1] - suite[k]) for k in range(len(suite) - 1)]
+        assert all(-1.0 <= v <= 1.0 for v in suite) and max(suite) - min(suite) > 0.5, canal
+        assert sum(d < 1e-9 for d in pas) / len(pas) > 0.6, canal  # la plupart du temps, la pose ne bouge pas
+    regards = [a.regard(t) for t in longs]
+    assert all(-1.0 <= gx <= 1.0 and -0.56 <= gy <= 0.56 for gx, gy in regards)
+    sauts = [abs(regards[k + 1][0] - regards[k][0]) for k in range(len(regards) - 1)]
+    assert max(sauts) > 0.05 and sum(d < 1e-9 for d in sauts) / len(sauts) > 0.85  # le regard se pose, puis saute
+    assert jeu._poses(7.0, 3.3, 2.0, 0.3, 4) == jeu._poses(7.0, 3.3, 2.0, 0.3, 4)  # même instant, même pose
+    tourne = max(longs, key=lambda t: abs(a.pose(t)[0]))
+    droit = min(longs, key=lambda t: abs(a.pose(t)[0]) + abs(a.pose(t)[2]))
+    tete = (sx > 0.40 * ws) & (sx < 0.60 * ws) & (sy > 0.40 * hs) & (sy < 0.52 * hs)
+    de_cote, de_face = j.deformer(sx, sy, relief, tourne, tourne, 0.5, 0.0), j.deformer(sx, sy, relief, droit, droit, 0.5, 0.0)
+    assert np.abs(de_cote[0][tete]).max() > np.abs(de_face[0][tete]).max() + 0.3  # la tête part de côté
+    assert np.abs(de_cote[0][dehors]).max() == 0 and np.abs(de_cote[1][dehors]).max() == 0
+
+    # --- le visage : le regard glisse dans l'œil, les paupières se ferment par moments, la bouche suit la voix
     ferme = max(temps, key=a.clignement)
-    ouvert = next(t for t in temps if t > 3.0 and a.clignement(t) == 0)
-    assert a.clignement(ferme) > 0.9 and 0.01 < sum(a.clignement(t) > 0.5 for t in temps) / len(temps) < 0.12
+    ouvert = max((t for t in longs if t > 3.0 and a.clignement(t) == 0), key=lambda t: abs(a.regard(t)[0]))
+    assert a.clignement(ferme) > 0.9 and 0.01 < sum(a.clignement(t) > 0.5 for t in temps) / len(temps) < 0.16
     yy, xx = np.mgrid[0:hs, 0:ws]
     base = Image.fromarray(np.stack([(xx * 3 + yy) % 256, (yy * 2) % 256, (xx + yy * 5) % 256], axis=-1).astype("uint8"))
     copie = base.copy()
-    assert j.retoucher(base, False, ouvert, 0.0) is base
-    vue = j.retoucher(base, False, ferme, 0.0)
+    sans_yeux = jeu.preparer({"acteurs": [{"nom": "Rosie", "boite": [0.3, 0.3, 0.7, 0.8]}]}, {"jeu": regl_d}, (ws, hs), prof)
+    assert sans_yeux.retoucher(base, False, ouvert, 0.0) is base  # rien à peindre : l'image est rendue telle quelle
+    assert abs(a.regard(ouvert)[0]) > 0.3
+    vue = j.retoucher(base, False, ouvert, 0.0)
     assert vue is not base and base.tobytes() == copie.tobytes()  # l'image de la série n'est jamais abîmée
     ecart = np.abs(np.asarray(vue, dtype=int) - np.asarray(copie, dtype=int)).sum(axis=2) > 0
     ys, xs = np.nonzero(ecart)
+    dans_un_oeil = np.zeros((hs, ws), dtype=bool)
+    for cx, cy, rx, ry in a.yeux:
+        dans_un_oeil |= ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= 1.0
+    assert ecart.any() and not (ecart & ~dans_un_oeil).any()  # le regard ne touche que l'intérieur des yeux
+    vue = j.retoucher(base, False, ferme, 0.0)
+    assert vue is not base and base.tobytes() == copie.tobytes()
+    ecart = np.abs(np.asarray(vue, dtype=int) - np.asarray(copie, dtype=int)).sum(axis=2) > 0
+    ys, xs = np.nonzero(ecart)
     assert ecart.any() and ys.min() > 0.38 * hs and ys.max() < 0.52 * hs and xs.min() > 0.35 * ws and xs.max() < 0.65 * ws
+    # la paupière : une peau unie descend sur l'œil, soulignée d'un trait sombre en bas
+    oeil = np.full((60, 90, 3), (230.0, 180.0, 150.0), dtype="float32")
+    oy, ox = np.mgrid[0:60, 0:90]
+    blanc = ((ox - 45) / 22.0) ** 2 + ((oy - 30) / 12.0) ** 2 <= 1.0
+    oeil[blanc] = (250.0, 250.0, 250.0)
+    oeil[((ox - 45) / 7.0) ** 2 + ((oy - 30) / 7.0) ** 2 <= 1.0] = (20.0, 20.0, 30.0)
+    clos = jeu._paupiere(oeil.copy(), 45, 30, 24.0, 13.5, 1.0).astype(int)
+    assert np.abs(clos[30, 45] - (230, 180, 150)).max() < 12 and np.abs(clos[24, 40] - (230, 180, 150)).max() < 12
+    assert clos[36:45, 45].sum(axis=1).min() < 250  # le trait de cils, sous le milieu de l'œil
+    assert (jeu._paupiere(oeil.copy(), 45, 30, 24.0, 13.5, 0.0).astype(int) == oeil.astype(int))[~blanc].all()
+    mi = jeu._paupiere(oeil.copy(), 45, 30, 24.0, 13.5, 0.5).astype(int)
+    assert np.abs(mi[38, 45] - (250, 250, 250)).max() < 12 and np.abs(mi[20, 45] - (230, 180, 150)).max() < 12  # à mi-course
     for sorte in ("ouverte", "fermee"):
         f2 = {"acteurs": [dict(fiche["acteurs"][0], bouche={"c": [0.5, 0.62, 0.06, 0.02], "type": sorte})]}
         jd = jeu.preparer(f2, {"jeu": regl_d}, (ws, hs), prof)
         parle = np.asarray(jd.retoucher(base, False, 1.5, 0.9), dtype=int)
-        tait = np.asarray(jd.retoucher(base, False, ouvert, 0.0), dtype=int)
+        tait = np.asarray(jd.retoucher(base, False, 1.5, 0.0), dtype=int)  # même instant, sans la voix
         ecart = np.abs(parle - tait).sum(axis=2) > 0
         ys, xs = np.nonzero(ecart)
         assert ecart.any() and ys.min() > 0.5 * hs and ys.max() < 0.8 * hs, sorte  # seule la bouche change
         jp = jeu.preparer(f2, {"jeu": dict(regl_d, style="photo")}, (ws, hs), prof)
         t_parle = next(t for t in temps if 1.0 <= t <= 2.0 and a.clignement(t) == 0)
-        assert jp.retoucher(base, False, t_parle, 0.9) is base, sorte  # style photo : aucune bouche animée
+        vue_p = np.asarray(jp.retoucher(base, False, t_parle, 0.9), dtype=int)
+        assert not (np.abs(vue_p - np.asarray(copie, dtype=int)).sum(axis=2) > 0)[int(0.52 * hs):].any(), sorte  # style photo : aucune bouche animée
     assert base.tobytes() == copie.tobytes()
 
     # --- dans le rendu : le plan qui porte le jeu bouge, STUDIO_JEU=0 rend l'image d'avant

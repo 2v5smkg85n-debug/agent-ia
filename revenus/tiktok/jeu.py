@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Le jeu des personnages : sur une image fixe, ils respirent, clignent des yeux, parlent et réagissent.
+"""Le jeu des personnages : sur une image fixe, ils respirent, changent de pose, regardent, clignent des yeux et parlent.
 
 Rien n'est généré ni téléchargé : tout se calcule au rendu, avec pillow + numpy, à partir de l'image de la série.
 Chaque image de medias/<série>/plans.json peut déclarer ses « acteurs » :
@@ -10,9 +10,12 @@ Chaque image de medias/<série>/plans.json peut déclarer ses « acteurs » :
 (fractions de l'image). Le moteur fait trois choses :
 
 - le corps : le maillage qui sert déjà au relief est déformé à l'intérieur de la boîte de l'acteur, là où la carte
-  de profondeur dit qu'il se trouve (le décor derrière lui ne bouge pas). Respiration, balancement, petit saut
-  quand il parle, sursaut à la première syllabe, les autres se penchent vers celui qui parle ;
-- le visage : les paupières se ferment (la peau du dessus descend sur l'œil) et la bouche suit la voix
+  de profondeur dit qu'il se trouve (le décor derrière lui ne bouge pas). Respiration, et des attitudes tenues :
+  une pose gardée trois à cinq secondes (tête tournée, inclinée, menton levé ou baissé), puis une autre — un vivant
+  ne se balance pas sans arrêt. La tête tourne par la profondeur (le nez avance plus que les joues), le haut du
+  corps suit avec retard ; celui qui parle fait face et hoche sur les syllabes, les autres se tournent vers lui ;
+- le visage : le regard se pose puis saute (l'iris glisse dans l'œil), les paupières se ferment comme on les dessine
+  (une paupière couleur de peau descend, soulignée d'un trait de cils) et la bouche suit la voix
   (une bouche ouverte se resserre et s'élargit ; une bouche fermée s'ouvre, la mâchoire descend) ;
 - les gestes : « descend » (la Main), « tremble » (la peur), « marche », « agite » (une main devant un visage),
   « trace » (la craie), « guette », « dort », « fige » (ne bouge jamais).
@@ -21,7 +24,7 @@ Qui parle quand : paroles() lit le texte comme la voix (voix.decouper) et le min
 (« moi » dans les réglages de la série) parle pendant le récit ; « Marcel dit : … » fait parler Marcel.
 
 Deux styles : « dessin » (personnages de film d'animation : ampleur franche, bouches animées) et « photo »
-(personnes réelles : respiration, regard et gestes seulement — une bouche déformée sur un vrai visage sonne faux).
+(visages réalistes : mouvements retenus, regard, paupières et gestes — une bouche déformée sur un tel visage sonne faux).
 STUDIO_JEU=0 coupe tout : les images redeviennent de simples photos animées.
 """
 import math
@@ -57,6 +60,74 @@ def _graine_nom(nom):
 def _doux(x):
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)
+
+
+def _poses(g, tt, cycle, fondu, canal, centre=0.0, horloge=None):
+    """Une pose tenue, puis une autre : valeur dans [-1, 1] qui reste en place pendant « cycle » secondes et passe
+    à la suivante en « fondu » secondes (un vivant ne se balance pas sans arrêt : il tient une attitude, puis en
+    change). centre : part des poses qui reviennent droit (0). horloge : canal dont on suit les instants de
+    changement (les deux axes du regard sautent ensemble)."""
+    tt = tt + cycle * _hasard(g, canal if horloge is None else horloge)
+    n = math.floor(tt / cycle)
+
+    def cible(m):
+        if centre and _hasard(g, m, canal + 0.5) < centre:
+            return 0.0
+        return 2.0 * _hasard(g, m, canal) - 1.0
+    return cible(n - 1) + (cible(n) - cible(n - 1)) * _doux((tt - n * cycle) / max(1e-3, fondu))
+
+
+def _glisser(a, cx, cy, rx, ry, dx, dy):
+    """Fait glisser de (dx, dy) px ce qui se trouve dans l'ellipse (l'iris dans l'œil) ; le bord de l'ellipse ne
+    bouge pas, la matière s'étire d'un côté et se tasse de l'autre. a : tableau (h, l, 3)."""
+    h, l = a.shape[:2]
+    xs = np.arange(l, dtype="float32")[None, :]
+    ys = np.arange(h, dtype="float32")[:, None]
+    w = np.clip(1.0 - ((xs - cx) / max(1.0, rx)) ** 2 - ((ys - cy) / max(1.0, ry)) ** 2, 0, 1) ** 1.5
+    sx = np.clip(xs - w * dx, 0, l - 1.001)
+    sy = np.clip(ys - w * dy, 0, h - 1.001)
+    x0, y0 = sx.astype("int32"), sy.astype("int32")
+    fx, fy = (sx - x0)[..., None], (sy - y0)[..., None]
+    haut = a[y0, x0] * (1 - fx) + a[y0, x0 + 1] * fx
+    bas = a[y0 + 1, x0] * (1 - fx) + a[y0 + 1, x0 + 1] * fx
+    res = haut * (1 - fy) + bas * fy
+    return np.where((w > 0)[..., None], res + 0.5, a).astype("uint8")   # hors de l'ellipse : l'image, au pixel près
+
+
+def _paupiere(a, cx, cy, rx, ry, c, haut=1.3):
+    """Ferme l'œil comme on le dessine : la paupière (couleur de la peau autour de l'œil) descend du haut de l'œil
+    jusqu'à son bord inférieur, soulignée d'un trait de cils. c : 0 (ouvert) → 1 (fermé). a : tableau (h, l, 3).
+    haut : la paupière part d'un peu plus haut que l'œil (× ry) pour emporter les cils du dessus."""
+    h, l = a.shape[:2]
+    xs = np.arange(l, dtype="float32")[None, :]
+    ys = np.arange(h, dtype="float32")[:, None]
+    ryh = ry * haut
+    u = (xs - cx) / max(1.0, rx)
+    w = (ys - cy) / np.where(ys < cy, max(1.0, ryh), max(1.0, ry))
+    r = np.sqrt(u * u + w * w)
+    autour = a[(r > 1.22) & (r < 1.7)]
+    dedans = a[r < 1.0]
+    if len(autour) < 12 or len(dedans) < 12:
+        return a.astype("uint8")
+    # la couleur de la peau : la teinte la plus fréquente autour de l'œil (un aplat, en dessin), pas une moyenne
+    # qui mélangerait la peau, les cils, le sourcil et le blanc de l'œil voisin
+    cases = (autour // 24).astype("int32")
+    cle = cases[:, 0] * 144 + cases[:, 1] * 12 + cases[:, 2]
+    vals, nb = np.unique(cle, return_counts=True)
+    peau = autour[cle == vals[np.argmax(nb)]].mean(axis=0)
+    trait = dedans[np.argsort(dedans.mean(axis=1))[:max(1, len(dedans) // 25)]].mean(axis=0)   # la couleur du contour
+    arc = np.sqrt(np.clip(1.0 - u * u, 0, 1))
+    bord = (cy - ryh * arc) + c * ((ryh + 0.86 * ry) * arc)  # le bord de la paupière, du haut de l'œil vers le bas
+    oeil = np.clip((1.0 - r) * min(rx, ry) / 1.5 + 0.5, 0, 1)
+    couvre = oeil * np.clip(bord - ys + 0.5, 0, 1)
+    if c > 0.8:                                             # fermé : plus rien ne dépasse sous les cils
+        couvre = np.maximum(couvre, oeil * (c - 0.8) / 0.2)
+    res = a * (1 - couvre[..., None]) + peau[None, None, :] * couvre[..., None]
+    epais = min(7.0, max(2.0, 0.045 * rx + 1.5))
+    cils = (np.clip(1.0 - np.abs(ys - bord) / epais, 0, 1) * np.clip((0.99 - np.abs(u)) * rx / 2.0, 0, 1)
+            * min(1.0, c / 0.2))
+    res = res * (1 - cils[..., None]) + trait[None, None, :] * cils[..., None]
+    return np.clip(res + 0.5, 0, 255).astype("uint8")
 
 
 def paroles(texte, mots, serie):
@@ -208,12 +279,24 @@ class Acteur:
         j0, j1 = int(y0 * ph), max(int(y0 * ph) + 2, int(math.ceil(y1 * ph)))
         zone = prof[j0:j1, i0:i1]
         self.seuils = None
+        self.volume = None   # (profondeur du bord de l'acteur, écart jusqu'à son point le plus proche)
         if zone.size >= 12:
             zh, zw = zone.shape
             coeur = zone[zh // 4:max(zh // 4 + 1, zh - zh // 4), zw // 4:max(zw // 4 + 1, zw - zw // 4)]
             devant, fond = float(np.median(coeur)), float(np.percentile(zone, 8))
             if devant - fond > 0.07:
                 self.seuils = (fond + 0.40 * (devant - fond), fond + 0.78 * (devant - fond))
+                nez = float(np.percentile(coeur, 96))
+                bord = fond + 0.78 * (devant - fond)
+                if nez - bord > 0.015:
+                    self.volume = (bord, nez - bord)
+        # la tête : autour des yeux quand ils sont repérés (elle tourne plus que le corps)
+        self.tete = None
+        if len(self.yeux) >= 2:
+            ex = sum(e[0] for e in self.yeux) / len(self.yeux)
+            ey = sum(e[1] for e in self.yeux) / len(self.yeux)
+            ecart = max(e[0] for e in self.yeux) - min(e[0] for e in self.yeux)
+            self.tete = (ex, ey, max(24.0, 2.6 * ecart))
 
     def poids(self, sx, sy, relief):
         """Part de l'acteur en chaque point : 1 sur lui, 0 sur le décor et hors de sa boîte.
@@ -229,11 +312,31 @@ class Acteur:
             w = w * d * d * (3 - 2 * d)
         return w
 
+    def regard(self, tt):
+        """Où regardent les yeux : (gx, gy) dans [-1, 1]. Le regard se pose, tient deux à quatre secondes, puis saute
+        ailleurs en un dixième de seconde ; il revient souvent droit devant."""
+        cycle = 2.2 + 1.6 * _hasard(self.g, 11)
+        return _poses(self.g, tt, cycle, 0.10, 21, 0.4), 0.55 * _poses(self.g, tt, cycle, 0.10, 21.25, 0.4, 21)
+
+    def pose(self, tt):
+        """L'attitude du moment : (tourne, hoche, incline) dans [-1, 1], tenue trois à cinq secondes."""
+        return (_poses(self.g, tt, 3.4 + 1.8 * _hasard(self.g, 12), 0.55, 31, 0.25),
+                _poses(self.g, tt, 4.1 + 1.6 * _hasard(self.g, 13), 0.60, 32, 0.35),
+                _poses(self.g, tt, 3.8 + 1.4 * _hasard(self.g, 14), 0.70, 33, 0.30))
+
     def clignement(self, tt):
-        """0 (œil ouvert) → 1 (fermé) : un battement toutes les trois secondes environ, parfois double."""
+        """0 (œil ouvert) → 1 (fermé) : un battement toutes les trois secondes environ, parfois double, et souvent
+        un battement au moment où le regard change de direction."""
+        res = 0.0
+        cr = 2.2 + 1.6 * _hasard(self.g, 11)
+        tr = tt + cr * _hasard(self.g, 21)
+        nr = math.floor(tr / cr)
+        if _hasard(self.g, nr, 5) < 0.55:
+            dt = tr - nr * cr
+            if 0.0 <= dt < 0.26:
+                res = dt / 0.07 if dt < 0.07 else (1.0 if dt < 0.11 else 1.0 - (dt - 0.11) / 0.15)
         cycle = 2.9 + 1.3 * _hasard(self.g, 2)
         n = math.floor(tt / cycle)
-        res = 0.0
         for m in (n - 1, n):
             t0 = (m + 0.15 + 0.7 * _hasard(self.g, m, 7)) * cycle
             for retard in ((0.0, 0.34) if _hasard(self.g, m, 9) < 0.22 else (0.0,)):
@@ -295,19 +398,28 @@ class Jeu:
             hh = (a.ay - sy)                   # hauteur au-dessus des pieds (px), négative pour la Main
             lent = 4.4 if a.geste == "dort" else 3.1
             souffle = (0.020 if a.geste == "dort" else 0.011) * k * math.sin(2 * math.pi * tt / lent + ph)
-            penche = 0.014 * k * math.sin(tt * 1.15 + ph * 1.7) + 0.006 * k * math.sin(tt * 2.3 + ph)
+            # une attitude tenue puis une autre, plutôt qu'un balancement sans fin ; il reste un souffle de vie
+            tourne, hoche, incline = a.pose(tt)
+            penche = 0.004 * k * math.sin(tt * 1.15 + ph * 1.7) + 0.011 * k * incline
+            retard = 0.011 * k * (a.pose(tt - 0.20)[2] - incline)   # le haut (feuilles, cheveux) suit avec retard
+            if a.geste in ("dort", "descend"):
+                tourne = hoche = retard = 0.0
             tx = ty = 0.0
             parle = a in orateurs
             if parle:   # il parle : petit saut sur les syllabes, il s'étire, il hoche
-                souffle += 0.030 * k * vv
-                ty -= 0.022 * a.haut * k * vv
-                penche += 0.016 * k * math.sin(tt * 6.1 + ph) * vv
+                souffle += 0.013 * k * vv
+                ty -= 0.008 * a.haut * k * vv
+                penche += 0.010 * k * math.sin(tt * 6.1 + ph) * vv
+                tourne *= 0.4                  # il fait face à ceux à qui il parle
+                hoche = 0.35 * hoche + 0.85 * (vv - 0.35)   # la tête accompagne chaque syllabe
                 ds = tt - debut
                 if 0.0 <= ds < 0.45:           # sursaut à la première syllabe
                     souffle += 0.045 * k * math.exp(-ds * 7.0) * math.cos(ds * 21.0)
             elif cible is not None and self.style == "dessin":  # il écoute : il se penche vers celui qui parle
                 sens = 1.0 if cible > a.ax else -1.0
-                penche += 0.030 * k * sens * _doux((tt - debut) / 0.5)
+                vers = _doux((tt - debut) / 0.5)
+                penche += 0.024 * k * sens * vers
+                tourne = tourne * (1 - 0.75 * vers) + 0.9 * sens * vers   # et il tourne la tête vers lui
             if self.style == "dessin" and tl < 0.6:  # il se pose en entrant dans le plan
                 souffle += 0.035 * k * math.exp(-tl * 6.0) * math.cos(tl * 17.0)
             if a.geste == "tremble":
@@ -332,8 +444,21 @@ class Jeu:
                 ty += a.haut * 0.012 * k * math.sin(tt * 5.8)
             elif a.geste == "guette":
                 tx += a.larg * 0.05 * k * math.sin(tt * 0.8 + ph)
-            dx = -u * souffle * 0.55 + hh * penche + tx   # il grandit → il s'affine : la matière se conserve
+            hn = np.clip(hh / a.haut, 0.0, 1.0)
+            dx = -u * souffle * 0.55 + hh * (penche + retard * hn) + tx   # il grandit → il s'affine : la matière se conserve
             dy = -hh * souffle + ty
+            if a.volume and (tourne or hoche):
+                # la tête tourne : ce qui est près de l'œil du spectateur (le nez, le ventre) glisse dans le sens du
+                # regard, le bord de la silhouette part un peu à l'opposé — le relief donne le volume
+                z = np.clip((relief(sx, sy) - a.volume[0]) / a.volume[1], -0.4, 1.3) - 0.35
+                if a.tete:
+                    ex, ey, rt = a.tete
+                    z = z * (0.35 + 0.65 * np.exp(-((sx - ex) ** 2 + (sy - ey) ** 2) / (2 * rt * rt)))
+                    ampl_x, ampl_y = 2.3 * rt * 0.060, 2.3 * rt * 0.034
+                else:
+                    ampl_x, ampl_y = a.larg * 0.045, a.haut * 0.018
+                dx = dx + ampl_x * k * tourne * z
+                dy = dy + ampl_y * k * hoche * z
             # le point d'arrivée montre l'acteur s'il vient de l'acteur : le poids se lit au point de départ,
             # que l'on approche en trois passes (sinon la silhouette resterait sur place et seule sa peau glisserait)
             w0 = a.poids(sx - dx, sy - dy, relief)
@@ -346,12 +471,24 @@ class Jeu:
 
     def retoucher(self, image, neuve, tt, v):
         """Les visages : paupières et bouches, peints sur une copie de l'image (rendue telle quelle si rien ne bouge)."""
-        qui, _ = self.prise(tt)
+        qui, debut = self.prise(tt)
         vv = min(1.0, v * 1.3)
         gestes = []
+        orateurs = [a for a in self.acteurs if self._parle(a, qui)]
         for a in self.acteurs:
             if a.geste == "fige":
                 continue
+            if a.yeux and a.geste != "dort":
+                gx, gy = a.regard(tt)
+                if a in orateurs:               # il parle : il regarde ceux à qui il parle (droit devant)
+                    gx, gy = 0.35 * gx, 0.35 * gy
+                elif orateurs and self.style == "dessin":   # il écoute : ses yeux vont vers celui qui parle
+                    vers = _doux((tt - debut) / 0.25)
+                    gx = gx * (1 - vers) + (0.9 if orateurs[0].ax > a.ax else -0.9) * vers
+                    gy = gy * (1 - 0.6 * vers)
+                if abs(gx) + abs(gy) > 0.04:
+                    for e in a.yeux:
+                        gestes.append(("regard", e, (gx * self.force, gy * self.force), a))
             c = a.clignement(tt)
             if c > 0.03:
                 for e in a.yeux:
@@ -370,16 +507,23 @@ class Jeu:
             image = image.copy()
         ws, hs = image.size
         for sorte, z, val, a in gestes:
-            if sorte == "oeil":
+            if sorte == "regard":
                 cx, cy, rx, ry = z
-                bx, by = rx * 1.55, ry * 2.5
-                x0, y0 = int(max(0, cx - bx)), int(max(0, cy - by))
-                x1, y1 = int(min(ws, cx + bx)), int(min(hs, cy + by))
+                x0, y0 = int(max(0, cx - rx - 2)), int(max(0, cy - ry - 2))
+                x1, y1 = int(min(ws, cx + rx + 3)), int(min(hs, cy + ry + 3))
+                if x1 - x0 < 6 or y1 - y0 < 4:
+                    continue
+                m = np.asarray(image.crop((x0, y0, x1, y1)), dtype="float32")
+                m = _glisser(m, cx - x0, cy - y0, rx, ry, val[0] * rx * 0.24, val[1] * ry * 0.20)
+            elif sorte == "oeil":
+                cx, cy, rx, ry = z
+                ex, ey = rx * 1.12, ry * 1.08 + 1.0      # un peu plus large que l'œil : ses cils sont recouverts
+                x0, y0 = int(max(0, cx - ex * 1.75)), int(max(0, cy - ey * 1.3 * 1.75))
+                x1, y1 = int(min(ws, cx + ex * 1.75)), int(min(hs, cy + ey * 1.75))
                 if x1 - x0 < 6 or y1 - y0 < 6:
                     continue
                 m = np.asarray(image.crop((x0, y0, x1, y1)), dtype="float32")
-                # la paupière descend : la zone de l'œil s'écrase vers sa ligne du bas
-                m = _pincer(m, cx - x0, cy + 0.55 * ry - y0, ry * 1.6, ry * 0.5, 1.0 - 0.94 * val, 0.0, 4.5)
+                m = _paupiere(m, cx - x0, cy - y0, ex, ey, val)   # la paupière descend, soulignée de cils
             else:
                 cx, cy, rx, ry = z["c"]
                 if sorte == "bouche":
