@@ -1280,6 +1280,40 @@ def veille(dire=None, maintenant=None):
         return None
 
 
+# ------------------------------------------------------------------ l'agent n° 1071 : l'argent du monde
+def _argent():
+    """Le module de l'agent n° 1071, regle sur le meme dossier que les 1000 agents ; None s'il n'est pas installe.
+    C'est lui, et lui seul, qui lit ses sources publiques : rien de tout cela n'entre dans ce fichier."""
+    try:
+        import argent_monde
+    except Exception:
+        return None
+    argent_monde.RACINE, argent_monde.ETAT, argent_monde.DOSSIER = RACINE, ETAT, os.path.join(ETAT, "argent_monde")
+    return argent_monde
+
+
+def argent(dire=None, maintenant=None):
+    """Un releve de l'agent n° 1071. Une panne de son cote est notee et ne gene jamais les 1000 agents.
+    AGENTS_ARGENT=0 le coupe."""
+    if os.environ.get("AGENTS_ARGENT", "1") == "0":
+        return None
+    try:
+        m = _argent()
+        return m.passage(dire=dire, maintenant=maintenant) if m else None
+    except Exception as e:
+        if dire:
+            dire(f"Agent n° 1071 (l'argent du monde) : relevé impossible ({type(e).__name__}), les 1000 agents continuent.")
+        return None
+
+
+def _lignes_argent(maintenant=None):
+    try:
+        m = _argent()
+        return m.resume(maintenant) if m else []
+    except Exception:
+        return ["- Le relevé de l'agent n° 1071 ne se lit pas pour l'instant."]
+
+
 def _lignes_veilleurs(maintenant=None):
     try:
         v = _veilleurs()
@@ -1407,6 +1441,9 @@ def rapport(ecrire=False, maintenant=None):
     veilleurs = _lignes_veilleurs(now)
     if veilleurs:
         l += ["", "CE QUE LES VEILLEURS SIGNALENT"] + veilleurs
+    monde = _lignes_argent(now)
+    if monde:
+        l += ["", "L'ARGENT DU MONDE (agent n° 1071)"] + monde
     l += ["", "POUR ALLER PLUS LOIN",
           "- python3 agents_mille.py carnets : tous les carnets virtuels",
           "- python3 agents_mille.py essai 920 : noter une demande d'essai (le bot à blanc ne l'exécute pas encore)",
@@ -1728,6 +1765,11 @@ def cmd_etat():
             print(_veilleurs().ligne_etat())
     except Exception:
         print("Veilleurs : état illisible pour l'instant.")
+    try:
+        if _argent():
+            print(_fr(_argent().ligne_etat()))
+    except Exception:
+        print("Agent n° 1071 : état illisible pour l'instant.")
     taille = 0
     for base, _, fichiers in os.walk(ETAT):
         taille += sum(os.path.getsize(os.path.join(base, f)) for f in fichiers)
@@ -1774,6 +1816,7 @@ def boucle():
                 b.update({"tour": now, "date": _date(now), "requetes": maj["requetes"], "note": maj["arret"]})
                 _ecrire_json(_chemin("boucle.json"), b)
                 veille(dire=lambda x: print(x, flush=True))
+                argent(dire=lambda x: print(x, flush=True))
                 if now - float(b.get("reunion") or 0) >= REUNION_H * 3600:
                     reunion_familles(dire=lambda x: print(x, flush=True))
                     b["reunion"] = now
@@ -1829,7 +1872,13 @@ def main(argv):
             print("Les veilleurs ne sont pas installés ici (agents_veille.py manque).")
             return 1
         return v.cmd_veille() if cmd == "veille" else v.cmd_vu(argv[2:])
-    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, carnets [tout|fermes], essai N, tour, reunion, generale, rapport, boucle, veille, vu N")
+    if cmd == "argent":
+        m = _argent()
+        if not m:
+            print("L'agent n° 1071 n'est pas installé ici (argent_monde.py manque).")
+            return 1
+        return m.main(["argent_monde.py"] + (argv[2:] or ["rapport"]))
+    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, carnets [tout|fermes], essai N, tour, reunion, generale, rapport, boucle, veille, vu N, argent [passage|etat]")
     return 1
 
 

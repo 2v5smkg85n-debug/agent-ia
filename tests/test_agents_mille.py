@@ -169,7 +169,8 @@ def test_aucun_modele_d_ia_aucune_dependance_nouvelle():
               "getpass", "shutil", "subprocess", "urllib",
               "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte",
               "agents_veille",                    # 9/12 : les 70 veilleurs, lances par le meme service (tests/test_agents_veille.py)
-              "agents_mille_donnees"}             # 13/12 : les releves (ecart, contrats a terme, univers large), via source_kraken
+              "agents_mille_donnees",             # 13/12 : les releves (ecart, contrats a terme, univers large), via source_kraken
+              "argent_monde"}                     # 17/12 : l'agent n° 1071, seul a lire ses sources publiques (tests/test_argent_monde.py)
     for nom in MODULES + ["installer_agents_mille.py"]:
         en_trop = _imports(os.path.join(RACINE, nom)) - permis
         assert not en_trop, f"{nom} importe {sorted(en_trop)}"
