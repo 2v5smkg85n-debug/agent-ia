@@ -413,19 +413,36 @@ def verifier(sym, prix, ctx, pf, montant, sl_pct=None, strategie=None, risque_no
         max_pos = MAX_POSITIONS_CRYPTO + (1 if tl.get("haussiere") else 0)
         _rtm = risque_total_max(pf)
         verdicts["chaleur"] = not (ch["n_crypto"] >= max_pos or ch["risque_apres"] > _rtm)
-        if _actif("CHALEUR"):
+        # PLACES HAUSSE_HEBDO (25/12/2026, demande de l'utilisateur) : pour cette strategie seule, le nombre de positions
+        # et le risque ouvert de la chaleur sont remplaces par ses places (places_hebdo.py). Toute erreur -> chaleur normale.
+        _places = None
+        try:
+            import places_hebdo as _ph
+            if _ph.concerne(strategie):
+                _places = _ph.verdict(pf)
+                infos["places_hebdo"] = {k: _places.get(k) for k in ("places", "ouvertes", "gagnants")}
+        except Exception:
+            _places = None
+        if _places is not None:
+            verdicts["chaleur"] = bool(_places["ok"])
+            if _actif("CHALEUR") and not bloque and not _places["ok"]:
+                bloque = _places["raison"]
+        elif _actif("CHALEUR"):
             if not bloque and ch["n_crypto"] >= max_pos:
                 bloque = f"deja {ch['n_crypto']} positions crypto ouvertes (max {max_pos}, toutes correlees a BTC)"
             elif not bloque and ch["risque_apres"] > _rtm:
                 bloque = f"risque total ouvert {ch['risque_ouvert']:.2f} + {risque_nouveau:.2f} > {_rtm:.2f} EUR ({RISQUE_TOTAL_PCT:g}% du capital)"
     except Exception:
         verdicts["chaleur"] = None
+        _places = None
     # 3a. garde de baisse (limite de risque : PORTE_AUTO ne la desarme pas ; PORTE_BAISSE=0 la coupe)
     try:
         gb = garde_baisse(pf, tl)
         infos["baisse"] = {k: gb.get(k) for k in ("baissier", "n_crypto", "stops", "reprise")}
         verdicts["baisse"] = None if gb["baissier"] is not True else bool(gb["ok"])
-        if not gb["ok"] and not bloque and _actif("BAISSE"):
+        # Places hausse_hebdo (25/12/2026) : la partie « nombre de positions » de la garde est remplacee par les places ;
+        # la partie « stops recents » (reprise datee) bloque toujours, hausse_hebdo comprise.
+        if not gb["ok"] and not bloque and _actif("BAISSE") and not (_places is not None and not gb.get("reprise")):
             bloque = gb["raison"]
     except Exception:
         verdicts["baisse"] = None

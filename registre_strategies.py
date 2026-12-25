@@ -563,6 +563,16 @@ def autorisee(strat, pf=None):
     st = statut(strat)
     if st == "retiree":
         return False, f"strategie '{strat}' retiree du registre (perdante a vie)"
+    # Places hausse_hebdo (25/12/2026, demande de l'utilisateur) : avec HEBDO_PLACES dans .env, ses places remplacent,
+    # quel que soit son statut, la limite « 1 a 4 positions en probation ». Regle coupee ou erreur : la limite d'avant joue.
+    if pf is not None and str(strat or "").lower() == "hausse_hebdo":
+        try:
+            import places_hebdo as _ph
+            _v_h = _ph.verdict(pf) if _ph.actif() else None
+        except Exception:
+            _v_h = None
+        if _v_h is not None:
+            return (True, st) if _v_h["ok"] else (False, _v_h["raison"])
     if st in ("probation", "candidate") and pf is not None:
         n_ouv = sum(1 for p in pf.get("positions", []) if _nom_strat(p) == str(strat))
         _max = _max_probation(strat)

@@ -45,6 +45,20 @@ FICHIER_PAPER = os.path.join(DOSSIER, "paper_trading.json")
 CAPITAL_INITIAL = 1000.0
 FRAIS_TRANSACTION = 0.001       # 0.1% par cote (aller = 0.1%, retour = 0.1% => 0.2% aller-retour)
 MAX_POSITIONS = 5              # 5 positions max (200 EUR x 5 = 1000 EUR)
+
+
+
+def _places_hebdo(signal=None):
+    # PLACES HAUSSE_HEBDO (25/12/2026) : hausse_hebdo a ses propres places (places_hebdo.py, HEBDO_PLACES dans .env).
+    # Sans signal : la regle est-elle active ? Avec un signal : est-il de cette strategie ? Toute erreur -> False,
+    # donc le plafond MAX_POSITIONS joue comme avant.
+    try:
+        import places_hebdo as _ph
+        return bool(_ph.actif()) if signal is None else bool(_ph.concerne((signal or {}).get("strategie")))
+    except Exception:
+        return False
+
+
 MAX_NOUVELLES_PAR_CYCLE = 1    # max 1 nouvelle position par cycle (stagger strict anti-crash)
 LIQUIDITE_MIN = 200.0          # garde au moins 200 EUR de liquidites (user request)
 FENETRE_CORRELATION_MIN = 10    # anti-double-exposition: 10min entre entrees meme actif (multi-entrees)
@@ -1112,8 +1126,8 @@ def ouvrir_position(pf, signal, prix_actuel):
             return False
     except Exception:
         pass
-    if len(pf["positions"]) >= MAX_POSITIONS:
-        return False
+    if len(pf["positions"]) >= MAX_POSITIONS and not _places_hebdo(signal):
+        return False  # places hausse_hebdo (25/12/2026) : cette strategie est limitee par ses places (registre et porte)
     # PLANCHER LIQUIDITE: garde au moins 200 EUR de liquidites
     if pf["liquidites"] < LIQUIDITE_MIN:
         print(f"  [LIQUIDITE] {pf['liquidites']:.2f} EUR < {LIQUIDITE_MIN} EUR minimum -> skip nouveau trade")
@@ -2862,7 +2876,7 @@ def tick():
     print("\nVerification des positions ouvertes...")
     verifier_sorties(pf, prix)
 
-    if len(pf["positions"]) < MAX_POSITIONS:
+    if len(pf["positions"]) < MAX_POSITIONS or _places_hebdo():
         from collections import Counter
         nb_par_actif = Counter(pos["symbole"] for pos in pf["positions"])
         nb_positions_avant = len(pf["positions"])  # pour le stagger
@@ -3145,7 +3159,9 @@ def tick():
             except Exception as e:
                 print(f"  (filtre ML indisponible: {e})")
             for signal in tous_signaux:
-                if len(pf["positions"]) >= MAX_POSITIONS:
+                if len(pf["positions"]) >= MAX_POSITIONS and not _places_hebdo(signal):
+                    if _places_hebdo():
+                        continue  # places hausse_hebdo (25/12/2026) : un signal hausse_hebdo peut encore suivre
                     break  # plus de slots disponibles
                 # STAGGER: max 2 nouvelles positions par cycle (anti-crash)
                 nb_ouvertes_ce_cycle = len(pf["positions"]) - nb_positions_avant

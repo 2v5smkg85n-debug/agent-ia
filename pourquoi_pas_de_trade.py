@@ -306,6 +306,20 @@ def section_globaux(pf):
         except Exception:
             pass
         print("  => la porte bloque TOUT en ce moment : " + ", ".join(bloque_tout) if bloque_tout else "  => la porte ne bloque rien de global en ce moment")
+        try:  # places hausse_hebdo (25/12/2026) : cette strategie a ses propres places
+            import places_hebdo as _ph
+            if _ph.actif():
+                _v = _ph.verdict(pf_)
+                print(f"  places hausse_hebdo : {_v['ouvertes']} ouverte(s) sur {_v['places']} ({_v['gagnants']} trade(s) gagnant(s) compte(s))")
+                _stops = False
+                try:
+                    _stops = bool(pe.garde_baisse(pf_, tl if isinstance(tl, dict) else None).get("reprise"))
+                except Exception:
+                    pass
+                if _v["ok"] and not _stops and bloque_tout and all(_b in ("chaleur", "garde de baisse") for _b in bloque_tout):
+                    print("  => pour hausse_hebdo seulement, ces plafonds sont remplaces par ses places : elle peut encore ouvrir")
+        except Exception:
+            pass
     except Exception as e:
         print(f"  porte indisponible : {str(e)[:100]}")
     # veto des professeurs (garde BTC du professeur virtuel + meilleurs traders Hyperliquid)

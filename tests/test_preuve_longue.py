@@ -116,6 +116,10 @@ def _anciens():
     lab = open(os.path.join(RACINE, "laboratoire.py"), encoding="utf-8").read()
     # 11/12/2026 : le registre a recu depuis le reglage HAUSSE_HEBDO_MAX_POSITIONS (installer_univers_kraken.py) ;
     # on le retire d'abord pour retrouver le fichier tel qu'il etait au moment de la reparation.
+    # 25/12/2026 : puis les places de hausse_hebdo (installer_places_hebdo.py), retirees de la meme facon.
+    import installer_places_hebdo as places
+    reg, etat = places.retirer(reg, places.BLOCS_REG)
+    assert etat == "retire"
     import installer_univers_kraken as univers
     reg, etat = univers.retirer(reg, univers.BLOCS_REG)
     assert etat == "retire"
