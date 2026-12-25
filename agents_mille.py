@@ -305,6 +305,11 @@ def juger(m):
         r["manque"] = "cas"
         return r
     bloc, purge = m["bloc_s"], m.get("horizon_s") or 0
+    try:                                               # 25/12/2026 : cas par jour dans l'historique (pour les carnets)
+        duree_j = (m["periode"][1] - m["periode"][0]) / 86400.0
+        r["rythme_j"] = round(len(m["cas"]) / duree_j, 4) if duree_j >= 30 else None
+    except Exception:
+        r["rythme_j"] = None
     coupe = _coupe(m["periode"])
     tem = m.get("temoins")
     tem_dec = tem_val = None
@@ -427,6 +432,8 @@ CARNET_JEUNE, CARNET_COURS, CARNET_CONFIRME, CARNET_CONTREDIT = "trop jeune", "e
 # 13/12/2026 (soir) : un carnet est relu a chaque tour. Avec une marge fixe de 2 erreurs types, un carnet SANS effet reel
 # finissait « contredit » 85 fois sur 100 et « confirme » 13 fois sur 100 en un an de lectures (simulation). La marge
 # est maintenant celle de K.marge_valable : elle reste juste quel que soit le nombre de lectures (moins de 3 %).
+CARNET_MUET_J = 14         # 25/12/2026 : un « presque oui » sans aucun cas 14 jours apres sa premiere tenue possible est range
+CARNET_LENT_J = 365        # ... comme celui a qui il faudrait plus d'un an pour ses 20 premiers cas, au rythme de son historique
 CARNET_GRACE_J = 3         # « contredit » ne fait tomber une proposition, ou fermer un carnet, qu'apres 3 jours
 PRESQUE_MAX = 20           # carnets « presque oui » ouverts en meme temps
 PRESQUE_ALPHA = K.MARGE_ALPHA / PRESQUE_MAX      # vingt carnets lus en parallele : marge resserree d'autant
@@ -497,6 +504,8 @@ def _avancer_carnet(c, m, stats, now):
     if r["statut"] != ancien or c.get("depuis") is None:
         c["depuis"] = now
     c.update(r)
+    c["tenue_s"] = int(m.get("horizon_s") or m.get("bloc_s") or 0)       # 25/12/2026 : un cas ne compte qu'une fois termine
+    c["rythme_j"] = stats.get("rythme_j")                                # cas par jour dans l'historique
     c.update({"gagnants": sum(1 for x in apres if x[1] > 0), "maj": _date(now),
               "derniers": [[int(x[0]), round(x[1], 3), str(x[2])[:12]] for x in apres[-5:]]})
     return (ancien, r["statut"]) if r["statut"] != ancien else None
@@ -507,9 +516,38 @@ def _contredit_durable(c, now):
     return bool(c and c.get("statut") == CARNET_CONTREDIT and now - float(c.get("depuis") or now) >= CARNET_GRACE_J * 86400)
 
 
+def _fin_tenue(c):
+    """Instant avant lequel le carnet ne peut avoir aucun cas (un cas ne compte qu'une fois termine) ; None si la
+    duree de tenue de la regle n'est pas encore notee dans le carnet."""
+    try:
+        tenue = float(c.get("tenue_s") or 0)
+        return float(c["t"]) + tenue if tenue > 0 else None
+    except Exception:
+        return None
+
+
+def _carnet_muet(c, now):
+    """Raison de ranger un carnet « presque oui » qui ne peut rien apprendre, ou None (25/12/2026).
+    1. aucun cas nouveau CARNET_MUET_J jours apres la fin de sa premiere tenue possible ;
+    2. au rythme de son historique, il lui faudrait plus de CARNET_LENT_J jours pour ses CARNET_N_MIN premiers cas.
+    Un carnet dont la tenue n'est pas notee n'est jamais range par cette regle."""
+    if c.get("genre") != "presque" or c.get("oui") or c.get("n"):
+        return None
+    fin = _fin_tenue(c)
+    if fin is None:
+        return None
+    rythme = c.get("rythme_j")
+    if isinstance(rythme, (int, float)) and rythme > 0 and CARNET_N_MIN / rythme > CARNET_LENT_J:
+        return "trop lent pour apprendre : %d cas demanderaient environ %d jours au rythme de son historique" % (CARNET_N_MIN, round(CARNET_N_MIN / rythme))
+    if now - fin >= CARNET_MUET_J * 86400:
+        return "aucun cas nouveau en %d jours (tenue de %d jours comprise)" % (round((now - float(c["t"])) / 86400), round(float(c["tenue_s"]) / 86400))
+    return None
+
+
 def _ranger_carnets(carnets, par_code, now):
-    """Sort du carnet ouvert ce qui n'a plus a y etre : les carnets dont le metier a ete remplace, et les « presque
-    oui » contredits depuis plus de CARNET_GRACE_J jours. Rien n'est jete : tout va dans carnets_fermes.json.
+    """Sort du carnet ouvert ce qui n'a plus a y etre : les carnets dont le metier a ete remplace, les « presque
+    oui » contredits depuis plus de CARNET_GRACE_J jours, et les « presque oui » qui ne peuvent rien apprendre
+    (voir _carnet_muet). Rien n'est jete : tout va dans carnets_fermes.json.
     Rend la liste des carnets fermes pendant cet appel."""
     sortis = []
     for code in list(carnets):
@@ -518,6 +556,8 @@ def _ranger_carnets(carnets, par_code, now):
             raison = "métier remplacé"
         elif c.get("genre") == "presque" and not c.get("oui") and _contredit_durable(c, now):
             raison = "contredit depuis plus de %d jours" % CARNET_GRACE_J
+        elif _carnet_muet(c, now):
+            raison = _carnet_muet(c, now)
         else:
             continue
         sortis.append(dict(c, code=code, ferme=now, date_fermeture=_date(now, "%Y-%m-%d %H:%M"), raison=raison))
@@ -546,12 +586,25 @@ def _ouvrir_presque(carnets, verdicts, stats, par_code, now):
             continue
         if v.get("ecart_temoin") is not None and v["ecart_temoin"] <= 0:
             continue                                   # gagne, mais pas plus qu'un achat fait n'importe quand
+        rythme = stats[code].get("rythme_j")
+        if isinstance(rythme, (int, float)) and rythme > 0 and CARNET_N_MIN / rythme > CARNET_LENT_J:
+            continue                                   # 25/12/2026 : ce carnet mettrait plus d'un an a pouvoir parler
         candidats.append((v["p_val"], ag["id"], code))
     ouverts = []
     for _p, _i, code in sorted(candidats)[:libres]:
         carnets[code] = _carnet_neuf(par_code[code], now, verdicts[code].get("effet"), "%", stats[code].get("base") or 0.0, genre="presque")
         ouverts.append(code)
     return ouverts
+
+
+def _essayable(ag):
+    """Vrai si la regle de ce regleur de hausse_hebdo peut etre essayee dans le bot a blanc par essai_papier.py (qui
+    reste seul juge, et que seul l'utilisateur lance) : un reglage que le bot sait lire, ou une condition qui refuse."""
+    p = ag.get("p") or {}
+    v, f = p.get("v") or {}, p.get("filtre") or {}
+    if ag.get("type") != "hebdo" or p.get("mode") == "touche" or "apres_stop" in f or not (v or f):
+        return False
+    return all(k in ("h", "k", "sl_min", "sl_max", "atr_n", "L") and x is not None for k, x in v.items())
 
 
 def _annoncer_carnets(changes, par_code):
@@ -566,6 +619,8 @@ def _annoncer_carnets(changes, par_code):
         ag = par_code[code]
         l.append(f"n° {ag['id']} {ag['intitule']} : {ancien or CARNET_JEUNE} → {nouveau}")
         l.append("  " + _texte_carnet(c))
+        if nouveau == CARNET_CONFIRME and _essayable(ag):
+            l.append(f"  Pour l'essayer dans le bot à blanc (toi seul le décides) : python3 essai_papier.py lancer {ag['id']}")
     if len(parlants) > 8:
         l.append(f"… et {len(parlants) - 8} autre(s) : python3 agents_mille.py carnets")
     texte = "\n".join(l)
@@ -643,11 +698,15 @@ def _lire_cache():
     return d["agents"]
 
 
-def _texte_carnet(c):
+def _texte_carnet(c, maintenant=None):
     """Une ligne lisible : ce que l'historique donnait a l'ouverture, ce que le carnet a donne depuis."""
     jour = "%s/%s" % (c["date"][8:10], c["date"][5:7])
     promis = _fmt_effet({"effet": c.get("promis"), "unite": c.get("unite"), "base": c.get("base")})
     if not c.get("n"):
+        fin = _fin_tenue(c)
+        if fin is not None and (maintenant if maintenant is not None else time.time()) < fin + 86400:
+            return (f"ouvert le {jour} ; l'historique donnait {promis} ; aucun cas possible avant le {_date(fin + 86400, '%d/%m')} "
+                    f"(la règle tient {round(float(c['tenue_s']) / 86400)} jours, un cas ne compte qu'une fois terminé)")
         return f"ouvert le {jour} ; l'historique donnait {promis} ; aucun cas nouveau depuis"
     obtenu = _fmt_effet({"effet": c.get("effet"), "unite": c.get("unite"), "base": c.get("base")})
     n, j = c["n"], c.get("jours", 0)
@@ -750,6 +809,15 @@ def tour(M=None, J=None, dire=None, maintenant=None):
         c = compter(etat["verdicts"])
         dire(f"Tour fait en {etat['duree_s']:.0f} s : {c[OUI]} oui, {c[NON]} non, {c[PAS_ASSEZ]} pas assez de preuves "
              f"({audit['testables']} questions testables).")
+    try:                                               # 25/12/2026 : le classement du jour des candidats hausse_hebdo
+        H = _hebdo()
+        if H is not None and os.environ.get("AGENTS_CLASSEMENT", "1") != "0":
+            _oublier(M)
+            n = H.noter(M, now)
+            if n and dire:
+                dire(f"Classement des candidats « hausse_hebdo » : {n} jour(s) noté(s) (aucun droit d'ouvrir).")
+    except Exception:
+        pass                                           # le classement ne doit jamais gener le tour
     return etat
 
 
@@ -1280,6 +1348,24 @@ def veille(dire=None, maintenant=None):
         return None
 
 
+# ------------------------------------------------------------------ le classement quotidien de hausse_hebdo
+def _hebdo():
+    """Le module du classement quotidien (agents_mille_hebdo.py) ; None s'il n'est pas installe."""
+    try:
+        import agents_mille_hebdo
+        return agents_mille_hebdo
+    except Exception:
+        return None
+
+
+def _lignes_classement():
+    try:
+        H = _hebdo()
+        return H.lignes_du_jour() if H is not None else []
+    except Exception:
+        return []
+
+
 # ------------------------------------------------------------------ l'agent n° 1071 : l'argent du monde
 def _argent():
     """Le module de l'agent n° 1071, regle sur le meme dossier que les 1000 agents ; None s'il n'est pas installe.
@@ -1420,10 +1506,10 @@ def rapport(ecrire=False, maintenant=None):
         v = V[ag["code"]]
         l.append(f"- {ag['question']}")
         l.append(f"    {v['verdict'].upper()} — {v['detail'] or v['raison']}" + (f" ({v['n']} cas)" if v["n"] else ""))
-    freq = [(a, V[a["code"]]) for a in MT.catalogue() if a["type"] == "risque" and a["p"].get("touche") and "k" in a["p"]["v"]]
+    freq = [(a, V[a["code"]]) for a in MT.catalogue() if a["type"] == "hebdo" and a["p"].get("mode") == "touche" and a["code"] in V]
     if any(v["n"] for _, v in freq):
-        l.append("- Sur les bougies Kraken, part des achats réguliers dont le stop est touché en 24 heures, selon sa distance "
-                 "(en fois l'écart habituel du prix ; le bot en met 2) :")
+        l.append("- Sur les bougies Kraken, part des achats « hausse_hebdo » dont le stop large est touché avant la revente à "
+                 "7 jours, selon sa distance (en fois l'écart habituel du prix sur un jour ; le bot en met 2) :")
         l.append("    " + " ; ".join(f"à {MT._pct(a['p']['v']['k'])} fois : {v['effet_txt'].replace(' des cas', '')}" for a, v in freq if v["n"]))
     actifs = [par_code[k]["intitule"].replace("Météo : ", "") for k, v in V.items() if k.startswith("meteo-") and v.get("actif")]
     l += ["", "MÉTÉO DU MARCHÉ AUJOURD'HUI", "- " + ("; ".join(actifs) if actifs else "aucun régime particulier relevé (ou bougies journalières absentes)") + "."]
@@ -1436,6 +1522,7 @@ def rapport(ecrire=False, maintenant=None):
         eff = "—" if s.get("effet") is None else f"{s['effet']:+.2f}"
         l.append(f"- n° {s['id']} {s['intitule']} : {s['statut']} ; {s.get('n', 0)}/{LABO_N_MIN} cas nouveaux, {s.get('jours', 0)}/{LABO_JOURS_MIN} jours, effet {eff}")
     l += _lignes_carnets(par_code)
+    l += _lignes_classement()
     l += _lignes_donnees(etat, now)
     l += _lignes_banc(now)
     veilleurs = _lignes_veilleurs(now)
@@ -1446,7 +1533,9 @@ def rapport(ecrire=False, maintenant=None):
         l += ["", "L'ARGENT DU MONDE (agent n° 1071)"] + monde
     l += ["", "POUR ALLER PLUS LOIN",
           "- python3 agents_mille.py carnets : tous les carnets virtuels",
-          "- python3 agents_mille.py essai 920 : noter une demande d'essai (le bot à blanc ne l'exécute pas encore)",
+          "- python3 agents_mille.py classement : les candidats « hausse_hebdo » du jour, et ce que le bot a pris",
+          "- python3 essai_papier.py : essayer dans le bot à blanc la règle d'un régleur de hausse_hebdo (toi seul le lances)",
+          "- python3 agents_mille.py essai 920 : noter une demande d'essai (une simple note, le bot ne la lit pas)",
           "- python3 agents_mille.py liste : les familles et leurs métiers",
           "- python3 agents_mille.py agent 123 : la fiche d'un agent",
           "Rappel : ces mesures décrivent le passé. Elles ne promettent aucun gain."]
@@ -1697,7 +1786,13 @@ def cmd_essai(args):
          f"Verdict du dernier tour : {(v.get('verdict') or 'pas encore de tour').upper()}" + (f" ({v['raison']})" if v.get("raison") else ""),
          "Carnet virtuel : " + (_texte_carnet(c) if c else "aucun (il s'ouvre quand l'agent dit « oui » ou « presque oui »)"),
          "La demande est notée dans agents_mille_etat/essais_demandes.jsonl et rappelée dans le compte rendu.",
-         "À savoir : le bot à blanc ne lit pas encore ce fichier. Aucune position n'est ouverte, aucune sécurité n'est contournée."]
+         "À savoir : c'est une simple note, le bot à blanc ne lit pas ce fichier. Aucune position n'est ouverte, aucune sécurité "
+         "n'est contournée."]
+    if _essayable(ag):
+        l.append(f"Pour un vrai essai de cette règle dans le bot à blanc : python3 essai_papier.py lancer {ag['id']}")
+    elif ag["type"] == "hebdo":
+        l.append("Cette règle-ci ne peut pas être essayée dans le bot à blanc ; la raison : python3 essai_papier.py lancer "
+                 f"{ag['id']} (rien n'est lancé)")
     print("\n".join(_plier(x) for x in l))
     return 0
 
@@ -1856,6 +1951,12 @@ def main(argv):
         return cmd_carnets(argv[2:])
     if cmd == "essai":
         return cmd_essai(argv[2:])
+    if cmd == "classement":
+        H = _hebdo()
+        if not H:
+            print("Le classement n'est pas installé ici (agents_mille_hebdo.py manque).")
+            return 1
+        return H.cmd()
     if cmd == "rapport":
         chemin = _chemin("rapport.txt")
         if os.path.isfile(chemin) and "--frais" not in argv:
@@ -1878,7 +1979,7 @@ def main(argv):
             print("L'agent n° 1071 n'est pas installé ici (argent_monde.py manque).")
             return 1
         return m.main(["argent_monde.py"] + (argv[2:] or ["rapport"]))
-    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, carnets [tout|fermes], essai N, tour, reunion, generale, rapport, boucle, veille, vu N, argent [passage|etat]")
+    print("Commandes : etat, liste [famille|tout|veilleurs], agent N, carnets [tout|fermes], essai N, classement, tour, reunion, generale, rapport, boucle, veille, vu N, argent [passage|etat]")
     return 1
 
 

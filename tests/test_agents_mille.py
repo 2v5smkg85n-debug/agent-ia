@@ -170,7 +170,8 @@ def test_aucun_modele_d_ia_aucune_dependance_nouvelle():
               "agents_mille_calculs", "agents_mille_metiers", "source_kraken", "telegram_alerte",
               "agents_veille",                    # 9/12 : les 70 veilleurs, lances par le meme service (tests/test_agents_veille.py)
               "agents_mille_donnees",             # 13/12 : les releves (ecart, contrats a terme, univers large), via source_kraken
-              "argent_monde"}                     # 17/12 : l'agent n° 1071, seul a lire ses sources publiques (tests/test_argent_monde.py)
+              "argent_monde",                     # 17/12 : l'agent n° 1071, seul a lire ses sources publiques (tests/test_argent_monde.py)
+              "agents_mille_hebdo"}               # 25/12 : le classement quotidien de hausse_hebdo, note seulement (tests/test_equipe_hebdo.py)
     for nom in MODULES + ["installer_agents_mille.py"]:
         en_trop = _imports(os.path.join(RACINE, nom)) - permis
         assert not en_trop, f"{nom} importe {sorted(en_trop)}"
@@ -1165,7 +1166,13 @@ def test_essai_note_la_demande_sans_rien_ouvrir(etat, capsys):
     avant = sorted(os.listdir(str(etat)))
     assert A.main(["agents_mille.py", "essai", "920"]) == 0
     sortie = capsys.readouterr().out
-    assert "Essai demandé pour l'agent n° 920" in sortie and "ne lit pas encore ce fichier" in sortie and "Aucune position" in sortie
+    assert "Essai demandé pour l'agent n° 920" in sortie and "ne lit pas ce fichier" in sortie.replace("\n", " ") and "Aucune position" in sortie
+    assert "essai_papier.py" not in sortie                                      # 25/12 : le vrai essai n'est propose qu'aux regleurs de hausse_hebdo
+    assert A.main(["agents_mille.py", "essai", "534"]) == 0
+    assert "python3 essai_papier.py lancer 534" in capsys.readouterr().out
+    os.remove(A._chemin("essais_demandes.jsonl"))
+    assert A.main(["agents_mille.py", "essai", "920"]) == 0
+    capsys.readouterr()
     lignes = A._lire_lignes(A._chemin("essais_demandes.jsonl"))
     assert len(lignes) == 1 and lignes[0]["id"] == 920 and lignes[0]["droit_ouverture"] is False
     assert sorted(os.listdir(str(etat))) == sorted(set(avant) | {"agents_mille_etat"})           # rien hors du dossier d'etat

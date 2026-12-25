@@ -285,7 +285,7 @@ def preparer_entree(sym, prix, montant_prevu, liquidites, liquidite_min=200.0, s
             _frais_h, _plafond_h = 0.2, max(float(RISQUE_EUR), float(liquidites) * 0.01)
         sl = float(_sl_large)
         tp = round(sl * float(_st.TP_RATIO), 2)
-        barriere = int(_st.BARRIERE_H)
+        barriere = int(getattr(_st, "HEBDO_BARRIERE_H", _st.BARRIERE_H))   # 25/12/2026 : duree propre a hausse_hebdo
         montant = float(risque_eur) / ((sl + _frais_h) / 100.0)
         try:
             import registre_strategies as _rs_h
@@ -299,7 +299,7 @@ def preparer_entree(sym, prix, montant_prevu, liquidites, liquidite_min=200.0, s
         risque_eur = round(montant * (sl + _frais_h) / 100.0, 2)
         if risque_eur > _plafond_h:
             return dict(_refus_h, raison=f"hausse_hebdo: perte au stop {risque_eur:.2f} EUR > plafond {_plafond_h:.2f} EUR", sl_pct=sl, tp_pct=tp, barriere_h=barriere)
-        raison_sl = (f"hausse_hebdo: stop large {sl}% (2 x ATR 14 j) | objectif {tp}% | barriere {barriere} h | montant {montant:.2f} EUR"
+        raison_sl = (f"hausse_hebdo: stop large {sl}% ({_st.HEBDO_ATR_MULT:g} x ATR {_st.HEBDO_ATR_J} j) | objectif {tp}% | barriere {barriere} h | montant {montant:.2f} EUR"
                      f"{_note_h} = perte au stop {risque_eur:.2f} EUR frais compris | regime {regime}")
     # Taille minimale : avec 1 EUR de risque, montant = 1 / (stop + frais) -> 100 EUR a 0.8 % de stop mais 31 EUR a 3 %.
     # L'ancien plancher de 50 EUR refusait donc toute entree des que le stop depassait 1.8 % (session US x2.5 ATR,

@@ -402,6 +402,118 @@ def _q_achat(quand, cible, itv, h):
     return f"Acheter {cible} juste après {quand}, puis revendre {duree(h, itv)} plus tard, rapporte-t-il une fois les frais déduits ?"
 
 
+# ------------------------------------------------------------------ l'equipe « hausse_hebdo » (25/12/2026)
+# Demande : des agents consacres a la seule regle du bot qui gagne au banc. 55 regleurs dont le travail etait fini
+# (achats de creux et de cassure d'une heure, frequence des stops courts, achat retarde) changent de metier. Ils rejouent
+# la regle exacte du bot sur les bougies d'un jour : cloture au-dessus de celle d'il y a 28 jours, achat a l'ouverture
+# suivante, stop a 2 fois l'ecart habituel de 14 jours borne entre 3 % et 30 %, revente apres 7 jours, un essai par
+# crypto par 7 jours. Chaque agent change UNE chose (ou regarde UNE condition). Observation seule : aucun droit d'ouvrir.
+HEBDO_REF = {"L": 28, "h": 7, "k": 2.0, "atr_n": 14, "sl_min": 3.0, "sl_max": 30.0, "pause": 7}
+HEBDO_EMA_J = 84                 # la moyenne lente du bitcoin que regarde la garde de baisse du bot
+HEBDO_BASE_STOP = 1.0 / 3.0      # « le stop est-il touche plus d'une fois sur trois ? »
+HEBDO_PHRASE = ("la règle « hausse_hebdo » du bot (clôture journalière au-dessus de celle d'il y a 28 jours, achat à l'ouverture "
+                "suivante, stop à 2 fois l'écart habituel de 14 jours borné entre 3 % et 30 %, revente après 7 jours)")
+
+
+def _equipe_hebdo():
+    """Les 55 metiers de l'equipe : [(intitule, question, nature, parametres)]. L'ordre ne doit pas changer (un agent
+    garde son numero)."""
+    E = []
+    R = HEBDO_PHRASE
+
+    def gain(nom, quand, v=None, filtre=None):
+        E.append((f"Régleur de hausse_hebdo : {nom}",
+                  f"Les achats de {R} {quand} rapportent-ils une fois les frais déduits ?" if quand else
+                  f"Les achats de {R} rapportent-ils une fois les frais déduits ?",
+                  "entree", {"mode": "gain", "v": v or {}, "filtre": filtre or {}}))
+
+    def compare(nom, question, filtre, autre=None, sens=1):
+        E.append((f"Régleur de hausse_hebdo : {nom}", question, "constat",
+                  {"mode": "compare", "v": {}, "filtre": filtre, "autre": autre or {}, "sens": sens}))
+
+    def paire(nom, changement, v):
+        E.append((f"Régleur de hausse_hebdo : {nom}",
+                  f"Pour les achats de la règle « hausse_hebdo » du bot, {changement} donne-t-il un meilleur résultat net que "
+                  "son réglage actuel (stop à 2 fois l'écart habituel de 14 jours borné entre 3 % et 30 %, revente après 7 jours) ?",
+                  "constat", {"mode": "paire", "v": v, "filtre": {}}))
+
+    # --- le bitcoin (9)
+    for cote, nom in (("bas", "sous"), ("haut", "au-dessus de")):
+        for h in (7, 14):
+            gain(f"bitcoin {nom} sa moyenne de {HEBDO_EMA_J} jours, tenue {h} jours",
+                 f"faits quand le bitcoin est {nom} sa moyenne de {HEBDO_EMA_J} jours" + ("" if h == 7 else f", tenus {h} jours au lieu de 7,"),
+                 {"h": h} if h != 7 else None, {"btc": cote})
+    compare(f"sous ou au-dessus de la moyenne de {HEBDO_EMA_J} jours du bitcoin",
+            f"Les achats de {R} faits quand le bitcoin est sous sa moyenne de {HEBDO_EMA_J} jours finissent-ils moins bien que ceux "
+            "faits quand il est au-dessus ?", {"btc": "bas"}, {"btc": "haut"}, sens=-1)
+    gain("bitcoin en hausse sur 28 jours", "faits quand le bitcoin est lui-même en hausse sur 28 jours", None, {"btc_var": "hausse"})
+    gain("bitcoin en baisse sur 28 jours", "faits quand le bitcoin est en baisse sur 28 jours", None, {"btc_var": "baisse"})
+    gain("bitcoin sous sa moyenne, crypto au-dessus de la sienne",
+         f"faits quand le bitcoin est sous sa moyenne de {HEBDO_EMA_J} jours mais que la crypto achetée est au-dessus de la sienne",
+         None, {"btc": "bas", "propre": "haut"})
+    gain("bitcoin sous sa moyenne, crypto sous la sienne",
+         f"faits quand le bitcoin et la crypto achetée sont tous les deux sous leur moyenne de {HEBDO_EMA_J} jours",
+         None, {"btc": "bas", "propre": "bas"})
+    # --- la duree de tenue (7)
+    gain("la règle exacte du bot", "")
+    for h in (14, 21, 28):
+        gain(f"tenue {h} jours", f"tenus {h} jours au lieu de 7", {"h": h})
+    for h in (3, 14, 21):
+        paire(f"revente après {h} jours au lieu de 7", f"revendre après {h} jours au lieu de 7", {"h": h})
+    # --- le stop (11)
+    for k in (1, 1.5, 3, 4):
+        paire(f"stop à {_pct(k)} fois l'écart habituel au lieu de 2", f"un stop à {_pct(k)} fois l'écart habituel au lieu de 2", {"k": k})
+    paire("sans aucun stop", "ne mettre aucun stop", {"k": None})
+    for s in (5, 8):
+        paire(f"stop jamais plus près que {s} %", f"un stop jamais plus près que {s} % (au lieu de 3 %)", {"sl_min": float(s)})
+    paire("stop jamais plus loin que 20 %", "un stop jamais plus loin que 20 % (au lieu de 30 %)", {"sl_max": 20.0})
+    paire("écart habituel mesuré sur 28 jours", "mesurer l'écart habituel sur 28 jours au lieu de 14", {"atr_n": 28})
+    paire("stop jugé à la clôture du jour", "un stop qui n'agit que sur une clôture de journée (et non sur une simple mèche)", {"cloture": True})
+    paire("stop remonté au prix d'achat", "remonter le stop au prix d'achat dès que le gain atteint une fois le stop", {"be": 1.0})
+    # --- la frequence du stop large (4)
+    for k in (1, 1.5, 2, 3):
+        E.append((f"Régleur de hausse_hebdo : fréquence du stop à {_pct(k)} fois l'écart habituel",
+                  f"Pour les achats de la règle « hausse_hebdo » du bot, un stop à {_pct(k)} fois l'écart habituel de 14 jours (borné entre "
+                  "3 % et 30 %) est-il touché avant la fin des 7 jours plus d'une fois sur trois ?",
+                  "constat", {"mode": "touche", "v": {"k": k}, "filtre": {}}))
+    # --- prendre son gain (4)
+    for g in (10, 20, 30):
+        paire(f"vente dès {g} % de gain", f"vendre dès que le gain atteint {g} %", {"objectif": float(g)})
+    paire("stop suiveur à 2 fois l'écart habituel", "un stop qui suit le prix à 2 fois l'écart habituel", {"suiveur": 2.0})
+    # --- la force de la hausse (8)
+    for a, b in ((0, 10), (10, 25), (25, 50), (50, None)):
+        nom = f"hausse de plus de {a} % sur 28 jours" if b is None else f"hausse de {a} à {b} % sur 28 jours"
+        gain(nom, f"faits quand la crypto a monté de {'plus de %d' % a if b is None else '%d à %d' % (a, b)} % sur 28 jours", None, {"force": [a, b]})
+    for n in (3, 5, 10):
+        compare(f"les {n} plus fortes des 32 cryptos",
+                f"Parmi les achats de {R}, ceux faits sur une des {n} cryptos du bot les plus fortes sur 28 jours finissent-ils mieux que les autres ?",
+                {"rang": n})
+    compare("crypto encore en hausse sur 7 jours",
+            f"Parmi les achats de {R}, ceux faits quand la crypto monte aussi sur les 7 derniers jours finissent-ils mieux que ceux "
+            "faits quand elle recule sur 7 jours ?", {"court": "hausse"}, {"court": "recul"})
+    # --- la largeur du marche (5)
+    for a, b, nom in ((0, 25, "moins d'un quart"), (25, 50, "entre un quart et la moitié"), (50, 75, "entre la moitié et les trois quarts"),
+                      (75, None, "plus des trois quarts")):
+        gain(f"{nom} des cryptos en hausse", f"faits quand {nom} des 32 cryptos du bot sont en hausse sur 28 jours", None, {"largeur": [a, b]})
+    compare("marché étroit ou marché large",
+            f"Les achats de {R} faits quand moins d'un tiers des 32 cryptos du bot sont en hausse sur 28 jours finissent-ils moins bien "
+            "que les autres ?", {"largeur": [0, 100.0 / 3.0]}, sens=-1)
+    # --- la longueur de la hausse regardee (3)
+    for L in (14, 42, 56):
+        gain(f"hausse regardée sur {L} jours", f"quand la hausse est regardée sur {L} jours au lieu de 28", {"L": L})
+    compare("volume de la semaine au-dessus de l'habitude",
+            f"Parmi les achats de {R}, ceux faits quand le volume des 7 derniers jours dépasse celui des 28 derniers jours (en moyenne "
+            "par jour) finissent-ils mieux que les autres ?", {"volume": "fort"})
+    # --- 52 : fin du premier bloc. Les trois derniers prennent la place des regleurs de l'achat retarde.
+    gain("stop calculé sous 8 %", "faits sur une crypto calme (stop calculé sous 8 %)", None, {"stop": [0, 8]})
+    gain("stop calculé au-dessus de 15 %", "faits sur une crypto agitée (stop calculé au-dessus de 15 %)", None, {"stop": [15, None]})
+    compare("essai qui suit un stop touché",
+            f"Un achat de {R} fait sur une crypto dont l'essai précédent a fini par un stop touché finit-il moins bien que les autres ?",
+            {"apres_stop": True}, sens=-1)
+    assert len(E) == 55, len(E)
+    return E
+
+
 def _construire():
     L = []
     # --- 160 specialistes d'une crypto
@@ -505,7 +617,8 @@ def _construire():
               ("cassure", "un achat fait sur un nouveau plus haut de 7 jours")]
     court = {"sys": "achats réguliers", "creux": "achats de creux", "cassure": "achats de cassure"}
     base = "le réglage actuel du bot (stop à 2 fois l'écart habituel, objectif à 2 fois le stop, 24 heures au plus)"
-    for g, phrase in genres:
+    equipe = _equipe_hebdo()                # 25/12/2026 : 55 regleurs changent de metier (voir _equipe_hebdo)
+    for g, phrase in genres[:1]:
         for k in (1, 1.5, 2.5, 3):
             _fiche(L, "risque", f"Régleur du stop à {_pct(k)} fois l'écart habituel, {court[g]}",
                    f"Pour {phrase}, un stop à {_pct(k)} fois l'écart habituel donne-t-il un meilleur résultat net que {base} ?",
@@ -530,14 +643,9 @@ def _construire():
             _fiche(L, "risque", f"Régleur de la vente de la moitié à {_pct(b)} fois le stop, {court[g]}",
                    f"Pour {phrase}, vendre la moitié dès que le gain atteint {_pct(b)} fois le stop donne-t-il un meilleur résultat net que {base} ?",
                    "risque", "constat", entrees=g, v={"partiel": b})
-    for k in (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3):
-        _fiche(L, "risque", f"Régleur de la fréquence du stop à {_pct(k)} fois l'écart habituel",
-               f"Un stop placé à {_pct(k)} fois l'écart habituel est-il touché dans les 24 heures plus d'une fois sur deux ?",
-               "risque", "constat", entrees="sys", touche=True, v={"k": k, "sans_plancher": True, "sans_plafond": True, "sans_objectif": True})
-    for s in (0.5, 0.8, 1, 1.5, 2, 3):
-        _fiche(L, "risque", f"Régleur de la fréquence du stop fixe à {_pct(s)} %",
-               f"Un stop fixe placé à {_pct(s)} % sous le prix d'achat est-il touché dans les 24 heures plus d'une fois sur deux ?",
-               "risque", "constat", entrees="sys", touche=True, v={"stop_fixe": s, "sans_objectif": True})
+    # 25/12/2026 : a la place des regleurs des achats de creux et de cassure (38) et de la frequence des stops courts (14)
+    for intitule, question, nature, prm in equipe[:52]:
+        _fiche(L, "risque", intitule, question, "hebdo", nature, **prm)
     for code, nom, debut, longueur in (SESSIONS[0], SESSIONS[1], ("etats_unis_large", "la session des États-Unis", 13, 4)):  # 13-17 h : stop_atr.SESSION_US
         _fiche(L, "risque", f"Régleur du stop élargi pendant {nom}",
                f"Pour un achat fait pendant {nom} ({debut} h à {debut + longueur} h UTC), un stop à 2,5 fois l'écart habituel donne-t-il un meilleur résultat net qu'un stop à 2 fois ?",
@@ -562,10 +670,8 @@ def _construire():
         _fiche(L, "risque", f"Régleur du stop jugé à la clôture, à {_pct(k)} fois l'écart habituel",
                f"Un stop à {_pct(k)} fois l'écart habituel qui n'agit que sur une clôture d'heure donne-t-il un meilleur résultat net que le même stop déclenché par une simple mèche ?",
                "risque", "constat", entrees="sys", v={"k": k, "cloture": True}, ref={"k": k})
-    for d in (1, 2, 3):
-        _fiche(L, "risque", f"Régleur de l'achat retardé de {d} heure{'s' if d > 1 else ''}",
-               f"Après une chute de 5 % en 24 heures, attendre {d} heure{'s' if d > 1 else ''} de plus avant d'acheter donne-t-il un meilleur résultat net qu'acheter tout de suite ?",
-               "risque", "constat", entrees="creux", v={}, attente=d)
+    for intitule, question, nature, prm in equipe[52:]:           # 25/12/2026 : a la place de l'achat retarde (3)
+        _fiche(L, "risque", intitule, question, "hebdo", nature, **prm)
     for s in (3, 6, 12):
         _fiche(L, "risque", f"Régleur de la sortie pour stagnation après {s} heures",
                f"Sortir quand l'achat n'est pas en gain après {s} heures donne-t-il un meilleur résultat net que {base} ?",
@@ -1304,6 +1410,269 @@ def _mes_risque(ag, M):
     return _mesure(cas, 86400, per, detail=detail, itv=60)
 
 
+# --- l'equipe « hausse_hebdo » (25/12/2026) : la regle exacte du bot, rejouee sur les bougies d'un jour
+def _hebdo_reglage(v):
+    r = dict(HEBDO_REF)
+    r.update(v or {})
+    return r
+
+
+def _hebdo_ecart(S, n):
+    """Par jour : moyenne des amplitudes vraies des n derniers jours termines, en % de la cloture du jour (le calcul de
+    strategies_tendance._stop_large_pct : moyenne simple, pas de lissage). None tant que n jours ne sont pas la."""
+    cle = ("hebdo_ecart", n)
+    r = S._m.get(cle)
+    if r is None:
+        tr, c = S.ind("tr"), S.c
+        r, somme = [None] * len(c), 0.0
+        for i in range(1, len(c)):
+            somme += tr[i] or 0.0
+            if i > n:
+                somme -= tr[i - n] or 0.0
+            if i >= n and c[i] > 0:
+                r[i] = somme / n / c[i] * 100.0
+        S._m[cle] = r
+    return r
+
+
+def _hebdo_stop(S, i, v):
+    """Le stop en % que le bot poserait apres la cloture du jour i (None si incalculable ; tres grand s'il n'y en a pas)."""
+    if v.get("k") is None:
+        return 1e9
+    e = _hebdo_ecart(S, v["atr_n"])[i]
+    if e is None:
+        return None
+    return round(min(v["sl_max"], max(v["sl_min"], v["k"] * e)), 2)
+
+
+def _hebdo_signaux(S, L):
+    """Jours ou la regle dit « oui » a la cloture : au-dessus de la cloture d'il y a L jours, et du volume au moins
+    6 jours sur les 7 derniers (comme strategies_tendance.hausse_hebdo)."""
+    cle = ("hebdo_signaux", L)
+    r = S._m.get(cle)
+    if r is None:
+        var, vol, t = S.ind("var", L), S.v, S.t
+        du_volume = any(x > 0 for x in vol)
+        r = S._m[cle] = [i for i in range(max(L, 30), len(S.c))
+                         if var[i] is not None and var[i] > 0 and t[i] - t[i - L] == L * 86400
+                         and (not du_volume or sum(1 for x in vol[i - 6:i + 1] if x > 0) >= 6)]
+    return r
+
+
+def _hebdo_jouer(S, i, v, retard=0):
+    """Signal a la cloture du jour i, achat a l'ouverture du jour suivant (+ retard), sortie selon le reglage v.
+    Rend (variation brute %, frais Kraken %, stop touche, jours tenus) ou None s'il manque des bougies."""
+    stop = _hebdo_stop(S, i, v)
+    if stop is None:
+        return None
+    e, h = i + 1 + retard, v["h"]
+    if e + h > len(S.c) or S.t[e + h - 1] - S.t[i] != (e + h - 1 - i) * 86400:
+        return None
+    suiveur = None
+    if "suiveur" in v:
+        ecart = _hebdo_ecart(S, v["atr_n"])[i]
+        if ecart is None:
+            return None
+        suiveur = min(v["sl_max"], max(v["sl_min"], v["suiveur"] * ecart))
+    return K.simuler(S, e, stop, v.get("objectif") or 1e9, h, suiveur=suiveur, be=v.get("be"), stop_cloture=bool(v.get("cloture")))
+
+
+def _hebdo_chaine(M, v, retard=0, hasard=None):
+    """Tous les achats de la regle reglee par v, crypto par crypto : un seul a la fois, et un essai par crypto par
+    `pause` jours (comme le bot). Rend [(Serie, jour du signal, resultat de _hebdo_jouer, l'essai d'avant a-t-il fini
+    par un stop touche)]."""
+    def calcul():
+        out = []
+        for sym in M.paires:
+            S = M.serie(sym, 1440)
+            if not S:
+                continue
+            idx = _hebdo_signaux(S, v["L"])
+            if hasard is not None:
+                possibles = list(range(max(v["L"], 30), max(max(v["L"], 30) + 1, len(S) - v["h"] - 1)))
+                idx = sorted(hasard.sample(possibles, min(len(idx), len(possibles))))
+            libre, avant = -1, None
+            for i in idx:
+                if i < libre:
+                    continue
+                r = _hebdo_jouer(S, i, v, retard)
+                if r is None:
+                    continue
+                out.append((S, i, r, avant))
+                avant = bool(r[2])
+                libre = i + retard + max(r[3], v.get("pause") or 0)
+        return out
+    if hasard is not None:
+        return calcul()
+    return M.memo(("hebdo_chaine", json.dumps(v, sort_keys=True), retard), calcul)
+
+
+def hebdo_largeur(M, L=28):
+    """{jour: part (0 a 100) des cryptos du bot dont la cloture est au-dessus de celle d'il y a L jours}. Un jour ou
+    moins de 10 cryptos ont une reponse n'est pas note."""
+    def calcul():
+        compte = {}
+        for sym in M.paires:
+            S = M.serie(sym, 1440)
+            if not S:
+                continue
+            var = S.ind("var", L)
+            for i, t in enumerate(S.t):
+                if var[i] is None:
+                    continue
+                c = compte.setdefault(t, [0, 0])
+                c[0] += 1
+                c[1] += var[i] > 0
+        return {t: 100.0 * c[1] / c[0] for t, c in compte.items() if c[0] >= 10}
+    return M.memo(("hebdo_largeur", L), calcul)
+
+
+def hebdo_btc(M, t):
+    """« haut » si la cloture journaliere du bitcoin du jour t est au-dessus de sa moyenne de HEBDO_EMA_J jours,
+    « bas » si elle est en dessous, None si on ne sait pas."""
+    B = M.serie(BTC, 1440)
+    j = M.index(BTC, 1440).get(t) if B else None
+    if j is None:
+        return None
+    e = B.ind("ema", HEBDO_EMA_J)[j]
+    return None if e is None else ("haut" if B.c[j] > e else "bas")
+
+
+def _dans(x, bornes):
+    return x is not None and x >= bornes[0] and (bornes[1] is None or x < bornes[1])
+
+
+def _hebdo_marche(M, t, f, L):
+    """Les conditions qui portent sur tout le marche, au jour t : True, False, ou None si on ne sait pas."""
+    if "btc" in f:
+        r = hebdo_btc(M, t)
+        if r is None:
+            return None
+        if r != f["btc"]:
+            return False
+    if "btc_var" in f:
+        B = M.serie(BTC, 1440)
+        j = M.index(BTC, 1440).get(t) if B else None
+        x = B.ind("var", 28)[j] if j is not None else None
+        if x is None:
+            return None
+        if (x > 0) != (f["btc_var"] == "hausse"):
+            return False
+    if "largeur" in f:
+        x = hebdo_largeur(M, L).get(t)
+        if x is None:
+            return None
+        if not _dans(x, f["largeur"]):
+            return False
+    return True
+
+
+def _hebdo_filtre(M, S, i, f, v, avant=None):
+    """Toutes les conditions de f au jour du signal : True, False, ou None si on ne sait pas (le cas est alors laisse
+    de cote des deux groupes). Rien n'utilise une bougie posterieure a la cloture du jour i."""
+    if not f:
+        return True
+    r = _hebdo_marche(M, S.t[i], f, v["L"])
+    if not r:
+        return r
+    if "propre" in f:
+        e = S.ind("ema", HEBDO_EMA_J)[i]
+        if e is None:
+            return None
+        if (S.c[i] > e) != (f["propre"] == "haut"):
+            return False
+    if "force" in f:
+        if not _dans(S.ind("var", v["L"])[i], f["force"]):
+            return False
+    if "rang" in f:
+        r = (M.rangs("bot", "elan", 28).get(S.sym) or {}).get(S.t[i])
+        if r is None:
+            return None
+        if r[0] > f["rang"]:
+            return False
+    if "court" in f:
+        x = S.ind("var", 7)[i]
+        if x is None:
+            return None
+        if (x > 0) != (f["court"] == "hausse"):
+            return False
+    if "stop" in f:
+        if not _dans(_hebdo_stop(S, i, v), f["stop"]):
+            return False
+    if "volume" in f:
+        if i < 28:
+            return None
+        court, long_ = sum(S.v[i - 6:i + 1]) / 7.0, sum(S.v[i - 27:i + 1]) / 28.0
+        if long_ <= 0:
+            return None
+        if (court > long_) != (f["volume"] == "fort"):
+            return False
+    if "apres_stop" in f:
+        if avant is None:
+            return None
+        if avant != bool(f["apres_stop"]):
+            return False
+    return True
+
+
+def _mes_hebdo(ag, M, retard=0, hasard=None):
+    p = ag["p"]
+    per = M.periode(1440)
+    if per is None:
+        m = _vide("bougies indisponibles")
+        m["itv"] = 1440
+        return m
+    v, ref, f, mode = _hebdo_reglage(p.get("v")), _hebdo_reglage(None), p.get("filtre") or {}, p["mode"]
+    if mode == "gain":
+        cas, tem = [], []
+        for S, i, r, avant in _hebdo_chaine(M, v, retard, hasard):
+            if _hebdo_filtre(M, S, i, f, v, avant):
+                cas.append((S.t[i + 1 + retard], r[0], S.sym))
+        marche = {k: f[k] for k in ("btc", "btc_var", "largeur") if k in f}
+        for sym in M.paires:                 # le temoin : un achat fait n'importe quand, dans le meme etat du marche
+            S = M.serie(sym, 1440)
+            if S:
+                tem += [x for x in K.cas_temoins(S, v["h"]) if not marche or _hebdo_marche(M, x[0] - 86400, marche, v["L"])]
+        return _mesure(cas, v["h"] * 86400, per, fk=K.FRAIS_K_MARCHE, fp=K.FRAIS_PAPIER, reserve=tem, horizon_s=v["h"] * 86400,
+                       retardable=True, hasard=True, itv=1440)
+    chaine = _hebdo_chaine(M, ref)
+    commun = {"horizon_s": max(v["h"], ref["h"]) * 86400, "itv": 1440}
+    bloc = max(v["h"], ref["h"]) * 86400
+    if mode == "touche":
+        cas = []
+        for S, i, _r, _a in chaine:
+            r = _hebdo_jouer(S, i, v)
+            if r is not None:
+                cas.append((S.t[i + 1], 1.0 if r[2] else 0.0, S.sym))
+        return _mesure(cas, bloc, per, unite="part", base=HEBDO_BASE_STOP, **commun)
+    if mode == "paire":
+        cas, somme_v, somme_r = [], 0.0, 0.0
+        for S, i, r0, _a in chaine:
+            r1 = _hebdo_jouer(S, i, v)
+            if r1 is None:
+                continue
+            cas.append((S.t[i + 1], (r1[0] - r1[1]) - (r0[0] - r0[1]), S.sym))
+            somme_v += r1[0] - r1[1]
+            somme_r += r0[0] - r0[1]
+        n = len(cas)
+        detail = f"variante {somme_v / n:+.2f} % net par achat, règle du bot {somme_r / n:+.2f} % net" if n else None
+        return _mesure(cas, bloc, per, detail=detail, **commun)
+    if mode == "compare":
+        sens, autre = p.get("sens") or 1, p.get("autre") or {}
+        cas, tem = [], []
+        for S, i, r, avant in chaine:
+            a = _hebdo_filtre(M, S, i, f, ref, avant)
+            if a is None:
+                continue
+            x = (S.t[i + 1], sens * r[0], S.sym)
+            if a:
+                cas.append(x)
+            elif not autre or _hebdo_filtre(M, S, i, autre, ref, avant):
+                tem.append(x)
+        return _mesure(cas, bloc, per, temoins=tem, **commun)
+    raise KeyError(mode)
+
+
 # --- controleurs du bot
 def _mes_bot(ag, M, J):
     p = ag["p"]
@@ -1622,6 +1991,8 @@ def mesurer(ag, M, J=None, retard=0, hasard=None):
         return _mes_rang(ag, M, retard, hasard)
     if genre == "risque":
         return _mes_risque(ag, M)
+    if genre == "hebdo":
+        return _mes_hebdo(ag, M, retard, hasard)
     if genre == "bot":
         M.vus.add("journal")
         return _mes_bot(ag, M, J)

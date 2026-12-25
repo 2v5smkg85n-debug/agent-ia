@@ -202,7 +202,9 @@ def test_catalogue_1000_metiers_avec_la_strategie_hebdomadaire():
     assert {a["p"]["h"] for a in hebdo if a["p"].get("sym")} == {7}
     assert "hausse_hebdo" in MT.STRATEGIES and len(MT.STRATEGIES) == 20
     # les numeros connus ne bougent pas
-    assert c[565]["intitule"] == "Régleur de la fréquence du stop fixe à 0,5 %" and c[565]["code"] == "risque-6330ef4e6d"
+    assert c[571]["intitule"] == "Régleur du stop élargi pendant la session d'Asie" and c[571]["code"] == "risque-2791f45920"
+    # 25/12 : 55 numeros (520 a 571, 589 a 591) sont passes a l'equipe de hausse_hebdo (tests/test_equipe_hebdo.py)
+    assert c[565]["type"] == "hebdo" and sum(1 for a in c if a["type"] == "hebdo") == 55
     assert c[706]["intitule"] == "Météo : dispersion forte" and c[706]["code"] == "meteo-188be2a0d6"
     assert c[650]["intitule"] == "Contrôleur de la stratégie « hausse_hebdo »"
     assert c[2]["intitule"] == "Spécialiste de la hausse hebdomadaire de Bitcoin"

@@ -234,15 +234,27 @@ def test_les_autres_strategies_de_tendance_ne_changent_pas(monkeypatch):
 
 
 # ------------------------------------------------------------------ l'installateur
+def _actuel(nom):
+    """Le fichier du depot sans la couche posee par-dessus le 25/12 (equipe de hausse_hebdo : tenue propre, crochet
+    d'essai), qui retouche des lignes posees ici. Pour defaire hausse_hebdo, on defait d'abord cette couche."""
+    import installer_equipe_hebdo as equipe
+    texte = open(os.path.join(RACINE, nom), encoding="utf-8").read()
+    for fichier, blocs in equipe.RETOUCHES:
+        if fichier == nom:
+            texte, etat = equipe.retirer(texte, blocs)
+            assert etat == "retire"
+    return texte
+
+
 def _avant(nom, blocs):
-    texte, etat = inst.retirer(open(os.path.join(RACINE, nom), encoding="utf-8").read(), blocs)
+    texte, etat = inst.retirer(_actuel(nom), blocs)
     assert etat == "retire"
     return texte
 
 
 def test_depot_deja_pose_et_ancres_uniques_dans_la_version_d_avant():
     for nom, blocs in (("strategies_tendance.py", inst.BLOCS_TENDANCE), ("journal_erreurs.py", inst.BLOCS_JOURNAL)):
-        actuel = open(os.path.join(RACINE, nom), encoding="utf-8").read()
+        actuel = _actuel(nom)
         assert inst.poser(actuel, blocs) == (actuel, "deja")
         avant = _avant(nom, blocs)
         assert "hausse_hebdo" not in avant
@@ -304,7 +316,7 @@ def test_pose_puis_deja_puis_annuler_de_bout_en_bout(tmp_path):
     rc, sortie = _lancer(tmp_path)
     assert rc == 0 and "HAUSSE_HEBDO_POSEE : la strategie est en place." in sortie, sortie
     assert json.loads((tmp_path / "registre_strategies.json").read_text())["droits"] == ["donchian_breakout", "hausse_hebdo"]
-    assert (tmp_path / "strategies_tendance.py").read_text(encoding="utf-8") == open(os.path.join(RACINE, "strategies_tendance.py"), encoding="utf-8").read()
+    assert (tmp_path / "strategies_tendance.py").read_text(encoding="utf-8") == _actuel("strategies_tendance.py")
     assert inst.J1_NOUVEAU in (tmp_path / "journal_erreurs.py").read_text(encoding="utf-8")
     gardes = sorted(os.listdir(tmp_path / "sauvegardes" / "hausse_hebdo"))
     assert len(gardes) == 1 and sorted(os.listdir(tmp_path / "sauvegardes" / "hausse_hebdo" / gardes[0])) == ["journal_erreurs.py", "registre_strategies.json", "strategies_tendance.py"]

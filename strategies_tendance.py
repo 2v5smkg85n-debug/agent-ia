@@ -77,6 +77,9 @@ HEBDO_ATR_MULT = float(_env("HAUSSE_HEBDO_ATR_MULT", "2.0"))
 HEBDO_SL_MIN = float(_env("HAUSSE_HEBDO_SL_MIN", "3.0"))       # bornes du stop large, en %
 HEBDO_SL_MAX = float(_env("HAUSSE_HEBDO_SL_MAX", "30.0"))
 HEBDO_PAUSE_J = int(_env("HAUSSE_HEBDO_PAUSE_J", "7"))         # un essai par crypto par 7 jours
+# 25/12/2026 : duree de tenue propre a hausse_hebdo (par defaut celle des strategies de tendance, 168 h). Un essai
+# papier lance par l'utilisateur (essai_papier.py) peut la changer ; les positions deja ouvertes gardent la leur.
+HEBDO_BARRIERE_H = int(_env("HAUSSE_HEBDO_BARRIERE_H", str(BARRIERE_H)))
 
 _CACHE = {}          # (sym, "4h"/"1d") -> (ts, bougies)
 _TTL = {"4h": 900, "1d": 3600}
@@ -284,6 +287,21 @@ def stop_large(sym, b1d=None):
     return _stop_large_pct(c, h, l, i) if i >= 0 else None
 
 
+def regime_btc():
+    """'haut' si la derniere bougie journaliere TERMINEE du bitcoin cloture au-dessus de sa moyenne de EMA_JOURS jours,
+    'bas' si elle cloture en dessous, None si on ne sait pas. Une note pour le banc d'entrainement (25/12/2026) :
+    aucune decision d'achat n'en depend."""
+    try:
+        b = _bougies("BTCUSDT", "1d", max(TSMOM_SMA + 10, 260))
+        cl = [x for x in _series(b)[0][:_indice_termine(b) + 1] if x]
+        if len(cl) < EMA_JOURS + 5:
+            return None
+        e = _ema(cl, EMA_JOURS)
+        return None if not e else ("haut" if cl[-1] > e else "bas")
+    except Exception:
+        return None
+
+
 def _essai_recent(sym, maintenant=None):
     """Date d'ouverture du dernier essai hausse_hebdo sur cette crypto s'il a moins de HEBDO_PAUSE_J jours (position
     ouverte ou trade ferme), sinon None. Portefeuille illisible : 'portefeuille illisible' (pas d'achat ce cycle)."""
@@ -342,8 +360,18 @@ def hausse_hebdo(sym, b1d=None):
     if essai:
         out["raison"] = f"deja essayee ({essai}) : un essai par crypto par {HEBDO_PAUSE_J} jours"
         return out
+    # 25/12/2026 : essai papier lance par l'utilisateur (essai_papier.py lancer N). Il ne peut que REFUSER cette entree ;
+    # sans essai en cours, ou si sa condition est incalculable, rien ne change.
+    try:
+        import essai_papier as _ep
+        _refus_essai = _ep.refus(sym, b1d, out["r_pct"], out["sl_pct"])
+    except Exception:
+        _refus_essai = None
+    if _refus_essai:
+        out["raison"] = str(_refus_essai)
+        return out
     out["signal"] = True
-    out["raison"] = (f"hausse de {r * 100:+.1f} % sur {HEBDO_JOURS} jours (bougie journaliere terminee) ; tenue 7 jours, "
+    out["raison"] = (f"hausse de {r * 100:+.1f} % sur {HEBDO_JOURS} jours (bougie journaliere terminee) ; tenue {HEBDO_BARRIERE_H / 24:g} jours, "
                      f"stop large {out['sl_pct']} % ({HEBDO_ATR_MULT:g} x ATR {HEBDO_ATR_J} j)")
     return out
 
@@ -392,7 +420,7 @@ def sortie(pos):
     if s == "tsmom":
         return sortie_tsmom(sym)
     if s == "hausse_hebdo":
-        return False, "tenue 7 jours : stop large ou barriere de temps, pas de sortie propre"
+        return False, f"tenue {HEBDO_BARRIERE_H / 24:g} jours : stop large ou barriere de temps, pas de sortie propre"
     return False, "pas une strategie de tendance"
 
 

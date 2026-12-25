@@ -175,10 +175,21 @@ def _sortie_propre(signal):
             return None
         try:
             import strategies_tendance as st
-            duree = float(st.BARRIERE_H)
+            duree = float(getattr(st, "HEBDO_BARRIERE_H", st.BARRIERE_H))
         except Exception:
             duree = 168.0
         return large, duree
+    except Exception:
+        return None
+
+
+def _regime_btc():
+    """'haut' / 'bas' / None : le bitcoin au-dessus ou sous sa moyenne de 84 jours (bougie journaliere terminee).
+    25/12/2026 : note a l'ouverture de chaque cas hausse_hebdo, pour comparer les deux regimes. Ne leve jamais."""
+    try:
+        import strategies_tendance as st
+        r = st.regime_btc()
+        return r if r in ("haut", "bas") else None
     except Exception:
         return None
 
@@ -307,6 +318,8 @@ def tic(signaux, prix, maintenant=None, dire=print):
                                "tp_pct": None if propre else round(sl * TP_RATIO, 2), "score": signal.get("score")}
                     if propre:
                         ouverte["heures"] = propre[1]
+                    if strat == "hausse_hebdo":
+                        ouverte["btc"] = _regime_btc()
                     d["ouvertes"].append(ouverte)
                     d["dernier"] = now
                     d["total_ouvertes"] = int(d.get("total_ouvertes") or 0) + 1
@@ -418,6 +431,12 @@ def bilan(maintenant=None, dossier=None):
             st = _stats([e for e in evs if str(e.get(champ)) == nom])
             if st:
                 out[cle][nom] = st
+    out["hebdo_btc"] = {}                        # 25/12/2026 : hausse_hebdo selon le regime du bitcoin a l'ouverture
+    for nom in ("haut", "bas", "non_note"):
+        st = _stats([e for e in evs if str(e.get("strategie")) == "hausse_hebdo"
+                     and (e.get("btc") if e.get("btc") in ("haut", "bas") else "non_note") == nom])
+        if st:
+            out["hebdo_btc"][nom] = st
     return out
 
 
@@ -453,6 +472,15 @@ def rapport(maintenant=None):
         l.append("Par strategie (signaux bruts, avant tout filtre)")
         for nom, st in sorted(autres.items(), key=lambda x: -x[1]["n"]):
             l.append(_ligne(nom, st))
+    hb = b.get("hebdo_btc") or {}
+    if hb:
+        l.append("")
+        l.append("hausse_hebdo selon le bitcoin a l'ouverture (au-dessus ou sous sa moyenne de 84 jours, bougie journaliere terminee)")
+        for cle, nom in (("haut", "bitcoin au-dessus"), ("bas", "bitcoin en dessous"), ("non_note", "regime non note")):
+            if cle in hb:
+                l.append(_ligne(nom, hb[cle]))
+        if "non_note" in hb:
+            l.append("  « regime non note » : les cas ouverts avant la pose de cette note.")
     c = b.get("comparaison")
     if c:
         l.append("")
