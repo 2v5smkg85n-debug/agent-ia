@@ -47,18 +47,41 @@
   (`NVIDIA_KEY_GRATUITE`) et revient au retour ; plafond `NVIDIA_RPD=100` appels par jour. Sans credit sur le compte,
   OpenRouter refuse et le cerveau garde ses modeles d'avant. Aucune ligne de `llm_router.py` ne change pour cela.
 
+## Remplacement de Kimi par une autre IA (27/12, 2 h 30 : « desinstaller et trouver une autre IA »)
+- Sur le VPS, `essai long` n'a rien rendu en 300 s. Des sondes publiques confirment que l'acces gratuit de NVIDIA ne
+  sert plus Kimi K3.1 Pro (0 reponse sur 48 essais en 24 h).
+- `installer_kimi.py modele glm` : l'analyste du cerveau devient GLM 5.3 de Z.ai, servi gratuitement par OpenRouter
+  (`z-ai/glm-5.3:free`), avec la cle OpenRouter deja dans `.env`. Aucune nouvelle cle, aucune depense. Kimi n'est plus
+  appele ; la cle NVIDIA est gardee de cote (`NVIDIA_KEY_GRATUITE`). `modele kimi` revient a Kimi par NVIDIA.
+- Reglages ecrits : `NVIDIA_URL` (OpenRouter), `NVIDIA_MODEL=z-ai/glm-5.3:free`, `NVIDIA_RPD=30`,
+  `NVIDIA_ROLES=decision`. OpenRouter limite le gratuit a 20 appels par minute et 50 par jour pour tout le compte :
+  le routeur s'arrete a 30 pour l'analyste, puis reprend ses modeles d'avant jusqu'au lendemain. Le chat Telegram
+  garde ses modeles (il viderait ce quota).
+- L'avocat du diable evite OpenRouter quand GLM a fait l'analyse (regle existante : jamais la meme maison).
+- Messages : le nom de l'IA branchee est lu dans `.env` (« GLM 5.3 passe par ... ») ; apres un essai long rate, le
+  conseil n'est plus de refaire un essai long mais `modele glm` ; un 404 d'OpenRouter est lu comme « modele retire ou
+  reglages de confidentialite du compte », un 429 comme la limite du gratuit.
+- Aucune ligne de `llm_router.py` ne change : seul `installer_kimi.py` est a retelecharger.
+- Si l'essai de GLM echoue, le reglage reste en place (l'echec est immediat et le cerveau passe au modele suivant) ;
+  revenir a Kimi ferait attendre 75 s toutes les 30 minutes pour rien.
+
 ## Ce qui ne change pas
 - La porte, la garde de baisse, la preselection, les plafonds et tous les filtres. Aucune securite retiree.
 - Kimi n'est consulte que si le cerveau arrive jusqu'a l'analyse.
 
 ## Tests
-- `tests/test_kimi_nvidia.py` (32 tests, reseau simule et faux serveur local), dont : delai depasse -> un seul appel
+- `tests/test_kimi_nvidia.py` (34 tests, reseau simule et faux serveur local), dont : delai depasse -> un seul appel
   perdu sur quatre analyses ; mise a niveau depuis le fichier exact publie en `730afcb` ; essai long ; passage par
   OpenRouter puis retour, `.env` rendu a l'identique.
 - Essai sur un vrai terminal : saisie masquee, cle jamais affichee, appel reel a NVIDIA avec une fausse cle -> 403 lu
   comme « cle refusee », repli annonce.
 - Verifie sur le reseau : OpenRouter liste `moonshotai/kimi-k3.1-pro` et repond 401 sans cle.
-- Non teste : une reponse reelle de Kimi (ni par NVIDIA, ni par OpenRouter), la relance des services du VPS.
+- Essai sur un dossier simule avec la vraie adresse d'OpenRouter et une fausse cle : `modele glm` ecrit les reglages,
+  OpenRouter repond 401, lu comme « cle refusee » ; `modele kimi` rend `.env` comme avant.
+- Verifie sur le reseau (27/12) : OpenRouter liste `z-ai/glm-5.3:free` a 0 $, disponibilite 100 % sur 5 min, 30 min et
+  un jour, reglages `reasoning_effort` et `response_format` acceptes.
+- Non teste : une reponse reelle de Kimi ou de GLM 5.3 (aucune cle valable ici) ; la commande fait cet essai elle-meme
+  sur le VPS et l'affiche.
 
 ## Retour arriere
 `python3 installer_kimi.py annuler` ; ou `NVIDIA_ROLES=aucun` dans `.env` puis relance des services.

@@ -348,6 +348,10 @@ def test_lecture_des_echecs():
     lu = IK.lecture_echec("HTTPSConnectionPool(host='integrate.api.nvidia.com', port=443): Read timed out. (read timeout=75)")
     assert "delai" in lu and "file d'attente" in lu and "essai long" in lu
     assert "file d'attente" in IK.lecture_echec("HTTP 504: Gateway Timeout")
+    long = IK.lecture_echec("Read timed out. (read timeout=300)", "nvidia", long=True)
+    assert "meme en 5 minutes" in long and "modele glm" in long and "essai long" not in long
+    assert "confidentialite" in IK.lecture_echec("HTTP 404: No endpoints found matching your data policy", "openrouter")
+    assert "50 par jour" in IK.lecture_echec("HTTP 429: Rate limit exceeded: free-models-per-day", "openrouter")
     assert "credit" in IK.lecture_echec("HTTP 402: Insufficient credits", "openrouter")
     assert "OpenRouter refuse" in IK.lecture_echec("HTTP 401: No auth credentials found", "openrouter")
     assert "OpenRouter" in IK.lecture_echec("Read timed out.", "openrouter")
@@ -725,3 +729,77 @@ def test_installateur_source_openrouter_puis_retour(dossier_bot, faux_nvidia):
     assert rc == 0, sortie
     assert sortie.strip().splitlines()[-1] == "KIMI_SOURCE : nvidia." and "installer_kimi.py cle" in sortie
     assert (dossier_bot / ".env").read_text() == depart                          # .env revenu a l'identique
+
+
+# ------------------------------------------------------------------ 27/12, 2 h 30 : « desinstaller et trouver une autre IA »
+def test_env_pour_une_autre_ia_et_retour_a_kimi():
+    env = "GROQ_KEY=g\nOPENROUTER_KEY=sk-or-essai\nNVIDIA_KEY=" + CLE + "\nNVIDIA_ROLES=decision,chat\n"
+    glm, refus = IK.env_pour_source(env, "openrouter", IK.IAS["glm"]["modele"], IK.IAS["glm"]["appels_jour"])
+    assert refus is None
+    assert IK.valeur_env(glm, "NVIDIA_MODEL") == "z-ai/glm-5.3:free" and IK.valeur_env(glm, "NVIDIA_RPD") == "30"
+    assert IK.valeur_env(glm, "NVIDIA_KEY") == "sk-or-essai" and IK.valeur_env(glm, "NVIDIA_KEY_GRATUITE") == CLE
+    assert IK.nom_ia(glm) == "GLM 5.3" and IK.nom_ia(env) == "Kimi" and IK.modele_gratuit(glm) and not IK.modele_gratuit(env)
+    assert IK.nom_ia("NVIDIA_MODEL=autre/modele\n") == "autre/modele"
+    payant, _ = IK.env_pour_source(glm, "openrouter")                              # de GLM gratuit vers Kimi payant
+    assert IK.valeur_env(payant, "NVIDIA_MODEL") == "moonshotai/kimi-k3.1-pro" and IK.valeur_env(payant, "NVIDIA_RPD") == "100"
+    assert IK.valeur_env(payant, "NVIDIA_KEY_GRATUITE") == CLE                     # la cle NVIDIA gardee n'est pas ecrasee
+    retour, _ = IK.env_pour_source(glm, "nvidia")
+    assert sorted(retour.splitlines()) == sorted(env.splitlines())                  # retour a Kimi : tout revient
+
+
+def test_installateur_modele_glm_remplace_kimi_puis_retour(dossier_bot, faux_nvidia):
+    plus = {"KIMI_URL_OPENROUTER": faux_nvidia}
+    rc, sortie = _lancer(dossier_bot, "modele", "glm", plus=plus)
+    assert rc == 1 and "n'est pas pose" in sortie
+    assert _lancer(dossier_bot)[0] == 0
+    rc, sortie = _lancer(dossier_bot, "modele", "autre", plus=plus)
+    assert rc == 2 and "glm, kimi" in sortie and "Rien n'a ete change." in sortie
+    rc, sortie = _lancer(dossier_bot, "modele")
+    assert rc == 2 and "Usage" in sortie
+    rc, sortie = _lancer(dossier_bot, "modele", "glm", plus=plus)                  # pas de cle OpenRouter
+    assert rc == 1 and "aucune cle OpenRouter" in sortie
+
+    depart = "GROQ_KEY=valeur-d-essai\nOPENROUTER_KEY=sk-or-essai-sans-aucun-droit\nNVIDIA_KEY=" + CLE + "\nNVIDIA_ROLES=aucun\n"
+    (dossier_bot / ".env").write_text(depart)                                      # l'etat du VPS : cle NVIDIA rangee, Kimi coupe ou non
+    (dossier_bot / "llm_quota.json").write_text(json.dumps({"jour": time.strftime("%Y-%m-%d", time.gmtime()), "fournisseurs": {
+        "nvidia": {"jour": 2, "minute": [], "erreurs": 2, "pause_jusqua": time.time() + 1500}}}))
+    _Faux.reponses.append(REP_OK)
+    rc, sortie = _lancer(dossier_bot, "modele", "glm", plus=plus)
+    assert rc == 0, sortie
+    assert "IA_MODELE : GLM 5.3." in sortie and "Kimi n'est plus consulte" in sortie and "gratuit" in sortie and "30 par jour" in sortie
+    assert sortie.strip().splitlines()[-1] == "KIMI_ESSAI : il repond." and "Reponse recue de z-ai/glm-5.3:free" in sortie
+    assert "sk-or-essai" not in sortie and CLE not in sortie
+    recu = _Faux.recus[-1]
+    assert recu["autorisation"] == "Bearer sk-or-essai-sans-aucun-droit"            # la cle NVIDIA ne part jamais chez OpenRouter
+    assert recu["corps"]["model"] == "z-ai/glm-5.3:free" and recu["corps"]["reasoning_effort"] == "low"
+    env = (dossier_bot / ".env").read_text()
+    assert IK.valeur_env(env, "NVIDIA_ROLES") == "decision" and IK.valeur_env(env, "NVIDIA_KEY_GRATUITE") == CLE
+    assert json.loads((dossier_bot / "llm_quota.json").read_text())["fournisseurs"]["nvidia"]["pause_jusqua"] == 0
+
+    # le routeur, relance sur ce dossier : GLM 5.3 en tete pour l'analyste seulement, 30 appels par jour au plus,
+    # et l'avocat du diable evite OpenRouter (regle du cerveau : jamais la meme maison que l'analyste)
+    code = ("import llm_router as r; print(r.NVIDIA_MODELE, r.ORDRE['decision'][0], 'nvidia' in r.ORDRE['chat'], "
+            "'nvidia' in r.ORDRE['critique'], r.LIMITES['nvidia'][1], r.fournisseur_de(r.NVIDIA_MODELE))")
+    env_p = {k: v for k, v in os.environ.items() if not k.startswith("NVIDIA_")}
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=str(dossier_bot), capture_output=True, text=True, env=env_p)
+    assert r.stdout.split() == ["z-ai/glm-5.3:free", "nvidia", "False", "False", "30", "openrouter"], r.stdout + r.stderr
+
+    rc, sortie = _lancer(dossier_bot, "etat", plus=plus)
+    assert "GLM 5.3 passe par : OpenRouter (gratuit, 50 appels par jour au plus pour tout le compte)." in sortie
+    assert "GLM 5.3 passe en premier pour : l'analyste du cerveau." in sortie and "sk-or-essai" not in sortie
+    assert "Carnet de GLM 5.3 sur ce VPS : 1 reponses gardees" in sortie
+    rc, sortie = _lancer(dossier_bot, plus=plus)                                   # relancer la pose : rien ne bouge
+    assert rc == 0 and "IA branchee : GLM 5.3." in sortie and "KIMI_POSE : deja en place." in sortie
+    rc, sortie = _lancer(dossier_bot, "partout", plus=plus)
+    assert rc == 0 and "peut vider ce quota" in sortie
+    assert _lancer(dossier_bot, "analyste", plus=plus)[0] == 0
+
+    _Faux.reponses.append((429, "Rate limit exceeded: free-models-per-day"))
+    rc, sortie = _lancer(dossier_bot, "essai", plus=plus)
+    assert rc == 1 and "50 par jour" in sortie and "sans reponse de GLM 5.3" in sortie
+
+    _Faux.reponses.append((403, "Authorization failed"))                           # retour a Kimi : vers l'adresse de NVIDIA
+    rc, sortie = _lancer(dossier_bot, "modele", "kimi", url=None, plus=plus)
+    assert "KIMI_SOURCE : nvidia." in sortie
+    env = (dossier_bot / ".env").read_text()
+    assert IK.valeur_env(env, "NVIDIA_KEY") == CLE and IK.valeur_env(env, "NVIDIA_MODEL") is None and "NVIDIA_KEY_GRATUITE" not in env
