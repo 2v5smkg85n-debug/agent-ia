@@ -139,6 +139,70 @@ def cle_gemini():
     return _cle("GEMINI_KEY", "GEMINI_API_KEY")
 
 
+# ------------------------------------------------------------------ NVIDIA : Kimi K3.1 Pro (27/12/2026)
+# Demande du 27/12/2026 : « Kimi K3.1 Pro je le veux ». Ses poids pesent 1,56 To : il ne tient pas sur le VPS. NVIDIA le
+# sert par une adresse compatible OpenAI, sans paiement, avec une cle de compte (NVIDIA_KEY dans .env). Sans cle, ce
+# fournisseur est saute et rien ne change. Il ne passe en premier que pour le role « decision » (l'analyste du cerveau) :
+# l'avocat du diable garde un autre modele, le chat ses fournisseurs. Limite, panne ou cle refusee -> fournisseur suivant.
+#   NVIDIA_MODEL             modele demande (defaut moonshotai/kimi-k3.1-pro)
+#   NVIDIA_ROLES             roles ou il passe en premier (defaut decision ; « aucun » = coupe sans rien retirer)
+#   NVIDIA_REASONING_EFFORT  reflexion demandee : low (defaut) | none | high | max ; « sans » = ne pas envoyer ce reglage
+#   NVIDIA_MARGE_REFLEXION   tokens ajoutes pour la reflexion (defaut 1500) ; NVIDIA_TIMEOUT en secondes (defaut 75)
+#   NVIDIA_RPM / NVIDIA_RPD  appels par minute / par jour que le routeur s'autorise (defaut 30 / 1000)
+def _entier_env(nom, defaut):
+    try:
+        return int(str(_lire_env(nom, str(defaut))).strip())
+    except Exception:
+        return defaut
+
+
+NVIDIA_URL = (_lire_env("NVIDIA_URL", "") or "https://integrate.api.nvidia.com/v1/chat/completions").strip()
+NVIDIA_MODELE = (_lire_env("NVIDIA_MODEL", "") or "moonshotai/kimi-k3.1-pro").strip()
+NVIDIA_EFFORT = (_lire_env("NVIDIA_REASONING_EFFORT", "low") or "low").strip().lower()
+NVIDIA_MARGE = _entier_env("NVIDIA_MARGE_REFLEXION", 1500)
+NVIDIA_DELAI = _entier_env("NVIDIA_TIMEOUT", 75)
+NVIDIA_ROLES = [r.strip() for r in (_lire_env("NVIDIA_ROLES", "decision") or "decision").split(",") if r.strip() in ORDRE]
+LIMITES["nvidia"] = (_entier_env("NVIDIA_RPM", 30), _entier_env("NVIDIA_RPD", 1000), None)
+for _r in NVIDIA_ROLES:
+    ORDRE[_r] = ["nvidia"] + [x for x in ORDRE[_r] if x != "nvidia"]
+
+
+def cle_nvidia():
+    return _cle("NVIDIA_KEY", "NVIDIA_API_KEY")
+
+
+def _sans_reflexion_ecrite(texte):
+    """Retire un bloc <think>...</think> que certains points d'acces laissent au debut de la reponse."""
+    return re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL).strip()
+
+
+def _nvidia(prompt, json_mode, temperature, max_tokens):
+    cle = cle_nvidia()
+    if not cle:
+        raise RuntimeError("pas de cle NVIDIA_KEY")
+    mt = max_tokens + NVIDIA_MARGE
+    extra = {"reasoning_effort": NVIDIA_EFFORT} if NVIDIA_EFFORT and NVIDIA_EFFORT != "sans" else None
+    essais = [(json_mode, extra)]
+    if extra:
+        essais.append((json_mode, None))
+    if json_mode:
+        essais.append((False, None))
+    derniere = None
+    for jm, ex in essais:
+        try:
+            texte, tokens = _openai_compatible(NVIDIA_URL, cle, NVIDIA_MODELE, prompt, jm, temperature, mt, NVIDIA_DELAI, None, ex)
+        except ErreurHTTP as e:
+            if e.code not in (400, 422):
+                raise
+            derniere = e          # reglage refuse (reflexion ou format JSON) : la meme demande, avec un reglage de moins
+            continue
+        texte = _sans_reflexion_ecrite(texte)
+        if not texte:
+            raise RuntimeError("reponse vide (reflexion trop longue ?)")
+        return (texte, tokens), NVIDIA_MODELE
+    raise derniere
+
+
 # ------------------------------------------------------------------ quotas
 def _charger_quota():
     try:
@@ -212,7 +276,7 @@ def _noter(fournisseur, ok, tokens=0, latence_ms=0, modele="", pause_s=0):
 def _a_cle(nom):
     if nom in LIBRES:
         return LIBRE_ACTIF
-    return {"groq": cle_groq, "openrouter": cle_openrouter, "gemini": cle_gemini}.get(nom, lambda: True)()
+    return {"groq": cle_groq, "openrouter": cle_openrouter, "gemini": cle_gemini, "nvidia": cle_nvidia}.get(nom, lambda: True)()
 
 
 def quotas():
@@ -434,7 +498,7 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
         base = "local" if f.startswith("local") else f
         if eviter and base == eviter and base != "local":
             continue
-        if base in ("groq", "openrouter", "gemini") and not {"groq": cle_groq, "openrouter": cle_openrouter, "gemini": cle_gemini}[base]():
+        if base in ("groq", "openrouter", "gemini", "nvidia") and not {"groq": cle_groq, "openrouter": cle_openrouter, "gemini": cle_gemini, "nvidia": cle_nvidia}[base]():
             continue                                   # pas de cle : on saute sans compter d'echec
         if base in LIBRES and not LIBRE_ACTIF:
             continue
@@ -448,6 +512,8 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
                 (texte, tokens), modele = _openrouter(prompt, json_mode, temperature, max_tokens)
             elif f == "gemini":
                 (texte, tokens), modele = _gemini(prompt, json_mode, temperature, max_tokens)
+            elif f == "nvidia":
+                (texte, tokens), modele = _nvidia(prompt, json_mode, temperature, max_tokens)
             elif f in LIBRES:
                 (texte, tokens), modele = _libre(f, prompt, json_mode, temperature, max_tokens)
             else:
@@ -461,7 +527,7 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
             msg = str(e)
             # 429/402 = quota epuise : Gemini -> pause 30 min ; fournisseur libre -> pause 3 min ; 5xx/absent -> 10 min
             if "429" in msg or "402" in msg:
-                pause = 180 if base in LIBRES else 1800
+                pause = 180 if base in LIBRES else (300 if base == "nvidia" else 1800)
             elif base in LIBRES and any(k in msg for k in ("HTTP 5", "HTTP 404", "HTTP 401", "HTTP 403", "resolve", "Connection")):
                 pause = 600
             elif base == "gemini" and "User location is not supported" in msg:
@@ -483,6 +549,8 @@ def fournisseur_de(modele):
         return "groq"
     if modele in OPENROUTER_MODELES or ":free" in modele:
         return "openrouter"
+    if modele == NVIDIA_MODELE:
+        return "nvidia"
     if modele.startswith("gemini"):
         return "gemini"
     for nom, (_, m, _) in LIBRES.items():
@@ -517,10 +585,12 @@ def _log(msg):
 # ------------------------------------------------------------------ CLI
 def _test():
     prompt = 'Reponds uniquement en JSON: {"ok": true, "modele": "<ton nom>", "calcul": <resultat de 17*23>}'
-    for f in ["groq", "openrouter", "gemini"] + list(LIBRES) + ["local"]:
+    for f in ["nvidia", "groq", "openrouter", "gemini"] + list(LIBRES) + ["local"]:
         t0 = time.time()
         try:
-            if f == "groq":
+            if f == "nvidia":
+                (t, n), m = _nvidia(prompt, True, 0, 60)
+            elif f == "groq":
                 (t, n), m = _groq(prompt, True, 0, 60)
             elif f == "openrouter":
                 (t, n), m = _openrouter(prompt, True, 0, 60)
