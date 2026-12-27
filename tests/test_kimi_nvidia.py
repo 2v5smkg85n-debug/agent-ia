@@ -388,6 +388,7 @@ def test_installateur_de_bout_en_bout(dossier_bot, faux_nvidia):
         {"etape": "analyste", "modele": "moonshotai/kimi-k3.1-pro"}, {"etape": "analyste", "modele": "openai/gpt-oss-120b"}]}))
     rc, sortie = _lancer(dossier_bot, "etat")
     assert rc == 0 and "llm_router.py : pose." in sortie and "presente (non affichee)" in sortie
+    assert "Kimi passe en premier pour : l'analyste du cerveau." in sortie
     assert "moonshotai/kimi-k3.1-pro x2, openai/gpt-oss-120b x1" in sortie and CLE not in sortie
 
     rc, sortie = _lancer(dossier_bot, "annuler")
@@ -418,3 +419,133 @@ def test_code_pose_qui_ne_se_charge_pas_retour_arriere(dossier_bot):
 def test_usage_inconnu(dossier_bot):
     rc, sortie = _lancer(dossier_bot, "autre")
     assert rc == 2 and "Usage" in sortie
+
+
+# ------------------------------------------------------------------ le carnet : ce que Kimi a dit reste sur le disque du bot
+def _carnet(dossier):
+    chemin = os.path.join(str(dossier), "kimi_carnet.jsonl")
+    return [json.loads(x) for x in open(chemin, encoding="utf-8")] if os.path.isfile(chemin) else []
+
+
+def test_carnet_chaque_reponse_de_kimi_est_recopiee(routeur, monkeypatch):
+    vus, file = routeur
+    monkeypatch.setenv("NVIDIA_KEY", CLE)
+    file.extend([_bon('<think>hum</think>{"action": "ACHAT", "confiance": 66}', tokens=412), Rep(401, "Unauthorized access"),
+                 _bon('{"action": "RIEN"}')])
+    lr.appeler("dossier de la crypto ABC, élan fort", role="decision", max_tokens=500)
+    lr.appeler("autre dossier", role="decision", max_tokens=500)                 # NVIDIA refuse, Groq repond : rien au carnet
+    lignes = _carnet(lr.DOSSIER)
+    assert len(lignes) == 1
+    x = lignes[0]
+    assert x["role"] == "decision" and x["modele"] == "moonshotai/kimi-k3.1-pro" and x["tokens"] == 412
+    assert x["question"] == "dossier de la crypto ABC, élan fort"
+    assert x["reponse"] == '{"action": "ACHAT", "confiance": 66}'                # sans le bloc de reflexion
+    assert CLE not in open(os.path.join(lr.DOSSIER, "kimi_carnet.jsonl"), encoding="utf-8").read()
+
+
+def test_carnet_tourne_et_ne_gene_jamais_un_appel(routeur, monkeypatch):
+    vus, file = routeur
+    monkeypatch.setenv("NVIDIA_KEY", CLE)
+    monkeypatch.setattr(lr, "NVIDIA_CARNET_MO", 0)                               # plafond a zero : le fichier tourne a chaque fois
+    file.extend([_bon('{"n": 1}'), _bon('{"n": 2}'), _bon('{"n": 3}')])
+    for _ in range(3):
+        lr.appeler("q", role="decision")
+    assert [x["reponse"] for x in _carnet(lr.DOSSIER)] == ['{"n": 3}']
+    ancien = [json.loads(x) for x in open(os.path.join(lr.DOSSIER, "kimi_carnet.jsonl.1"), encoding="utf-8")]
+    assert [x["reponse"] for x in ancien] == ['{"n": 2}']                        # un seul ancien fichier garde
+    assert sorted(n for n in os.listdir(lr.DOSSIER) if n.startswith("kimi_carnet")) == ["kimi_carnet.jsonl", "kimi_carnet.jsonl.1"]
+    monkeypatch.setattr(lr, "NVIDIA_CARNET_MO", 20)
+    monkeypatch.setattr(lr, "NVIDIA_CARNET", False)                              # coupe : plus rien n'est ecrit
+    file.append(_bon('{"n": 4}'))
+    _t, modele = lr.appeler("q", role="decision")
+    assert modele == lr.NVIDIA_MODELE and [x["reponse"] for x in _carnet(lr.DOSSIER)] == ['{"n": 3}']
+    monkeypatch.setattr(lr, "NVIDIA_CARNET", True)
+    os.remove(os.path.join(lr.DOSSIER, "kimi_carnet.jsonl"))
+    os.mkdir(os.path.join(lr.DOSSIER, "kimi_carnet.jsonl"))                      # ecriture impossible : l'appel reussit quand meme
+    file.append(_bon('{"n": 5}'))
+    texte, modele = lr.appeler("q", role="decision")
+    assert modele == lr.NVIDIA_MODELE and texte == '{"n": 5}'
+
+
+def test_kimi_partout_le_chat_passe_aussi_par_nvidia(tmp_path, monkeypatch):
+    monkeypatch.setenv("NVIDIA_ROLES", "decision,chat")
+    try:
+        m = importlib.reload(lr)
+        assert m.ORDRE["chat"] == ["nvidia"] + ORDRE_AVANT["chat"] and m.ORDRE["decision"][0] == "nvidia"
+        assert m.ORDRE["critique"] == ORDRE_AVANT["critique"] and m.ORDRE["leger"] == ORDRE_AVANT["leger"]
+        monkeypatch.setattr(m, "DOSSIER", str(tmp_path))
+        monkeypatch.setattr(m, "FICHIER_QUOTA", str(tmp_path / "llm_quota.json"))
+        monkeypatch.setenv("NVIDIA_KEY", CLE)
+        vus = []
+
+        def post(url, headers=None, json=None, timeout=None):
+            vus.append((url, json))
+            return _bon("Bonjour, le bot a deux positions ouvertes.")
+        monkeypatch.setattr(m.requests, "post", post)
+        texte, modele = m.appeler("combien de positions ?", role="chat", json_mode=False, temperature=0.4, max_tokens=700)
+        assert modele == "moonshotai/kimi-k3.1-pro" and texte.startswith("Bonjour")
+        assert vus[0][0] == m.NVIDIA_URL and "response_format" not in vus[0][1] and vus[0][1]["max_tokens"] == 700 + 1500
+        assert _carnet(tmp_path)[0]["role"] == "chat"
+        _t, modele_c = m.appeler("critique", role="critique", eviter=m.fournisseur_de(modele))
+        assert all(u != m.NVIDIA_URL for u, _j in vus[1:])                       # l'avocat du diable : jamais NVIDIA
+    finally:
+        monkeypatch.delenv("NVIDIA_ROLES", raising=False)
+        monkeypatch.delenv("NVIDIA_KEY", raising=False)
+        importlib.reload(lr)
+    assert lr.ORDRE["chat"] == ORDRE_AVANT["chat"]
+
+
+def test_lecture_du_choix_des_roles():
+    assert IK.lire_roles("partout") == ("decision,chat", None)
+    assert IK.lire_roles(" Analyste ") == ("decision", None)
+    assert IK.lire_roles("aucun") == ("aucun", None)
+    assert IK.lire_roles("chat, decision ;critique") == ("decision,critique,chat", None)
+    for mauvais in ("", "tout", "decision,autre", "NVIDIA_KEY=x"):
+        v, refus = IK.lire_roles(mauvais)
+        assert v is None and "Choix possibles" in refus
+
+
+def test_installateur_roles_et_carnet(dossier_bot, faux_nvidia):
+    rc, sortie = _lancer(dossier_bot, "partout")
+    assert rc == 1 and "n'est pas pose" in sortie
+    assert _lancer(dossier_bot)[0] == 0
+    env_avant = (dossier_bot / ".env").read_text()
+
+    rc, sortie = _lancer(dossier_bot, "roles", "tout")
+    assert rc == 2 and "Rien n'a ete change." in sortie and (dossier_bot / ".env").read_text() == env_avant
+    rc, sortie = _lancer(dossier_bot, "roles")
+    assert rc == 2 and "Usage" in sortie
+
+    rc, sortie = _lancer(dossier_bot, "carnet")
+    assert rc == 0 and "vide pour l'instant" in sortie
+
+    rc, sortie = _lancer(dossier_bot, "partout")
+    assert rc == 0, sortie
+    assert sortie.strip().splitlines()[-1] == "KIMI_ROLES : decision,chat."
+    assert "l'analyste du cerveau, le chat Telegram" in sortie and "deux avis independants" in sortie
+    assert (dossier_bot / ".env").read_text() == env_avant + "NVIDIA_ROLES=decision,chat\n"
+    assert stat.S_IMODE(os.stat(dossier_bot / ".env").st_mode) == 0o600
+    rc, sortie = _lancer(dossier_bot, "etat")
+    assert "Kimi passe en premier pour : l'analyste du cerveau, le chat Telegram." in sortie
+
+    _Faux.reponses.append((200, {"choices": [{"message": {"content": '{"action": "RIEN", "confiance": 12, "calcul": 391}'}}],
+                                 "usage": {"total_tokens": 88}}))
+    rc, sortie = _lancer(dossier_bot, "cle", url=faux_nvidia, saisie=CLE + "\n")
+    assert rc == 0, sortie
+    rc, sortie = _lancer(dossier_bot, "carnet")
+    assert rc == 0 and "1 reponses gardees sur ce VPS" in sortie and '"calcul": 391' in sortie and CLE not in sortie
+    rc, sortie = _lancer(dossier_bot, "etat")
+    assert "Carnet de Kimi sur ce VPS : 1 reponses gardees" in sortie
+
+    rc, sortie = _lancer(dossier_bot, "roles", "decision,critique")
+    assert rc == 0 and "prend toujours un autre modele" in sortie
+    rc, sortie = _lancer(dossier_bot, "analyste")
+    assert rc == 0 and sortie.strip().splitlines()[-1] == "KIMI_ROLES : decision."
+    rc, sortie = _lancer(dossier_bot, "roles", "aucun")
+    assert rc == 0 and "plus consulte nulle part" in sortie
+    assert (dossier_bot / ".env").read_text().count("NVIDIA_ROLES=") == 1 and "NVIDIA_ROLES=aucun\n" in (dossier_bot / ".env").read_text()
+    rc, sortie = _lancer(dossier_bot, "annuler")                                 # annuler puis reposer avec un reglage de roles deja la
+    assert rc == 0
+    rc, sortie = _lancer(dossier_bot)
+    assert rc == 0 and sortie.strip().splitlines()[-1] == "KIMI_POSE : en place."
+    assert (dossier_bot / "kimi_carnet.jsonl").is_file()                         # le carnet reste apres une annulation

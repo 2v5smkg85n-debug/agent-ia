@@ -146,6 +146,8 @@ def cle_gemini():
 # l'avocat du diable garde un autre modele, le chat ses fournisseurs. Limite, panne ou cle refusee -> fournisseur suivant.
 #   NVIDIA_MODEL             modele demande (defaut moonshotai/kimi-k3.1-pro)
 #   NVIDIA_ROLES             roles ou il passe en premier (defaut decision ; « aucun » = coupe sans rien retirer)
+#   NVIDIA_CARNET            1 (defaut) : chaque question posee a Kimi et sa reponse sont recopiees sur le disque du bot
+#                            (kimi_carnet.jsonl) ; 0 = coupe. NVIDIA_CARNET_MO : taille maximale en Mo (defaut 20)
 #   NVIDIA_REASONING_EFFORT  reflexion demandee : low (defaut) | none | high | max ; « sans » = ne pas envoyer ce reglage
 #   NVIDIA_MARGE_REFLEXION   tokens ajoutes pour la reflexion (defaut 1500) ; NVIDIA_TIMEOUT en secondes (defaut 75)
 #   NVIDIA_RPM / NVIDIA_RPD  appels par minute / par jour que le routeur s'autorise (defaut 30 / 1000)
@@ -167,8 +169,28 @@ for _r in NVIDIA_ROLES:
     ORDRE[_r] = ["nvidia"] + [x for x in ORDRE[_r] if x != "nvidia"]
 
 
+NVIDIA_CARNET = (_lire_env("NVIDIA_CARNET", "1") or "1").strip() != "0"
+NVIDIA_CARNET_MO = _entier_env("NVIDIA_CARNET_MO", 20)
+
+
 def cle_nvidia():
     return _cle("NVIDIA_KEY", "NVIDIA_API_KEY")
+
+
+def _carnet_kimi(role, prompt, reponse, tokens):
+    """Recopie sur le disque du bot la question posee a Kimi et sa reponse : ce que Kimi a dit reste sur le VPS meme si
+    l'acces de NVIDIA s'arrete. Le fichier tourne quand il depasse NVIDIA_CARNET_MO (un seul ancien garde). Ne leve jamais."""
+    if not NVIDIA_CARNET:
+        return
+    try:
+        chemin = os.path.join(DOSSIER, "kimi_carnet.jsonl")
+        if os.path.isfile(chemin) and os.path.getsize(chemin) > NVIDIA_CARNET_MO * 1000000:
+            os.replace(chemin, chemin + ".1")
+        with open(chemin, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": int(time.time()), "modele": NVIDIA_MODELE, "role": role, "question": prompt,
+                                "reponse": reponse, "tokens": tokens}, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 def _sans_reflexion_ecrite(texte):
@@ -176,7 +198,7 @@ def _sans_reflexion_ecrite(texte):
     return re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL).strip()
 
 
-def _nvidia(prompt, json_mode, temperature, max_tokens):
+def _nvidia(prompt, json_mode, temperature, max_tokens, role=None):
     cle = cle_nvidia()
     if not cle:
         raise RuntimeError("pas de cle NVIDIA_KEY")
@@ -199,6 +221,7 @@ def _nvidia(prompt, json_mode, temperature, max_tokens):
         texte = _sans_reflexion_ecrite(texte)
         if not texte:
             raise RuntimeError("reponse vide (reflexion trop longue ?)")
+        _carnet_kimi(role, prompt, texte, tokens)
         return (texte, tokens), NVIDIA_MODELE
     raise derniere
 
@@ -513,7 +536,7 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
             elif f == "gemini":
                 (texte, tokens), modele = _gemini(prompt, json_mode, temperature, max_tokens)
             elif f == "nvidia":
-                (texte, tokens), modele = _nvidia(prompt, json_mode, temperature, max_tokens)
+                (texte, tokens), modele = _nvidia(prompt, json_mode, temperature, max_tokens, role)
             elif f in LIBRES:
                 (texte, tokens), modele = _libre(f, prompt, json_mode, temperature, max_tokens)
             else:
@@ -589,7 +612,7 @@ def _test():
         t0 = time.time()
         try:
             if f == "nvidia":
-                (t, n), m = _nvidia(prompt, True, 0, 60)
+                (t, n), m = _nvidia(prompt, True, 0, 60, "essai")
             elif f == "groq":
                 (t, n), m = _groq(prompt, True, 0, 60)
             elif f == "openrouter":

@@ -59,3 +59,5 @@ crypto_perso/donnees/
 # agent n° 1071 (17/12/2026) : ses cles ne quittent jamais la machine
 agents_mille_etat/argent_monde/cles.json
 agents_mille_etat/argent_monde/cles.json.tmp
+kimi_carnet.jsonl
+kimi_carnet.jsonl.1

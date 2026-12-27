@@ -21,12 +21,22 @@
   (un appel reel), `etat`, `annuler` (fichier rendu a l'octet pres).
 - `.env.example` : reglages `NVIDIA_*`.
 
+## Ajout du meme jour : « cloner le maximum de ce que Kimi propose sur mon VPS »
+- Constat : aucun modele de la famille Kimi ne tient sur le VPS. La plus petite version complete de K3.1 Pro demande
+  pres de 600 Go de memoire ; le plus petit modele de la famille (Kimi Linear 48B) demande 32 Go de memoire graphique.
+- Ce qui peut rester sur le VPS est ce que Kimi produit. `llm_router.py` recopie chaque question posee a Kimi et sa
+  reponse dans `kimi_carnet.jsonl` (role, date, tokens ; 20 Mo au plus, un ancien fichier garde ; `NVIDIA_CARNET=0`
+  pour couper). Une ecriture impossible ne gene jamais un appel. Le bot ne relit pas ce carnet : c'est une archive.
+- `installer_kimi.py partout` : Kimi passe aussi en premier pour le chat Telegram (`NVIDIA_ROLES=decision,chat`).
+  `analyste` : retour au reglage de depart. `roles <liste>` : choix libre, `aucun` pour couper. `carnet` : ce qui est garde.
+  L'avocat du diable reste hors de NVIDIA par defaut ; meme ajoute a la liste, il evite le fournisseur de l'analyste.
+
 ## Ce qui ne change pas
 - La porte, la garde de baisse, la preselection, les plafonds et tous les filtres. Aucune securite retiree.
 - Kimi n'est consulte que si le cerveau arrive jusqu'a l'analyse.
 
 ## Tests
-- `tests/test_kimi_nvidia.py` (20 tests, reseau simule et faux serveur local).
+- `tests/test_kimi_nvidia.py` (25 tests, reseau simule et faux serveur local).
 - Essai sur un vrai terminal : saisie masquee, cle jamais affichee, appel reel a NVIDIA avec une fausse cle -> 403 lu
   comme « cle refusee », repli annonce.
 - Non teste ici : une reponse reelle de Kimi (pas de cle dans le bac d'essai), la relance des services du VPS.

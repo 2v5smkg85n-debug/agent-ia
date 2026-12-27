@@ -24,9 +24,17 @@ Usage :
   python3 installer_kimi.py cle        demande la cle NVIDIA (saisie masquee), la range dans .env, puis lance l'essai
   python3 installer_kimi.py essai      un appel reel a Kimi K3.1 Pro, pour voir s'il repond
   python3 installer_kimi.py etat       ce qui est pose, si la cle est la, les appels du jour, les derniers analystes
+  python3 installer_kimi.py partout    Kimi passe aussi en premier pour le chat Telegram (analyste + chat)
+  python3 installer_kimi.py analyste   retour au reglage de depart : l'analyste seulement
+  python3 installer_kimi.py roles X    X = aucun (coupe sans rien retirer) ou une liste parmi decision,critique,leger,chat
+  python3 installer_kimi.py carnet     ce que Kimi a repondu, garde sur le disque du bot (kimi_carnet.jsonl)
   python3 installer_kimi.py annuler    retire les blocs (la ligne NVIDIA_KEY reste dans .env, sans effet)
 Options : SANS_REDEMARRAGE=1, CIBLE=<dossier du bot>, ATTENTE_S=<secondes apres relance>.
-Coupure sans rien retirer : NVIDIA_ROLES=aucun dans .env, puis relancer les services.
+
+LE CARNET (demande du 27/12/2026 : « cloner le maximum de ce que Kimi propose sur mon VPS »)
+  Le modele ne peut pas etre copie (la plus petite version complete demande pres de 600 Go de memoire). Ce qui peut
+  rester sur le VPS, c'est ce qu'il produit : chaque question posee a Kimi et sa reponse sont recopiees dans
+  kimi_carnet.jsonl (20 Mo au plus, un ancien fichier garde). Rien n'y est relu par le bot : c'est une archive.
 """
 import hashlib
 import json
@@ -58,6 +66,8 @@ K1_NOUVEAU = K1_ANCIEN + r'''
 # l'avocat du diable garde un autre modele, le chat ses fournisseurs. Limite, panne ou cle refusee -> fournisseur suivant.
 #   NVIDIA_MODEL             modele demande (defaut moonshotai/kimi-k3.1-pro)
 #   NVIDIA_ROLES             roles ou il passe en premier (defaut decision ; « aucun » = coupe sans rien retirer)
+#   NVIDIA_CARNET            1 (defaut) : chaque question posee a Kimi et sa reponse sont recopiees sur le disque du bot
+#                            (kimi_carnet.jsonl) ; 0 = coupe. NVIDIA_CARNET_MO : taille maximale en Mo (defaut 20)
 #   NVIDIA_REASONING_EFFORT  reflexion demandee : low (defaut) | none | high | max ; « sans » = ne pas envoyer ce reglage
 #   NVIDIA_MARGE_REFLEXION   tokens ajoutes pour la reflexion (defaut 1500) ; NVIDIA_TIMEOUT en secondes (defaut 75)
 #   NVIDIA_RPM / NVIDIA_RPD  appels par minute / par jour que le routeur s'autorise (defaut 30 / 1000)
@@ -79,8 +89,28 @@ for _r in NVIDIA_ROLES:
     ORDRE[_r] = ["nvidia"] + [x for x in ORDRE[_r] if x != "nvidia"]
 
 
+NVIDIA_CARNET = (_lire_env("NVIDIA_CARNET", "1") or "1").strip() != "0"
+NVIDIA_CARNET_MO = _entier_env("NVIDIA_CARNET_MO", 20)
+
+
 def cle_nvidia():
     return _cle("NVIDIA_KEY", "NVIDIA_API_KEY")
+
+
+def _carnet_kimi(role, prompt, reponse, tokens):
+    """Recopie sur le disque du bot la question posee a Kimi et sa reponse : ce que Kimi a dit reste sur le VPS meme si
+    l'acces de NVIDIA s'arrete. Le fichier tourne quand il depasse NVIDIA_CARNET_MO (un seul ancien garde). Ne leve jamais."""
+    if not NVIDIA_CARNET:
+        return
+    try:
+        chemin = os.path.join(DOSSIER, "kimi_carnet.jsonl")
+        if os.path.isfile(chemin) and os.path.getsize(chemin) > NVIDIA_CARNET_MO * 1000000:
+            os.replace(chemin, chemin + ".1")
+        with open(chemin, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": int(time.time()), "modele": NVIDIA_MODELE, "role": role, "question": prompt,
+                                "reponse": reponse, "tokens": tokens}, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 def _sans_reflexion_ecrite(texte):
@@ -88,7 +118,7 @@ def _sans_reflexion_ecrite(texte):
     return re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL).strip()
 
 
-def _nvidia(prompt, json_mode, temperature, max_tokens):
+def _nvidia(prompt, json_mode, temperature, max_tokens, role=None):
     cle = cle_nvidia()
     if not cle:
         raise RuntimeError("pas de cle NVIDIA_KEY")
@@ -111,6 +141,7 @@ def _nvidia(prompt, json_mode, temperature, max_tokens):
         texte = _sans_reflexion_ecrite(texte)
         if not texte:
             raise RuntimeError("reponse vide (reflexion trop longue ?)")
+        _carnet_kimi(role, prompt, texte, tokens)
         return (texte, tokens), NVIDIA_MODELE
     raise derniere
 '''
@@ -129,7 +160,7 @@ K4_ANCIEN = r'''            elif f in LIBRES:
                 (texte, tokens), modele = _libre(f, prompt, json_mode, temperature, max_tokens)
 '''
 K4_NOUVEAU = r'''            elif f == "nvidia":
-                (texte, tokens), modele = _nvidia(prompt, json_mode, temperature, max_tokens)
+                (texte, tokens), modele = _nvidia(prompt, json_mode, temperature, max_tokens, role)
 ''' + K4_ANCIEN
 
 K5_ANCIEN = r'''                pause = 180 if base in LIBRES else 1800
@@ -154,7 +185,7 @@ K7_NOUVEAU = r'''    for f in ["nvidia", "groq", "openrouter", "gemini"] + list(
         t0 = time.time()
         try:
             if f == "nvidia":
-                (t, n), m = _nvidia(prompt, True, 0, 60)
+                (t, n), m = _nvidia(prompt, True, 0, 60, "essai")
             elif f == "groq":
                 (t, n), m = _groq(prompt, True, 0, 60)
 '''
@@ -379,7 +410,7 @@ CODE_ESSAI = (
     "import llm_router as r\n"
     "t0 = time.time()\n"
     "try:\n"
-    "    (t, n), m = r._nvidia(%r, True, 0.2, 200)\n"
+    "    (t, n), m = r._nvidia(%r, True, 0.2, 200, 'essai')\n"
     "    j = r.extraire_json(t)\n"
     "    print('ESSAI_OK|%%s|%%d|%%d|%%s' %% (m, int((time.time() - t0) * 1000), n, json.dumps(j, ensure_ascii=False)[:200] if j else 'TEXTE ' + ' '.join(t.split())[:160]))\n"
     "except Exception as e:\n"
@@ -484,9 +515,11 @@ def etat():
           + {"pose": "pose", "absent": "pas pose", "partiel": "pose en partie (anormal)"}[pose] + ".")
     print("Cle NVIDIA dans .env : " + ("presente (non affichee)." if cle_presente() else "absente -> le fournisseur est saute, rien ne change."))
     env = _lire_env()
-    roles = valeur_env(env, "NVIDIA_ROLES")
-    if roles is not None:
-        print("Reglage NVIDIA_ROLES dans .env : " + roles + ".")
+    roles = valeur_env(env, "NVIDIA_ROLES") or "decision"
+    print("Kimi passe en premier pour : " + ("personne (coupe)" if roles == "aucun" else
+          ", ".join(NOMS_ROLES.get(r.strip(), r.strip()) for r in roles.split(",") if r.strip())) + ".")
+    n_carnet = len(_lignes_carnet())
+    print("Carnet de Kimi sur ce VPS : %d reponses gardees%s." % (n_carnet, " (voir : python3 installer_kimi.py carnet)" if n_carnet else ""))
     jour, f = _quota_nvidia()
     if f:
         lat = f.get("latence_ms") or []
@@ -506,6 +539,113 @@ def etat():
         print("Modeles consultes sur les dernieres decisions du cerveau : "
               + ", ".join("%s x%d" % (m, k) for m, k in sorted(vus.items(), key=lambda kv: -kv[1])) + ".")
     print("Rappel : Kimi n'est consulte que si le cerveau arrive jusqu'a l'analyse ; la garde de baisse et la porte passent avant.")
+    return 0
+
+
+# ------------------------------------------------------------------ ou Kimi travaille
+ROLES_CONNUS = ("decision", "critique", "leger", "chat")
+NOMS_ROLES = {"decision": "l'analyste du cerveau", "critique": "l'avocat du diable", "leger": "les petites taches", "chat": "le chat Telegram"}
+RACCOURCIS = {"analyste": "decision", "partout": "decision,chat", "aucun": "aucun"}
+
+
+def lire_roles(saisie):
+    """(valeur de NVIDIA_ROLES, None) ou (None, motif). Accepte analyste | partout | aucun | une liste de roles."""
+    v = RACCOURCIS.get((saisie or "").strip().lower(), (saisie or "").strip().lower())
+    if v == "aucun":
+        return v, None
+    roles = [r.strip() for r in v.replace(";", ",").split(",") if r.strip()]
+    inconnus = [r for r in roles if r not in ROLES_CONNUS]
+    if not roles or inconnus:
+        return None, "choix non reconnu (%s). Choix possibles : analyste, partout, aucun, ou une liste parmi %s" % (
+            ", ".join(inconnus) or "vide", ", ".join(ROLES_CONNUS))
+    return ",".join([r for r in ROLES_CONNUS if r in roles]), None
+
+
+def regler_roles(saisie):
+    if _pose() != "pose":
+        print("ARRET : le branchement n'est pas pose. A lancer d'abord : python3 installer_kimi.py")
+        return 1
+    v, refus = lire_roles(saisie)
+    if refus:
+        print("ARRET : " + refus + ". Rien n'a ete change.")
+        return 2
+    avant = _lire_env()
+    bot, arretes = _arreter()
+    if bot == "refus":
+        print("ARRET : sudo demande un mot de passe, le bot n'a pas pu etre arrete. Rien n'a ete change.")
+        return 1
+    _ecrire_env(poser_env(avant, "NVIDIA_ROLES", v))
+    attendu = [] if v == "aucun" else v.split(",")
+    rc, sortie = _python("import llm_router as r; assert sorted(r.NVIDIA_ROLES) == sorted(%r); "
+                         "assert all(('nvidia' in r.ORDRE[x]) == (x in r.NVIDIA_ROLES) for x in r.ORDRE); print('ROLES_OK')" % (attendu,))
+    if rc != 0 or "ROLES_OK" not in sortie:
+        _ecrire_env(avant)
+        en_panne = _demarrer(arretes)
+        print("RETOUR ARRIERE : le reglage n'a pas ete pris par le routeur (" + _derniere_ligne(sortie) + "). .env a ete remis"
+              + ("." if not en_panne else ". ATTENTION : ne tourne pas : " + ", ".join(en_panne) + "."))
+        return 1
+    en_panne = _demarrer(arretes)
+    if en_panne:
+        print("ATTENTION : pas redemarre : " + ", ".join(en_panne) + ". A lancer : sudo systemctl restart " + " ".join(en_panne))
+        return 1
+    if bot == "arrete":
+        print("Services relances et actifs : " + ", ".join(arretes) + ".")
+    elif bot == "saute" and _actif(BOT):
+        print("Redemarrage saute (SANS_REDEMARRAGE=1) : a lancer pour que le reglage joue : sudo systemctl restart " + " ".join(SERVICES))
+    if not attendu:
+        print("Kimi n'est plus consulte nulle part. Le code et la cle restent en place.")
+    else:
+        print("Kimi passe maintenant en premier pour : " + ", ".join(NOMS_ROLES[r] for r in attendu) + ".")
+        if "decision" in attendu and "critique" in attendu:
+            print("Remarque : quand Kimi a fait l'analyse, l'avocat du diable prend toujours un autre modele (regle du cerveau).")
+        elif "critique" not in attendu:
+            print("L'avocat du diable garde un autre modele : deux avis independants.")
+    if not cle_presente():
+        print("Cle NVIDIA : absente. Tant qu'elle manque, rien ne change. A lancer : python3 installer_kimi.py cle")
+    print("KIMI_ROLES : " + v + ".")
+    return 0
+
+
+# ------------------------------------------------------------------ le carnet de Kimi
+def _lignes_carnet():
+    lignes = []
+    for nom in ("kimi_carnet.jsonl.1", "kimi_carnet.jsonl"):
+        try:
+            with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
+                for brut in f:
+                    try:
+                        x = json.loads(brut)
+                    except Exception:
+                        continue
+                    if isinstance(x, dict):
+                        lignes.append(x)
+        except Exception:
+            continue
+    return lignes
+
+
+def _court(texte, n):
+    t = " ".join(str(texte or "").split())
+    return t if len(t) <= n else t[:n - 3] + "..."
+
+
+def carnet(n=3):
+    lignes = _lignes_carnet()
+    if not lignes:
+        print("Carnet de Kimi : vide pour l'instant. Il se remplit a chaque reponse de Kimi (fichier kimi_carnet.jsonl).")
+        return 0
+    taille = sum(os.path.getsize(os.path.join(RACINE, x)) for x in ("kimi_carnet.jsonl", "kimi_carnet.jsonl.1")
+                 if os.path.isfile(os.path.join(RACINE, x)))
+    par_role = {}
+    for x in lignes:
+        par_role[str(x.get("role") or "?")] = par_role.get(str(x.get("role") or "?"), 0) + 1
+    fmt = lambda ts: time.strftime("%d/%m %H:%M", time.gmtime(int(ts or 0)))   # noqa: E731
+    print("Carnet de Kimi : %d reponses gardees sur ce VPS (%.1f Mo), du %s au %s (UTC)." % (
+        len(lignes), taille / 1000000.0, fmt(lignes[0].get("ts")), fmt(lignes[-1].get("ts"))))
+    print("Par travail : " + ", ".join("%s x%d" % (NOMS_ROLES.get(r, r), k) for r, k in sorted(par_role.items(), key=lambda kv: -kv[1])) + ".")
+    for x in lignes[-n:]:
+        print("- %s | %s | question : %s" % (fmt(x.get("ts")), NOMS_ROLES.get(str(x.get("role")), str(x.get("role"))), _court(x.get("question"), 90)))
+        print("  reponse : " + _court(x.get("reponse"), 260))
     return 0
 
 
@@ -584,7 +724,7 @@ def installer():
     _ecrire(ROUTEUR_PY, nouveau)
     print("Code pose : llm_router.py.")
     rc, sortie = _python("import llm_router as r; assert 'nvidia' in r.LIMITES and callable(r._nvidia); "
-                         "assert 'nvidia' not in r.ORDRE['critique'] and 'nvidia' not in r.ORDRE['chat']; "
+                         "assert all(('nvidia' in r.ORDRE[x]) == (x in r.NVIDIA_ROLES) for x in r.ORDRE); "
                          "assert r.fournisseur_de(r.NVIDIA_MODELE) == 'nvidia'; print('IMPORT_OK')")
     if rc != 0 or "IMPORT_OK" not in sortie:
         return retour_arriere("le code pose ne se charge pas dans le dossier du bot (" + _derniere_ligne(sortie) + ")")
@@ -602,6 +742,7 @@ def installer():
     else:
         print("Cle NVIDIA : absente. Tant qu'elle manque, rien ne change pour le cerveau. A lancer : python3 installer_kimi.py cle")
     print("Rappel : seul le modele de l'analyste change ; la porte, la garde de baisse et tous les filtres restent en place.")
+    print("Kimi aussi dans le chat Telegram : python3 installer_kimi.py partout | Ses reponses gardees ici : python3 installer_kimi.py carnet")
     print("Voir : python3 installer_kimi.py etat | Retirer : python3 installer_kimi.py annuler")
     print("KIMI_POSE : en place.")
     return 0
@@ -617,7 +758,13 @@ if __name__ == "__main__":
         sys.exit(saisir_cle())
     if mode == "essai":
         sys.exit(essai())
+    if mode == "carnet":
+        sys.exit(carnet())
+    if mode == "roles" and len(sys.argv) > 2:
+        sys.exit(regler_roles(sys.argv[2]))
+    if mode in ("analyste", "partout"):
+        sys.exit(regler_roles(mode))
     if mode:
-        print("Usage : python3 installer_kimi.py [cle|essai|etat|annuler]")
+        print("Usage : python3 installer_kimi.py [cle|essai|etat|carnet|partout|analyste|roles <liste>|annuler]")
         sys.exit(2)
     sys.exit(installer())
