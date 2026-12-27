@@ -551,6 +551,8 @@ def appeler(prompt, role="decision", json_mode=True, temperature=0.2, max_tokens
             # 429/402 = quota epuise : Gemini -> pause 30 min ; fournisseur libre -> pause 3 min ; 5xx/absent -> 10 min
             if "429" in msg or "402" in msg:
                 pause = 180 if base in LIBRES else (300 if base == "nvidia" else 1800)
+            elif base == "nvidia" and not any(k in msg for k in ("reponse vide", "HTTP 400", "HTTP 422")):
+                pause = _entier_env("NVIDIA_PAUSE_PANNE", 1800)   # 27/12/2026 : delai depasse, file pleine, cle refusee -> 30 min sans NVIDIA
             elif base in LIBRES and any(k in msg for k in ("HTTP 5", "HTTP 404", "HTTP 401", "HTTP 403", "resolve", "Connection")):
                 pause = 600
             elif base == "gemini" and "User location is not supported" in msg:

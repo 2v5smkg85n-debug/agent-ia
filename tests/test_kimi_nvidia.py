@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -135,7 +136,7 @@ def test_cle_refusee_le_cerveau_garde_son_modele_d_avant(routeur, monkeypatch):
     assert modele == lr.GROQ_MODELE
     assert [v["url"] for v in vus] == [lr.NVIDIA_URL, lr.GROQ_URL]              # pas de nouvel essai sur un 401
     f = json.load(open(lr.FICHIER_QUOTA))["fournisseurs"]["nvidia"]
-    assert f["echecs"] == 1 and not f.get("pause_jusqua")
+    assert f["echecs"] == 1 and f["pause_jusqua"] > lr.time.time() + 1700       # cle refusee : inutile d'insister 30 min
     journal = open(os.path.join(lr.DOSSIER, "llm_router.log")).read()
     assert "nvidia echec" in journal and CLE not in journal                     # la cle n'est jamais journalisee
 
@@ -164,6 +165,7 @@ def test_reponse_vide_ou_reflexion_seule(routeur, monkeypatch):
     file.extend([_bon("<think>je reflechis {sans fin}</think>"), _bon('{"action": "RIEN"}')])
     _t, modele = lr.appeler("question", role="decision", max_tokens=500)
     assert modele == lr.GROQ_MODELE                                             # rien d'ecrit -> fournisseur suivant
+    assert not json.load(open(lr.FICHIER_QUOTA))["fournisseurs"]["nvidia"].get("pause_jusqua")   # une reponse vide ne met pas Kimi de cote
     file.append(_bon('<think>le prix {monte}</think>\n{"action": "ACHAT", "confiance": 64}'))
     texte, modele = lr.appeler("question", role="decision", max_tokens=500)
     assert modele == lr.NVIDIA_MODELE and lr.extraire_json(texte) == {"action": "ACHAT", "confiance": 64}
@@ -180,6 +182,47 @@ def test_panne_reseau_ne_leve_jamais(routeur, monkeypatch):
     monkeypatch.setattr(lr.requests, "post", post)
     _t, modele = lr.appeler("question", role="decision", max_tokens=500)
     assert modele == lr.GROQ_MODELE
+
+
+def test_delai_depasse_nvidia_est_laisse_de_cote_trente_minutes(routeur, monkeypatch):
+    """27/12, 2 h : cle acceptee mais aucune reponse en 75 s. Le cerveau ne doit pas attendre 75 s a chaque analyse."""
+    vus, _file = routeur
+    monkeypatch.setenv("NVIDIA_KEY", CLE)
+    maintenant = [1_000_000.0]
+    monkeypatch.setattr(lr.time, "time", lambda: maintenant[0])
+
+    def post(url, headers=None, json=None, timeout=None):
+        vus.append(url)
+        if url == lr.NVIDIA_URL:
+            raise lr.requests.exceptions.ReadTimeout("HTTPSConnectionPool(host='integrate.api.nvidia.com', port=443): Read timed out. (read timeout=75)")
+        return _bon('{"action": "RIEN"}')
+    monkeypatch.setattr(lr.requests, "post", post)
+    for _ in range(4):                                                          # quatre analyses de suite
+        assert lr.appeler("question", role="decision", max_tokens=500)[1] == lr.GROQ_MODELE
+    assert vus.count(lr.NVIDIA_URL) == 1                                        # un seul appel perdu, pas quatre
+    f = json.load(open(lr.FICHIER_QUOTA))["fournisseurs"]["nvidia"]
+    assert f["pause_jusqua"] == 1_000_000.0 + 1800
+    maintenant[0] += 1799
+    lr.appeler("question", role="decision", max_tokens=500)
+    assert vus.count(lr.NVIDIA_URL) == 1
+    maintenant[0] += 2                                                          # la demi-heure est passee : un nouvel essai
+    lr.appeler("question", role="decision", max_tokens=500)
+    assert vus.count(lr.NVIDIA_URL) == 2
+    monkeypatch.setenv("NVIDIA_PAUSE_PANNE", "120")                             # duree reglable
+    maintenant[0] += 1801
+    lr.appeler("question", role="decision", max_tokens=500)
+    assert json.load(open(lr.FICHIER_QUOTA))["fournisseurs"]["nvidia"]["pause_jusqua"] == maintenant[0] + 120
+
+
+def test_file_pleine_504_meme_pause_et_les_autres_fournisseurs_inchanges(routeur, monkeypatch):
+    vus, file = routeur
+    monkeypatch.setenv("NVIDIA_KEY", CLE)
+    file.extend([Rep(504, "Gateway Timeout"), Rep(500, "panne"), _bon('{"action": "RIEN"}')])
+    _t, modele = lr.appeler("question", role="decision", max_tokens=500)
+    q = json.load(open(lr.FICHIER_QUOTA))["fournisseurs"]
+    assert q["nvidia"]["pause_jusqua"] > lr.time.time() + 1700
+    assert not q["groq"].get("pause_jusqua")                                    # Groq en panne : aucune pause, comme avant
+    assert modele is not None
 
 
 def test_le_cerveau_recoit_kimi_comme_analyste(routeur, monkeypatch):
@@ -241,6 +284,20 @@ def test_blocs_pose_deja_annulation():
     compile(avant, "llm_router.py", "exec")
 
 
+def test_mise_a_niveau_depuis_la_version_publiee_a_1h50():
+    """Le VPS a deja les sept blocs du 27/12 a 1 h 50 : seul l'ajout de la pause doit etre pose, et l'annulation retire tout."""
+    actuel = open(os.path.join(RACINE, "llm_router.py"), encoding="utf-8").read()
+    v1, e = IK._retirer_blocs(actuel, IK.BLOCS_V2)
+    assert e == "retire" and "NVIDIA_PAUSE_PANNE" not in v1 and "NVIDIA_URL" in v1
+    assert IK._poser_blocs(_avant(), IK.BLOCS_V1) == (v1, "pose")               # v1 = ce qui tourne sur le VPS
+    assert IK.poser(v1) == (actuel, "pose")
+    assert IK.retirer(v1) == (_avant(), "retire")
+    compile(v1, "llm_router.py", "exec")
+    double = v1.replace(IK.K8_ANCIEN, IK.K8_ANCIEN + IK.K8_ANCIEN)
+    texte, e = IK.poser(double)
+    assert texte == double and "numero 1" in e                                   # ancre en double : rien n'est touche
+
+
 def test_version_inconnue_ou_a_moitie_posee_rien_n_est_change():
     avant = _avant()
     autre = avant.replace(IK.K5_ANCIEN, "                pause = 99\n")
@@ -288,7 +345,12 @@ def test_lecture_des_echecs():
     assert "installer_kimi.py cle" in IK.lecture_echec("pas de cle NVIDIA_KEY")
     assert "refuse la cle" in IK.lecture_echec("HTTP 401: Unauthorized access")
     assert "limite" in IK.lecture_echec("HTTP 429: Too Many Requests")
-    assert "delai" in IK.lecture_echec("HTTPSConnectionPool: Read timed out. (read timeout=75)")
+    lu = IK.lecture_echec("HTTPSConnectionPool(host='integrate.api.nvidia.com', port=443): Read timed out. (read timeout=75)")
+    assert "delai" in lu and "file d'attente" in lu and "essai long" in lu
+    assert "file d'attente" in IK.lecture_echec("HTTP 504: Gateway Timeout")
+    assert "credit" in IK.lecture_echec("HTTP 402: Insufficient credits", "openrouter")
+    assert "OpenRouter refuse" in IK.lecture_echec("HTTP 401: No auth credentials found", "openrouter")
+    assert "OpenRouter" in IK.lecture_echec("Read timed out.", "openrouter")
     assert "paiement" in IK.lecture_echec("HTTP 402: payment required")
     assert IK.lecture_echec("autre chose") == "echec non reconnu"
 
@@ -323,9 +385,10 @@ def faux_nvidia():
     serveur.server_close()
 
 
-def _lancer(dossier, *args, url=None, saisie=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("NVIDIA_")}
+def _lancer(dossier, *args, url=None, saisie=None, plus=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NVIDIA_") and not k.startswith("KIMI_")}
     env.update({"CIBLE": str(dossier), "SANS_REDEMARRAGE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+    env.update(plus or {})
     if url:
         env["NVIDIA_URL"] = url
     r = subprocess.run([sys.executable, "-B", os.path.join(str(dossier), "installer_kimi.py")] + list(args),
@@ -549,3 +612,116 @@ def test_installateur_roles_et_carnet(dossier_bot, faux_nvidia):
     rc, sortie = _lancer(dossier_bot)
     assert rc == 0 and sortie.strip().splitlines()[-1] == "KIMI_POSE : en place."
     assert (dossier_bot / "kimi_carnet.jsonl").is_file()                         # le carnet reste apres une annulation
+
+
+# ------------------------------------------------------------------ 27/12, 2 h : mise a niveau, essai long, autre source
+REP_OK = (200, {"choices": [{"message": {"content": '{"action": "RIEN", "confiance": 12, "calcul": 391}'}}], "usage": {"total_tokens": 88}})
+
+
+def test_installateur_mise_a_niveau_sur_un_vps_deja_pose(dossier_bot, faux_nvidia):
+    actuel = open(os.path.join(RACINE, "llm_router.py"), encoding="utf-8").read()
+    v1 = IK._retirer_blocs(actuel, IK.BLOCS_V2)[0]
+    (dossier_bot / "llm_router.py").write_text(v1, encoding="utf-8")            # l'etat du VPS apres la pose de 1 h 50
+    (dossier_bot / ".env").write_text("GROQ_KEY=valeur-d-essai\nNVIDIA_KEY=" + CLE + "\n")
+    rc, sortie = _lancer(dossier_bot, "etat")
+    assert rc == 0 and "llm_router.py : pose." in sortie and "Mise a niveau a faire" in sortie
+    rc, sortie = _lancer(dossier_bot)
+    assert rc == 0, sortie
+    assert "Mise a niveau posee" in sortie and sortie.strip().splitlines()[-1] == "KIMI_POSE : en place."
+    assert (dossier_bot / "llm_router.py").read_text(encoding="utf-8") == actuel
+    assert (dossier_bot / ".env").read_text() == "GROQ_KEY=valeur-d-essai\nNVIDIA_KEY=" + CLE + "\n"   # .env intact
+    rc, sortie = _lancer(dossier_bot, "etat")
+    assert "Mise a niveau a faire" not in sortie and "l'acces gratuit de NVIDIA" in sortie
+    rc, sortie = _lancer(dossier_bot)
+    assert rc == 0 and sortie.strip().splitlines()[-1] == "KIMI_POSE : deja en place."
+    rc, sortie = _lancer(dossier_bot, "annuler")
+    assert rc == 0 and (dossier_bot / "llm_router.py").read_text(encoding="utf-8") == _avant()
+
+
+def test_essai_long_et_levee_de_la_mise_de_cote(dossier_bot, faux_nvidia):
+    assert _lancer(dossier_bot)[0] == 0
+    (dossier_bot / ".env").write_text("GROQ_KEY=valeur-d-essai\nNVIDIA_KEY=" + CLE + "\n")
+    quota = dossier_bot / "llm_quota.json"
+    jour = time.strftime("%Y-%m-%d", time.gmtime())
+    quota.write_text(json.dumps({"jour": jour, "fournisseurs": {
+        "nvidia": {"jour": 3, "minute": [], "erreurs": 2, "pause_jusqua": time.time() + 1500},
+        "groq": {"jour": 40, "minute": [], "erreurs": 1, "pause_jusqua": time.time() + 900}}}))
+    rc, sortie = _lancer(dossier_bot, "etat")
+    assert "laisse de cote encore" in sortie
+
+    _Faux.reponses.append((504, "Gateway Timeout"))                              # echec : la mise de cote reste
+    rc, sortie = _lancer(dossier_bot, "essai", "long", url=faux_nvidia)
+    assert rc == 1 and "Essai long" in sortie and "file d'attente" in sortie
+    assert json.loads(quota.read_text())["fournisseurs"]["nvidia"]["pause_jusqua"] > time.time()
+
+    _Faux.reponses.append(REP_OK)                                               # reussite : Kimi revient tout de suite
+    rc, sortie = _lancer(dossier_bot, "essai", "long", url=faux_nvidia)
+    assert rc == 0 and "sa mise de cote est levee" in sortie and sortie.strip().splitlines()[-1] == "KIMI_ESSAI : il repond."
+    q = json.loads(quota.read_text())["fournisseurs"]
+    assert q["nvidia"]["pause_jusqua"] == 0 and q["nvidia"]["erreurs"] == 0 and q["nvidia"]["jour"] == 3
+    assert q["groq"]["pause_jusqua"] > time.time() and q["groq"]["erreurs"] == 1   # les autres ne sont pas touches
+    _Faux.reponses.append(REP_OK)
+    rc, sortie = _lancer(dossier_bot, "essai", url=faux_nvidia)
+    assert rc == 0 and "mise de cote" not in sortie                               # plus rien a lever
+
+
+def test_env_pour_source_les_cles_ne_se_croisent_jamais():
+    env = "GROQ_KEY=g\nOPENROUTER_KEY=sk-or-essai\nNVIDIA_KEY=" + CLE + "\nNVIDIA_ROLES=decision,chat\n"
+    payant, refus = IK.env_pour_source(env, "openrouter")
+    assert refus is None
+    assert IK.valeur_env(payant, "NVIDIA_KEY") == "sk-or-essai" and IK.valeur_env(payant, "NVIDIA_KEY_GRATUITE") == CLE
+    assert IK.valeur_env(payant, "NVIDIA_URL") == IK.URL_OPENROUTER and IK.valeur_env(payant, "NVIDIA_MODEL") == "moonshotai/kimi-k3.1-pro"
+    assert IK.valeur_env(payant, "NVIDIA_RPD") == "100" and IK.valeur_env(payant, "NVIDIA_ROLES") == "decision,chat"
+    assert IK.source_actuelle(payant) == "openrouter" and IK.source_actuelle(env) == "nvidia"
+    assert IK.env_pour_source(payant, "openrouter") == (payant, None)             # deux fois de suite : rien ne bouge
+    retour, refus = IK.env_pour_source(payant, "nvidia")
+    assert refus is None and sorted(retour.splitlines()) == sorted(env.splitlines())   # tout revient, cle NVIDIA comprise
+    assert IK.env_pour_source(env, "nvidia") == (env, None)
+    sans, refus = IK.env_pour_source("GROQ_KEY=g\nNVIDIA_KEY=" + CLE + "\n", "openrouter")
+    assert sans is None and "aucune cle OpenRouter" in refus
+    # sans cle NVIDIA gardee : au retour, la cle OpenRouter ne reste jamais dans NVIDIA_KEY
+    payant2, _ = IK.env_pour_source("OPENROUTER_API_KEY=sk-or-essai\n", "openrouter")
+    assert "NVIDIA_KEY_GRATUITE" not in payant2
+    assert IK.env_pour_source(payant2, "nvidia") == ("OPENROUTER_API_KEY=sk-or-essai\n", None)
+    assert IK.source_actuelle("NVIDIA_URL=https://exemple.test/v1\n") == "autre"
+
+
+def test_installateur_source_openrouter_puis_retour(dossier_bot, faux_nvidia):
+    plus = {"KIMI_URL_OPENROUTER": faux_nvidia}
+    rc, sortie = _lancer(dossier_bot, "source", "openrouter", plus=plus)
+    assert rc == 1 and "n'est pas pose" in sortie
+    assert _lancer(dossier_bot)[0] == 0
+    depart = (dossier_bot / ".env").read_text()
+    rc, sortie = _lancer(dossier_bot, "source", "openrouter", plus=plus)          # pas de cle OpenRouter
+    assert rc == 1 and "aucune cle OpenRouter" in sortie and (dossier_bot / ".env").read_text() == depart
+    rc, sortie = _lancer(dossier_bot, "source", "ailleurs", plus=plus)
+    assert rc == 2 and "Rien n'a ete change." in sortie
+    rc, sortie = _lancer(dossier_bot, "source")
+    assert rc == 2 and "Usage" in sortie
+
+    depart = depart + "OPENROUTER_KEY=sk-or-essai-sans-aucun-droit\n"
+    (dossier_bot / ".env").write_text(depart)
+    (dossier_bot / "llm_quota.json").write_text(json.dumps({"jour": time.strftime("%Y-%m-%d", time.gmtime()), "fournisseurs": {
+        "nvidia": {"jour": 1, "minute": [], "erreurs": 1, "pause_jusqua": time.time() + 1500}}}))
+    _Faux.reponses.append(REP_OK)
+    rc, sortie = _lancer(dossier_bot, "source", "openrouter", plus=plus)
+    assert rc == 0, sortie
+    assert "KIMI_SOURCE : openrouter." in sortie and "payant" in sortie and "100 appels par jour" in sortie
+    assert sortie.strip().splitlines()[-1] == "KIMI_ESSAI : il repond." and "sk-or-essai" not in sortie
+    recu = _Faux.recus[-1]
+    assert recu["autorisation"] == "Bearer sk-or-essai-sans-aucun-droit" and recu["corps"]["model"] == "moonshotai/kimi-k3.1-pro"
+    assert json.loads((dossier_bot / "llm_quota.json").read_text())["fournisseurs"]["nvidia"]["pause_jusqua"] == 0
+    assert stat.S_IMODE(os.stat(dossier_bot / ".env").st_mode) == 0o600
+    rc, sortie = _lancer(dossier_bot, "etat", plus=plus)
+    assert "OpenRouter (payant, sur le credit du compte)" in sortie and "sk-or-essai" not in sortie
+    rc, sortie = _lancer(dossier_bot, "cle", plus=plus, saisie=CLE + "\n")
+    assert rc == 1 and "source gratuit" in sortie and CLE not in (dossier_bot / ".env").read_text()
+
+    _Faux.reponses.append((402, "Insufficient credits"))                         # compte sans credit
+    rc, sortie = _lancer(dossier_bot, "essai", plus=plus)
+    assert rc == 1 and "demande du credit" in sortie
+
+    rc, sortie = _lancer(dossier_bot, "source", "gratuit", plus=plus)
+    assert rc == 0, sortie
+    assert sortie.strip().splitlines()[-1] == "KIMI_SOURCE : nvidia." and "installer_kimi.py cle" in sortie
+    assert (dossier_bot / ".env").read_text() == depart                          # .env revenu a l'identique

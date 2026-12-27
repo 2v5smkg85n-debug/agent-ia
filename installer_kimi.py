@@ -22,7 +22,9 @@ CE QUI NE CHANGE PAS
 Usage :
   python3 installer_kimi.py            pose (ne fait rien si c'est deja pose)
   python3 installer_kimi.py cle        demande la cle NVIDIA (saisie masquee), la range dans .env, puis lance l'essai
-  python3 installer_kimi.py essai      un appel reel a Kimi K3.1 Pro, pour voir s'il repond
+  python3 installer_kimi.py essai      un appel reel a Kimi K3.1 Pro, pour voir s'il repond (75 s au plus)
+  python3 installer_kimi.py essai long le meme essai en attendant jusqu'a 5 minutes (file d'attente gratuite de NVIDIA)
+  python3 installer_kimi.py source openrouter   Kimi par OpenRouter (payant, credit du compte) ; source gratuit = retour
   python3 installer_kimi.py etat       ce qui est pose, si la cle est la, les appels du jour, les derniers analystes
   python3 installer_kimi.py partout    Kimi passe aussi en premier pour le chat Telegram (analyste + chat)
   python3 installer_kimi.py analyste   retour au reglage de depart : l'analyste seulement
@@ -190,8 +192,19 @@ K7_NOUVEAU = r'''    for f in ["nvidia", "groq", "openrouter", "gemini"] + list(
                 (t, n), m = _groq(prompt, True, 0, 60)
 '''
 
-BLOCS = ((K1_ANCIEN, K1_NOUVEAU), (K2_ANCIEN, K2_NOUVEAU), (K3_ANCIEN, K3_NOUVEAU), (K4_ANCIEN, K4_NOUVEAU),
-         (K5_ANCIEN, K5_NOUVEAU), (K6_ANCIEN, K6_NOUVEAU), (K7_ANCIEN, K7_NOUVEAU))
+# 27/12/2026, 2 h : premier essai reel sur le VPS, cle acceptee mais aucune reponse en 75 s. L'acces gratuit de NVIDIA a
+# une file d'attente partagee, souvent pleine pour ce modele. Sans garde, chaque analyse du cerveau attendrait 75 s avant
+# de passer au modele suivant. K8 : apres un echec de NVIDIA (delai depasse, file pleine, cle refusee), il est laisse
+# de cote 30 minutes (NVIDIA_PAUSE_PANNE, en secondes). Le cerveau perd donc au plus 75 s par demi-heure.
+K8_ANCIEN = K5_NOUVEAU
+K8_NOUVEAU = K5_NOUVEAU + r'''            elif base == "nvidia" and not any(k in msg for k in ("reponse vide", "HTTP 400", "HTTP 422")):
+                pause = _entier_env("NVIDIA_PAUSE_PANNE", 1800)   # 27/12/2026 : delai depasse, file pleine, cle refusee -> 30 min sans NVIDIA
+'''
+
+BLOCS_V1 = ((K1_ANCIEN, K1_NOUVEAU), (K2_ANCIEN, K2_NOUVEAU), (K3_ANCIEN, K3_NOUVEAU), (K4_ANCIEN, K4_NOUVEAU),
+            (K5_ANCIEN, K5_NOUVEAU), (K6_ANCIEN, K6_NOUVEAU), (K7_ANCIEN, K7_NOUVEAU))      # publies le 27/12 a 1 h 50
+BLOCS_V2 = ((K8_ANCIEN, K8_NOUVEAU),)                                                       # ajout du 27/12 a 2 h
+BLOCS = BLOCS_V1 + BLOCS_V2
 
 QUESTION_ESSAI = ("Tu es l'analyste d'un desk de trading crypto. Ceci est un essai de branchement, sans marche reel. "
                   "Reponds uniquement en JSON : {\"action\": \"RIEN\", \"confiance\": <entier de 0 a 100>, "
@@ -202,8 +215,30 @@ def empreinte(texte):
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()
 
 
-def poser(texte, blocs=BLOCS):
-    """(nouveau texte, etat). etat : 'pose', 'deja' ou un message d'arret (le texte rendu est alors inchange)."""
+def poser(texte):
+    """(nouveau texte, etat). etat : 'pose', 'deja' ou un message d'arret (le texte rendu est alors inchange).
+    Pose les blocs du 27/12 puis l'ajout de la pause ; un fichier qui a deja les premiers ne recoit que l'ajout."""
+    t1, e1 = _poser_blocs(texte, BLOCS_V1)
+    if e1 not in ("pose", "deja"):
+        return texte, e1
+    t2, e2 = _poser_blocs(t1, BLOCS_V2)
+    if e2 not in ("pose", "deja"):
+        return texte, e2
+    return t2, ("deja" if e1 == e2 == "deja" else "pose")
+
+
+def retirer(texte):
+    """Chemin inverse de poser : (texte d'avant, 'retire' | 'absent' | message d'arret)."""
+    t2, e2 = _retirer_blocs(texte, BLOCS_V2)
+    if e2 not in ("retire", "absent"):
+        return texte, e2
+    t1, e1 = _retirer_blocs(t2, BLOCS_V1)
+    if e1 not in ("retire", "absent"):
+        return texte, e1
+    return t1, ("retire" if "retire" in (e1, e2) else "absent")
+
+
+def _poser_blocs(texte, blocs):
     faits = [nouveau in texte for _ancien, nouveau in blocs]
     if all(faits):
         return texte, "deja"
@@ -218,8 +253,7 @@ def poser(texte, blocs=BLOCS):
     return sortie, "pose"
 
 
-def retirer(texte, blocs=BLOCS):
-    """Chemin inverse de poser : (texte d'avant, 'retire' | 'absent' | message d'arret)."""
+def _retirer_blocs(texte, blocs):
     faits = [texte.count(nouveau) for _ancien, nouveau in blocs]
     if not any(faits):
         return texte, "absent"
@@ -370,10 +404,11 @@ def _demarrer(services):
     return [s for s in services if not _actif(s)]
 
 
-def _python(code, delai=180):
+def _python(code, delai=180, env=None):
     """(code de retour, sortie) d'un petit programme lance dans le dossier du bot, sans ecrire de .pyc."""
     try:
-        r = subprocess.run([sys.executable, "-B", "-c", code], cwd=RACINE, capture_output=True, text=True, timeout=delai)
+        r = subprocess.run([sys.executable, "-B", "-c", code], cwd=RACINE, capture_output=True, text=True, timeout=delai,
+                           env=dict(os.environ, **env) if env else None)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except Exception as e:
         return 1, str(e)
@@ -400,8 +435,13 @@ def _pose():
     if not os.path.isfile(ROUTEUR_PY):
         return "absent"
     texte = _lire(ROUTEUR_PY)
-    faits = [nouveau in texte for _ancien, nouveau in BLOCS]
+    faits = [nouveau in texte for _ancien, nouveau in BLOCS_V1]
     return "pose" if all(faits) else ("partiel" if any(faits) else "absent")
+
+
+def _a_jour():
+    """Vrai si llm_router.py a aussi l'ajout de la pause apres une panne."""
+    return os.path.isfile(ROUTEUR_PY) and all(nouveau in _lire(ROUTEUR_PY) for _ancien, nouveau in BLOCS_V2)
 
 
 # ------------------------------------------------------------------ essai : un appel reel
@@ -418,9 +458,24 @@ CODE_ESSAI = (
 ) % QUESTION_ESSAI
 
 
-def lecture_echec(message):
+def lecture_echec(message, source="nvidia"):
     """Une phrase simple pour un echec de l'essai."""
     m = message or ""
+    if source == "openrouter":
+        if "pas de cle" in m:
+            return "aucune cle rangee pour OpenRouter. A relancer : python3 installer_kimi.py source openrouter"
+        if "HTTP 402" in m:
+            return "OpenRouter demande du credit : ce modele est payant et le compte n'a pas (ou plus) de credit"
+        if "HTTP 401" in m or "HTTP 403" in m:
+            return "OpenRouter refuse la cle ou le compte n'a pas le droit d'appeler ce modele payant"
+        if "HTTP 404" in m:
+            return "OpenRouter ne connait pas ce modele sous ce nom (reglage NVIDIA_MODEL)"
+        if "HTTP 429" in m:
+            return "limite d'appels atteinte chez OpenRouter : reessayer dans quelques minutes"
+        if "HTTP 5" in m:
+            return "le service d'OpenRouter est en panne ou surcharge : reessayer plus tard"
+        if "timed out" in m.lower() or "timeout" in m.lower():
+            return "pas de reponse d'OpenRouter dans le delai : reessayer"
     if "pas de cle" in m:
         return "aucune cle NVIDIA dans .env. A lancer : python3 installer_kimi.py cle"
     if "HTTP 401" in m or "HTTP 403" in m:
@@ -432,19 +487,24 @@ def lecture_echec(message):
     if "HTTP 402" in m:
         return "NVIDIA demande un paiement pour ce modele : l'acces gratuit n'est plus ouvert sur ce compte"
     if "HTTP 5" in m:
-        return "le service de NVIDIA est en panne ou surcharge : reessayer plus tard"
+        return "la file d'attente gratuite de NVIDIA est pleine ou le service est en panne : reessayer plus tard"
     if "timed out" in m.lower() or "timeout" in m.lower():
-        return "pas de reponse dans le delai : reessayer, ou baisser la reflexion (NVIDIA_REASONING_EFFORT=none)"
+        return ("pas de reponse dans le delai : la cle est acceptee, mais la file d'attente gratuite de NVIDIA est saturee "
+                "pour ce modele. A essayer : python3 installer_kimi.py essai long (attend jusqu'a 5 minutes)")
     if "reponse vide" in m:
         return "le modele a reflechi sans rien ecrire : monter NVIDIA_MARGE_REFLEXION ou mettre NVIDIA_REASONING_EFFORT=none"
     return "echec non reconnu"
 
 
-def essai():
+def essai(long=False):
     if _pose() != "pose":
         print("ARRET : le branchement n'est pas pose. A lancer d'abord : python3 installer_kimi.py")
         return 1
-    rc, sortie = _python(CODE_ESSAI, delai=400)
+    source = source_actuelle(_lire_env())
+    if long:
+        print("Essai long : attente jusqu'a 5 minutes (le bot, lui, n'attend jamais plus que son delai habituel)...")
+        sys.stdout.flush()
+    rc, sortie = _python(CODE_ESSAI, delai=400, env={"NVIDIA_TIMEOUT": "300"} if long else None)
     ligne = next((x for x in reversed((sortie or "").strip().splitlines()) if x.startswith("ESSAI_")), "")
     if ligne.startswith("ESSAI_OK|"):
         _ok, modele, ms, tokens, reponse = ligne.split("|", 4)
@@ -454,11 +514,15 @@ def essai():
             print("Le calcul demande (17 x 23 = 391) est juste et la reponse est au format attendu.")
         else:
             print("Remarque : la reponse n'a pas le calcul attendu (391) au format demande ; le cerveau sait lire un JSON noye dans du texte, a surveiller dans « etat ».")
+        if int(ms) > 75000:
+            print("Attention : cette reponse a mis plus de 75 s. Le bot n'attend que 75 s : a cette vitesse, il passerait au modele suivant.")
+        elif _lever_pause():
+            print("Kimi repond : sa mise de cote est levee, le cerveau le consulte de nouveau des la prochaine analyse.")
         print("KIMI_ESSAI : il repond.")
         return 0
     if ligne.startswith("ESSAI_ECHEC|"):
         _e, ms, message = ligne.split("|", 2)
-        print("Pas de reponse (%.1f s) : %s." % (int(ms) / 1000.0, lecture_echec(message)))
+        print("Pas de reponse (%.1f s) : %s." % (int(ms) / 1000.0, lecture_echec(message, source)))
         print("Message recu : " + message)
     else:
         print("L'essai n'a pas pu etre lance : " + _derniere_ligne(sortie))
@@ -470,6 +534,10 @@ def essai():
 def saisir_cle():
     if _pose() != "pose":
         print("ARRET : le branchement n'est pas pose. A lancer d'abord : python3 installer_kimi.py")
+        return 1
+    if source_actuelle(_lire_env()) == "openrouter":
+        print("ARRET : Kimi passe en ce moment par OpenRouter. Pour ranger une cle NVIDIA, revenir d'abord a l'acces gratuit : "
+              "python3 installer_kimi.py source gratuit. Rien n'a ete change.")
         return 1
     import getpass
     try:
@@ -513,8 +581,14 @@ def etat():
     pose = _pose()
     print("Branchement de Kimi K3.1 Pro dans llm_router.py : "
           + {"pose": "pose", "absent": "pas pose", "partiel": "pose en partie (anormal)"}[pose] + ".")
-    print("Cle NVIDIA dans .env : " + ("presente (non affichee)." if cle_presente() else "absente -> le fournisseur est saute, rien ne change."))
+    if pose == "pose" and not _a_jour():
+        print("Mise a niveau a faire (pause de 30 min apres une panne) : python3 installer_kimi.py")
     env = _lire_env()
+    source = source_actuelle(env)
+    print("Kimi passe par : " + {"nvidia": "l'acces gratuit de NVIDIA", "openrouter": "OpenRouter (payant, sur le credit du compte)",
+                                "autre": "une autre adresse (" + str(valeur_env(env, "NVIDIA_URL")) + ")"}[source] + ".")
+    print(("Cle utilisee pour Kimi" if source != "nvidia" else "Cle NVIDIA dans .env") + " : "
+          + ("presente (non affichee)." if cle_presente() else "absente -> le fournisseur est saute, rien ne change."))
     roles = valeur_env(env, "NVIDIA_ROLES") or "decision"
     print("Kimi passe en premier pour : " + ("personne (coupe)" if roles == "aucun" else
           ", ".join(NOMS_ROLES.get(r.strip(), r.strip()) for r in roles.split(",") if r.strip())) + ".")
@@ -527,7 +601,7 @@ def etat():
         print("Appels a NVIDIA le %s (UTC) : %d, dont %d reussis et %d echecs%s%s." % (
             jour, f.get("jour", 0), f.get("ok", 0), f.get("echecs", 0),
             (", reponse moyenne en %.1f s" % (sum(lat) / len(lat) / 1000.0)) if lat else "",
-            (", en pause encore %d min" % pause) if pause else ""))
+            (", laisse de cote encore %d min apres un echec" % pause) if pause else ""))
     else:
         print("Appels a NVIDIA aujourd'hui : aucun pour l'instant.")
     vus = _derniers_analystes()
@@ -604,6 +678,118 @@ def regler_roles(saisie):
         print("Cle NVIDIA : absente. Tant qu'elle manque, rien ne change. A lancer : python3 installer_kimi.py cle")
     print("KIMI_ROLES : " + v + ".")
     return 0
+
+
+# ------------------------------------------------------------------ par ou passe Kimi : NVIDIA (gratuit) ou OpenRouter (payant)
+# 27/12/2026 : l'acces gratuit de NVIDIA ne repond pas toujours (file d'attente pleine). OpenRouter sert le meme modele,
+# « moonshotai/kimi-k3.1-pro », au prix affiche le 27/12 de 0,30 $ par million de tokens lus et 8 $ par million ecrits.
+# C'est un service paye d'avance : sans credit sur le compte, il refuse (402) et le cerveau garde ses modeles d'avant.
+# Rien ne change dans llm_router.py : seuls NVIDIA_URL, NVIDIA_MODEL, NVIDIA_RPD et la cle utilisee changent dans .env.
+URL_OPENROUTER = os.environ.get("KIMI_URL_OPENROUTER") or "https://openrouter.ai/api/v1/chat/completions"   # variable : tests seulement
+MODELE_KIMI = "moonshotai/kimi-k3.1-pro"
+APPELS_JOUR_PAYANT = "100"          # plafond d'appels par jour que le routeur s'autorise sur la voie payante
+CHOIX_SOURCE = {"gratuit": "nvidia", "nvidia": "nvidia", "openrouter": "openrouter", "payant": "openrouter"}
+
+
+def source_actuelle(env):
+    """'nvidia' (acces gratuit), 'openrouter' (payant) ou 'autre' selon NVIDIA_URL dans .env."""
+    url = (valeur_env(env, "NVIDIA_URL") or "").lower()
+    if not url or "nvidia.com" in url:
+        return "nvidia"
+    return "openrouter" if ("openrouter.ai" in url or url == URL_OPENROUTER.lower()) else "autre"
+
+
+def retirer_env(texte, cle):
+    """Texte du .env sans les lignes `cle=...`. Les autres lignes ne bougent pas."""
+    return "".join(ligne for ligne in texte.splitlines(keepends=True) if not _motif(cle).match(ligne))
+
+
+def env_pour_source(env, cible):
+    """(.env pour la source demandee, None) ou (None, motif). Les cles ne sont jamais affichees."""
+    actuelle = source_actuelle(env)
+    if cible == "openrouter":
+        cle_or = valeur_env(env, "OPENROUTER_KEY") or valeur_env(env, "OPENROUTER_API_KEY")
+        if not cle_or:
+            return None, "aucune cle OpenRouter dans .env (ligne OPENROUTER_KEY)"
+        if actuelle == "nvidia" and valeur_env(env, "NVIDIA_KEY"):
+            env = poser_env(env, "NVIDIA_KEY_GRATUITE", valeur_env(env, "NVIDIA_KEY"))   # gardee pour le retour
+        for cle, val in (("NVIDIA_KEY", cle_or), ("NVIDIA_URL", URL_OPENROUTER), ("NVIDIA_MODEL", MODELE_KIMI),
+                         ("NVIDIA_RPD", APPELS_JOUR_PAYANT)):
+            env = poser_env(env, cle, val)
+        return env, None
+    gardee = valeur_env(env, "NVIDIA_KEY_GRATUITE")
+    if actuelle != "nvidia":                     # la cle d'un autre service ne doit jamais partir chez NVIDIA
+        env = poser_env(env, "NVIDIA_KEY", gardee) if gardee else retirer_env(env, "NVIDIA_KEY")
+    for cle in ("NVIDIA_URL", "NVIDIA_MODEL", "NVIDIA_RPD", "NVIDIA_KEY_GRATUITE"):
+        env = retirer_env(env, cle)
+    return env, None
+
+
+def _lever_pause():
+    """Leve la mise de cote de NVIDIA dans llm_quota.json (essai reussi, changement de source). Vrai si une pause a ete
+    levee. Ne leve jamais d'erreur : le routeur relit ce fichier a chaque appel, les services n'ont pas a redemarrer."""
+    try:
+        chemin = os.path.join(RACINE, "llm_quota.json")
+        with open(chemin, encoding="utf-8") as f:
+            d = json.load(f)
+        f_nv = (d.get("fournisseurs") or {}).get("nvidia")
+        if not f_nv or not (f_nv.get("pause_jusqua", 0) > time.time() or f_nv.get("erreurs", 0)):
+            return False
+        f_nv["pause_jusqua"] = 0
+        f_nv["erreurs"] = 0
+        with open(chemin + ".kimi.tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1)
+        os.replace(chemin + ".kimi.tmp", chemin)
+        return True
+    except Exception:
+        return False
+
+
+def regler_source(saisie):
+    if _pose() != "pose":
+        print("ARRET : le branchement n'est pas pose. A lancer d'abord : python3 installer_kimi.py")
+        return 1
+    cible = CHOIX_SOURCE.get((saisie or "").strip().lower())
+    if not cible:
+        print("ARRET : choix non reconnu. Choix possibles : gratuit (NVIDIA) ou openrouter (payant). Rien n'a ete change.")
+        return 2
+    avant = _lire_env()
+    apres, refus = env_pour_source(avant, cible)
+    if refus:
+        print("ARRET : " + refus + ". Rien n'a ete change.")
+        return 1
+    bot, arretes = _arreter()
+    if bot == "refus":
+        print("ARRET : sudo demande un mot de passe, le bot n'a pas pu etre arrete. Rien n'a ete change.")
+        return 1
+    _ecrire_env(apres)
+    attendue = URL_OPENROUTER if cible == "openrouter" else "https://integrate.api.nvidia.com/v1/chat/completions"
+    rc, sortie = _python("import llm_router as r; assert r.NVIDIA_URL == %r and r.NVIDIA_MODELE == %r; print('SOURCE_OK')" % (attendue, MODELE_KIMI))
+    if rc != 0 or "SOURCE_OK" not in sortie:
+        _ecrire_env(avant)
+        en_panne = _demarrer(arretes)
+        print("RETOUR ARRIERE : le reglage n'a pas ete pris par le routeur (" + _derniere_ligne(sortie) + "). .env a ete remis"
+              + ("." if not en_panne else ". ATTENTION : ne tourne pas : " + ", ".join(en_panne) + "."))
+        return 1
+    _lever_pause()
+    en_panne = _demarrer(arretes)
+    if en_panne:
+        print("ATTENTION : pas redemarre : " + ", ".join(en_panne) + ". A lancer : sudo systemctl restart " + " ".join(en_panne))
+        return 1
+    if bot == "arrete":
+        print("Services relances et actifs : " + ", ".join(arretes) + ".")
+    elif bot == "saute" and _actif(BOT):
+        print("Redemarrage saute (SANS_REDEMARRAGE=1) : a lancer pour que le reglage joue : sudo systemctl restart " + " ".join(SERVICES))
+    if cible == "openrouter":
+        print("Kimi K3.1 Pro passe maintenant par OpenRouter, avec la cle OpenRouter deja presente dans .env (non affichee).")
+        print("C'est payant, sur le credit du compte OpenRouter. Le routeur s'autorise au plus " + APPELS_JOUR_PAYANT + " appels par jour.")
+        print("Sans credit, OpenRouter refuse et le cerveau garde ses modeles d'avant. Retour : python3 installer_kimi.py source gratuit")
+    else:
+        print("Kimi K3.1 Pro repasse par l'acces gratuit de NVIDIA.")
+        if not cle_presente():
+            print("Aucune cle NVIDIA gardee : a lancer : python3 installer_kimi.py cle")
+    print("KIMI_SOURCE : " + cible + ".")
+    return essai() if cle_presente() else 0
 
 
 # ------------------------------------------------------------------ le carnet de Kimi
@@ -691,6 +877,7 @@ def installer():
         print("ARRET : " + ROUTEUR_PY + " introuvable. Rien n'a ete change.")
         return 1
     texte = _lire(ROUTEUR_PY)
+    mise_a_niveau = _pose() == "pose"
     nouveau, e = poser(texte)
     if e == "deja":
         print("Le branchement de Kimi K3.1 Pro est deja pose : rien a faire.")
@@ -722,7 +909,8 @@ def installer():
         return 1
 
     _ecrire(ROUTEUR_PY, nouveau)
-    print("Code pose : llm_router.py.")
+    print("Code pose : llm_router.py." if not mise_a_niveau else
+          "Mise a niveau posee : apres un echec de NVIDIA, le cerveau le laisse de cote 30 minutes au lieu d'attendre a chaque analyse.")
     rc, sortie = _python("import llm_router as r; assert 'nvidia' in r.LIMITES and callable(r._nvidia); "
                          "assert all(('nvidia' in r.ORDRE[x]) == (x in r.NVIDIA_ROLES) for x in r.ORDRE); "
                          "assert r.fournisseur_de(r.NVIDIA_MODELE) == 'nvidia'; print('IMPORT_OK')")
@@ -757,7 +945,9 @@ if __name__ == "__main__":
     if mode == "cle":
         sys.exit(saisir_cle())
     if mode == "essai":
-        sys.exit(essai())
+        sys.exit(essai(long=len(sys.argv) > 2 and sys.argv[2] == "long"))
+    if mode == "source" and len(sys.argv) > 2:
+        sys.exit(regler_source(sys.argv[2]))
     if mode == "carnet":
         sys.exit(carnet())
     if mode == "roles" and len(sys.argv) > 2:
@@ -765,6 +955,6 @@ if __name__ == "__main__":
     if mode in ("analyste", "partout"):
         sys.exit(regler_roles(mode))
     if mode:
-        print("Usage : python3 installer_kimi.py [cle|essai|etat|carnet|partout|analyste|roles <liste>|annuler]")
+        print("Usage : python3 installer_kimi.py [cle|essai|essai long|etat|carnet|partout|analyste|roles <liste>|source gratuit|source openrouter|annuler]")
         sys.exit(2)
     sys.exit(installer())
