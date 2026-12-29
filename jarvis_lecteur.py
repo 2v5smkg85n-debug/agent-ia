@@ -59,6 +59,7 @@ MAX_PAR_CRYPTO = 3         # ... dont au plus 3 pour une meme crypto (le bitcoin
 MAX_CRYPTOS_PAR_TITRE = 2
 PAUSE_ENTRE_S = 3.0        # souffle laisse a Ollama entre deux questions
 PAUSE_BOUCLE_S = 1800      # un passage toutes les 30 minutes
+PAUSE_METIERS_S = 300      # entre deux passages, les metiers legers (fiche, resume du matin) toutes les 5 minutes
 AGE_NOTE_S = 24 * 3600     # une note de plus de 24 h n'est plus montree
 AGE_OUBLI_S = 3 * 24 * 3600
 LECTURES = 2               # chaque titre est lu deux fois ; un desaccord = pas d'avis
@@ -331,7 +332,14 @@ def avis(nom, sigle, titre, extrait="", poster=None, lectures=None):
 # ------------------------------------------------------------------ un passage de lecture
 def _articles():
     import news_crypto as _nc
-    return _nc.get_news_crypto(50) or []
+    arts = list(_nc.get_news_crypto(50) or [])
+    try:   # annonces de cotation de Kraken (jarvis_metiers) : lues comme des titres de presse, sans toucher aux flux de news_crypto
+        import jarvis_metiers as _jm
+        if _jm.actif():
+            arts = _jm.articles_kraken(time.time()) + arts
+    except Exception:
+        pass
+    return arts
 
 
 def lire(articles=None, poster=None, pause=PAUSE_ENTRE_S, maintenant=None, bavard=True):
@@ -446,7 +454,19 @@ def _noter_carnet(symboles, notes, maintenant):
 
 
 def contexte_pour_ia(symboles, maintenant=None):
-    """Bloc consultatif pour l'analyste, ou "" (lecteur coupe, pas arme, aucune note, ou la moindre erreur)."""
+    """Texte consultatif pour l'analyste : les notes d'actualite (si le lecteur est arme), puis les faits bruts des metiers
+    (calendrier economique, incident Kraken), calcules par le code. "" s'il n'y a rien a dire : le prompt reste celui d'avant."""
+    blocs = [_bloc_notes(symboles, maintenant)]
+    try:
+        import jarvis_metiers as _jm
+        blocs.append(_jm.lignes_pour_ia(symboles, maintenant))
+    except Exception:
+        pass
+    return "\n".join(b for b in blocs if b)
+
+
+def _bloc_notes(symboles, maintenant=None):
+    """Bloc des notes d'actualite, ou "" (lecteur coupe, pas arme, aucune note, ou la moindre erreur)."""
     try:
         if not actif() or not arme():
             return ""
@@ -593,7 +613,31 @@ def boucle():
                     b["demandes"], b["notees"], b["illisibles"], b["en_attente"], ", Jarvis absent" if b["pannes"] else ""), flush=True)
         except Exception as e:  # la boucle ne meurt pas sur une erreur de lecture
             print("passage rate : " + str(e)[:160], flush=True)
-        time.sleep(_entier("JARVIS_LECTEUR_PAUSE_S", PAUSE_BOUCLE_S, 300, 6 * 3600))
+        _metiers("tour")
+        fin = time.time() + _entier("JARVIS_LECTEUR_PAUSE_S", PAUSE_BOUCLE_S, 300, 6 * 3600)
+        while True:       # entre deux lectures : la fiche du chat et l'heure du resume du matin, toutes les cinq minutes
+            _metiers("rapide")
+            reste = fin - time.time()
+            if reste <= 0:
+                break
+            time.sleep(min(PAUSE_METIERS_S, reste))
+
+
+_DERNIER_METIERS = {}
+
+
+def _metiers(quoi):
+    """Appelle jarvis_metiers.tour() ou .rapide() si le module est la. N'ecrit dans le journal du service que ce qui change."""
+    try:
+        import jarvis_metiers as _jm
+        r = json.dumps(getattr(_jm, quoi)(), ensure_ascii=False, sort_keys=True, default=str)
+        if _DERNIER_METIERS.get(quoi) != r:
+            _DERNIER_METIERS[quoi] = r
+            print("metiers %s : %s" % (quoi, r[:300]), flush=True)
+    except ImportError:
+        pass
+    except Exception as e:
+        print("metiers %s rate : %s" % (quoi, str(e)[:160]), flush=True)
 
 
 def main(argv):

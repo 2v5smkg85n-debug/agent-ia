@@ -68,3 +68,10 @@ jarvis_lecteur_reglage.json
 jarvis_lecteur_reglage.json.tmp
 jarvis_carnet.jsonl
 jarvis_lecteur.service
+
+# metiers de Jarvis (29/12/2026) : carnets et fichier de garde ecrits sur le VPS
+jarvis_metiers.json
+jarvis_metiers.json.tmp
+jarvis_lecons.json
+jarvis_lecons.json.tmp
+10-fiche-jarvis.conf
