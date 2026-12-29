@@ -3,18 +3,27 @@
 r"""
 installer_jarvis_voix.py — pose la voix de Jarvis (jarvis_voix.py) : resume du matin et reponses Telegram en message vocal.
 
+Deux voix : Estelle (Pocket TTS, de Kyutai), choisie le 29/12/2026, plus naturelle et plus lourde ; Siwis (Piper), legere,
+gardee en secours. Estelle n'est posee que si le VPS a la place et la memoire ; sinon Piper reste seule et la pose le dit.
+
 Ce que fait la pose, dans l'ordre :
   1. controle : les fichiers sont la et se compilent, OpenJarvis est pose avec son Telegram, il reste de la place ;
      si les six metiers de Jarvis ne sont pas encore poses, installer_jarvis_metiers.py est lance d'abord ;
-  2. un Python a part pour la voix dans ~/.jarvis_voix/venv (Piper et de quoi ecrire le format vocal de Telegram).
+  2. un Python a part pour Piper dans ~/.jarvis_voix/venv (et de quoi ecrire le format vocal de Telegram).
      Le Python du VPS et celui du bot ne sont pas touches ;
-  3. telechargement de la voix francaise (63 Mo environ) dans ~/.jarvis_voix ;
-  4. ESSAI REEL de fabrication d'un vocal. S'il rate : ARRET, rien n'est change ailleurs ;
-  5. un bloc de onze lignes dans le canal Telegram d'OpenJarvis (channels/telegram.py, sauvegarde gardee) : apres chaque
+  3. telechargement de la voix Piper (63 Mo environ) dans ~/.jarvis_voix ;
+  4. ESSAI REEL de fabrication d'un vocal avec Piper. S'il rate : ARRET, rien n'est change ailleurs ;
+  5. Estelle : un second Python a part (~/.jarvis_voix/venv_pocket, 1,1 Go environ), sa voix (220 Mo environ), puis un
+     ESSAI REEL qui mesure le temps et la memoire. Place ou memoire insuffisante, ou essai rate : Estelle n'est pas
+     retenue, Piper reste la voix, et la pose continue ;
+  6. le service jarvis_voix_moteur.service : c'est lui qui fabrique tous les vocaux, sous son propre plafond de memoire
+     (1 800 Mo), pour qu'OpenJarvis (1 500 Mo) et le service de lecture (300 Mo) ne portent jamais ce poids. Essai reel
+     a travers lui ;
+  7. un bloc de onze lignes dans le canal Telegram d'OpenJarvis (channels/telegram.py, sauvegarde gardee) : apres chaque
      reponse ecrite, il lance jarvis_voix.py sans l'attendre. Controle de compilation, relance d'OpenJarvis ; s'il ne
      repond plus, le fichier d'avant est remis et il est relance ;
-  6. relance du service de lecture (il charge le resume du matin parle) ;
-  7. un vocal d'essai part sur le Telegram de Jarvis.
+  8. relance du service de lecture (il charge le resume du matin parle) ;
+  9. un vocal d'essai part sur le Telegram de Jarvis.
 
 Ce que la pose ne fait pas : rien au bot de trading (ni code, ni service, ni .env), aucune cle demandee, jeton jamais affiche.
 
@@ -22,11 +31,14 @@ Usage :
   python3 installer_jarvis_voix.py            pose
   python3 installer_jarvis_voix.py etat       ou on en est
   python3 installer_jarvis_voix.py essai      renvoie un vocal d'essai
-  python3 installer_jarvis_voix.py annuler    retire le bloc d'OpenJarvis et coupe la voix
+  python3 installer_jarvis_voix.py piper      revient a la voix Piper (Estelle reste sur le disque, au repos)
+  python3 installer_jarvis_voix.py estelle    reprend la voix Estelle (si elle est installee)
+  python3 installer_jarvis_voix.py annuler    retire le bloc d'OpenJarvis, arrete le service de fabrication et coupe la voix
 
-Options : VOIX=<nom d'une voix Piper> (defaut fr_FR-siwis-medium ; fr_FR-tom-medium est une voix d'homme),
+Options : MOTEUR=piper (ne pose pas Estelle), VOIX=<nom d'une voix Piper> (defaut fr_FR-siwis-medium ; fr_FR-tom-medium est une voix d'homme),
           CIBLE=<dossier du bot>, SANS_REDEMARRAGE=1 (aucun appel a systemd), SANS_TELEGRAM=1.
 """
+import getpass
 import json
 import os
 import re
@@ -45,6 +57,14 @@ SANS_SYSTEMD = il.SANS_SYSTEMD
 JARVIS = "openjarvis.service"
 PAQUETS = ["piper-tts==1.9.3", "onnxruntime==1.32.0", "soundfile==0.14.0", "numpy"]
 PLACE_MIN_GO = 1.0
+MOTEUR_PY = os.path.join(RACINE, "jarvis_voix_moteur.py")
+SERVICE_MOTEUR = "jarvis_voix_moteur.service"
+UNITE_MOTEUR = "/etc/systemd/system/" + SERVICE_MOTEUR
+PAQUETS_POCKET = ["pocket-tts==4.0.1", "torch==2.16.0+cpu", "tokenizers==0.23.3", "numpy==2.4.6", "scipy==1.17.1", "safetensors==0.8.0",
+                  "sentencepiece==0.2.3", "huggingface-hub==2.8.0"]     # tokenizers 1.x casse pocket-tts 4.0.1 (essai du 29/12/2026)
+INDEX_TORCH = "https://download.pytorch.org/whl/cpu"                                   # la version sans carte graphique : dix fois plus petite
+PLACE_POCKET_GO = 2.5
+MEMOIRE_POCKET_MO = 1400
 PHRASE_ESSAI = ("Bonjour, ici Jarvis. Ma voix est posée. Chaque matin, je lirai le résumé à voix haute, et mes réponses "
                 "arriveront aussi en message vocal. Le message écrit reste la référence pour les chiffres.")
 
@@ -149,6 +169,31 @@ def _module(*commande, delai=600):
         return 1
 
 
+def _moteur(*commande, delai=120):
+    try:
+        sys.stdout.flush()
+        return subprocess.run([sys.executable, "-B", MOTEUR_PY] + list(commande), cwd=RACINE, timeout=delai).returncode
+    except Exception as e:
+        print("Commande %s interrompue : %s" % (" ".join(commande[:1]), str(e)[:120]))
+        return 1
+
+
+def choisir(moteur):
+    """Change la voix demandee sans rien reinstaller : 'piper' ou 'pocket' (Estelle). Le service lit ce reglage a chaque vocal."""
+    if not os.path.isfile(MODULE):
+        print("ARRET : jarvis_voix.py introuvable.")
+        return 1
+    if moteur == "pocket" and not os.path.exists(os.path.join(maison_voix(), "venv_pocket", "bin", "python")):
+        print("ARRET : Estelle n'est pas installee. A lancer : python3 installer_jarvis_voix.py")
+        return 1
+    if not _noter(moteur=moteur):
+        print("ARRET : le reglage n'a pas pu etre ecrit.")
+        return 1
+    print("Voix demandee : " + ("Estelle, Piper en secours." if moteur == "pocket" else "Piper. Estelle reste sur le disque, au repos."))
+    print("JARVIS_VOIX_CHOIX : fait.")
+    return 0
+
+
 def _metiers_poses():
     try:
         import installer_jarvis_metiers as im
@@ -207,9 +252,154 @@ def poser_python(voix):
     return True
 
 
-def essai_fabrication():
-    """(ok, texte) : fabrique un vrai vocal avec le module, controle le format, l'efface."""
+def _memoire_totale():
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for ligne in f:
+                if ligne.startswith("MemTotal:"):
+                    return "%.1f Go" % (int(ligne.split()[1]) / 1048576.0)
+    except (OSError, ValueError, IndexError):
+        pass
+    return "inconnue"
+
+
+def interrupteurs_coupes():
+    """Les interrupteurs de la voix trouves a 0 dans le .env du bot (rappel affiche a la pose : ils restent respectes)."""
+    try:
+        lignes = il._lire(os.path.join(RACINE, ".env")).splitlines()
+    except Exception:
+        return []
+    trouves = {}
+    for ligne in lignes:
+        m = re.match(r"\s*(JARVIS_VOIX(?:_CHAT|_MATIN)?)\s*=\s*[\"']?([^\"'#\s]*)", ligne)
+        if m:
+            trouves[m.group(1)] = m.group(2).strip().lower()
+    return sorted(k for k, v in trouves.items() if v in ("0", "non", "false", "off", "no"))
+
+
+def texte_unite_moteur(utilisateur, home):
+    return "\n".join([
+        "[Unit]",
+        "Description=Jarvis voix - fabrication des messages vocaux (Estelle, Piper en secours)",
+        "After=network.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        "User=" + utilisateur,
+        "Environment=HOME=" + home,
+        "Environment=PYTHONUNBUFFERED=1",
+        "WorkingDirectory=" + RACINE,
+        "ExecStart=%s -B %s servir" % (sys.executable, MOTEUR_PY),
+        "Restart=on-failure",
+        "RestartSec=30",
+        "Nice=15",
+        "MemoryMax=1800M",
+        "OOMPolicy=continue",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ])
+
+
+def _service_repond(attente=0):
+    """True si le service de fabrication repond sur son port (attend jusqu'a `attente` secondes)."""
+    fin = time.time() + attente
+    while True:
+        rc, sortie = il._python("import jarvis_voix_moteur as m; print('MOTEUR_OUI' if m.demander_etat(5) else 'MOTEUR_NON')", delai=60)
+        if "MOTEUR_OUI" in sortie:
+            return True
+        if time.time() >= fin:
+            return False
+        time.sleep(2)
+
+
+def poser_pocket():
+    """(True, mesure) si Estelle est installee et a parle pendant un essai reel ; sinon (False, raison). Ne touche a rien d'autre."""
+    import installer_openjarvis as io
+    py = os.path.join(maison_voix(), "venv_pocket", "bin", "python")
+    pret = os.path.exists(py) and subprocess.run([py, "-W", "ignore", "-c", "import pocket_tts, scipy"], capture_output=True).returncode == 0
+    memoire = io._memoire_disponible_go()
+    if memoire is not None and memoire * 1024 < MEMOIRE_POCKET_MO:
+        return False, "il reste %d Mo de memoire disponible, Estelle en demande %d pour etre chargee" % (memoire * 1024, MEMOIRE_POCKET_MO)
+    if pret:
+        print("Python d'Estelle : deja en place.")
+    else:
+        libre = io._go_libres(maison_voix())
+        if libre < PLACE_POCKET_GO:
+            return False, "il reste %.1f Go de libre, il en faut %.1f pour Estelle" % (libre, PLACE_POCKET_GO)
+        uv = io.trouver_uv() or io.installer_uv()
+        if not uv:
+            return False, "l'outil uv est introuvable"
+        print("Python d'Estelle : installation dans ~/.jarvis_voix/venv_pocket (1,1 Go environ, deux a six minutes)...")
+        sys.stdout.flush()
+        if not os.path.exists(py) and not _etape([uv, "venv", "-q", "--python", "3.11", os.path.join(maison_voix(), "venv_pocket")]):
+            return False, "le Python d'Estelle n'a pas pu etre cree"
+        if not _etape([uv, "pip", "install", "-q", "--python", py, "--extra-index-url", INDEX_TORCH, "--index-strategy", "unsafe-best-match"] + PAQUETS_POCKET, delai=2400):
+            return False, "les paquets d'Estelle n'ont pas pu etre installes"
+    if not _deja_note("pocket_telecharge"):
+        print("Voix Estelle : telechargement (220 Mo environ)...")
+        sys.stdout.flush()
+        code = "from pocket_tts import TTSModel; m = TTSModel.load_model(language='french'); m.get_state_for_audio_prompt('estelle'); print('VOIX_OK')"
+        try:
+            r = subprocess.run([py, "-W", "ignore", "-c", code], capture_output=True, text=True, timeout=2400,
+                               env=dict(os.environ, HF_HOME=os.path.join(maison_voix(), "modeles"), HF_HUB_DISABLE_TELEMETRY="1"))
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, "telechargement interrompu (%s)" % type(e).__name__
+        if "VOIX_OK" not in (r.stdout or ""):
+            return False, "la voix Estelle n'est pas arrivee (" + il._derniere_ligne(r.stderr or r.stdout) + ")"
+        _noter(pocket_telecharge=True)
+    print("Essai d'Estelle (elle charge sa voix puis dit une phrase)...")
+    sys.stdout.flush()
+    try:
+        r = subprocess.run([sys.executable, "-B", MOTEUR_PY, "essai"], cwd=RACINE, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, "essai interrompu (%s)" % type(e).__name__
+    ligne = [x for x in (r.stdout or "").splitlines() if x.startswith("ESTELLE_")]
+    if r.returncode != 0 or not ligne or not ligne[-1].startswith("ESTELLE_OK"):
+        return False, "l'essai a rate (" + (ligne[-1][11:] if ligne else il._derniere_ligne((r.stdout or "") + (r.stderr or ""))) + ")"
+    return True, ligne[-1][11:]
+
+
+def _deja_note(cle):
+    rc, sortie = il._python("import jarvis_voix as v; print('NOTE_OUI' if v.etat().get(%r) else 'NOTE_NON')" % cle, delai=30)
+    return "NOTE_OUI" in sortie
+
+
+def poser_service_moteur():
+    """True si le service de fabrication repond a la fin. Sans systemd : ecrit l'unite a cote et regarde si un service repond deja."""
+    local = os.path.join(RACINE, SERVICE_MOTEUR)
+    with open(local, "w", encoding="utf-8") as f:
+        f.write(texte_unite_moteur(getpass.getuser(), os.path.expanduser("~")))
+    if SANS_SYSTEMD:
+        print("Service de fabrication ecrit dans %s, non installe (SANS_REDEMARRAGE=1)." % local)
+        return _service_repond()
+    if not il._sudo("cp", local, UNITE_MOTEUR):
+        print("ATTENTION : le service de fabrication n'a pas pu etre installe (sudo refuse).")
+        return False
+    il._sudo("systemctl", "daemon-reload")
+    il._sudo("systemctl", "enable", SERVICE_MOTEUR)
+    if not il._sudo("systemctl", "restart", SERVICE_MOTEUR):
+        return False
+    return _service_repond(attente=30)
+
+
+def moteur_servi():
+    """Fabrique un vocal a travers le service et dit quel moteur a parle : (True, 'pocket'|'piper', mesure) ou (False, '', raison)."""
     code = ("import os, shutil, time, jarvis_voix as v; t = time.time(); o = v.fabriquer(v.parler(%r)); "
+            "assert o, 'aucun fichier fabrique'; b = open(o, 'rb').read(); assert b[:4] == b'OggS' and len(b) > 3000, 'format inattendu'; "
+            "shutil.rmtree(os.path.dirname(o), ignore_errors=True); print('SERVI_OK %%s %%d octets en %%.1f s' %% (v.DERNIER_MOTEUR[0], len(b), time.time() - t))" % PHRASE_ESSAI)
+    rc, sortie = il._python(code, delai=900)
+    ligne = [x for x in (sortie or "").splitlines() if x.startswith("SERVI_OK")]
+    if rc != 0 or not ligne:
+        return False, "", il._derniere_ligne(sortie)
+    morceaux = ligne[-1].split(" ", 2)
+    return True, morceaux[1], morceaux[2]
+
+
+def essai_fabrication():
+    """(ok, texte) : fabrique un vrai vocal avec Piper, sur place, controle le format, l'efface."""
+    code = ("import os, shutil, time, jarvis_voix as v; t = time.time(); o = v.fabriquer_piper(v.parler(%r)); "
             "assert o, 'aucun fichier fabrique'; b = open(o, 'rb').read(); assert b[:4] == b'OggS' and len(b) > 3000, 'format inattendu'; "
             "shutil.rmtree(os.path.dirname(o), ignore_errors=True); print('VOCAL_OK %%d octets en %%.1f s' %% (len(b), time.time() - t))" % PHRASE_ESSAI)
     rc, sortie = il._python(code, delai=420)
@@ -250,6 +440,8 @@ def etat():
         print("Service %s : %s." % (JARVIS, "actif" if il._actif(JARVIS) else "arrete"))
     if os.path.isfile(MODULE):
         _module("etat", delai=60)
+    if os.path.isfile(MOTEUR_PY):
+        _moteur("etat")
     print("JARVIS_VOIX_ETAT : " + ("pose." if e == "retire" else "pas pose."))
     return 0
 
@@ -277,7 +469,12 @@ def annuler():
         else:
             print("ARRET : canal Telegram : %s. Rien n'a ete change dans ce fichier." % e)
             return 1
-    print("Le Python de la voix et la voix restent sur le disque. Pour liberer la place : rm -rf ~/.jarvis_voix")
+    if os.path.isfile(MODULE):
+        _noter(service=False)
+    if not SANS_SYSTEMD and os.path.exists(UNITE_MOTEUR):
+        il._sudo("systemctl", "disable", "--now", SERVICE_MOTEUR)
+        print("Service %s : %s." % (SERVICE_MOTEUR, "ATTENTION, encore actif (sudo systemctl stop %s)" % SERVICE_MOTEUR if il._actif(SERVICE_MOTEUR) else "arrete et retire du demarrage"))
+    print("Les Python des voix et les voix restent sur le disque. Pour liberer la place (2 Go environ avec Estelle) : rm -rf ~/.jarvis_voix")
     print("JARVIS_VOIX_RETRAIT : fait.")
     return 0
 
@@ -288,16 +485,19 @@ def installer():
     if not re.fullmatch(r"[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)", voix):
         print("ARRET : nom de voix inattendu (%s). Exemple : fr_FR-siwis-medium. Rien n'a ete change." % voix[:40])
         return 1
-    for c in (MODULE, METIERS, il.MODULE):
+    for c in (MODULE, METIERS, il.MODULE, MOTEUR_PY):
         if not os.path.isfile(c):
             print("ARRET : " + c + " introuvable. Rien n'a ete change.")
             return 1
-    erreur = il._compile(il._lire(MODULE), MODULE) or il._compile(il._lire(METIERS), METIERS)
+    erreur = il._compile(il._lire(MODULE), MODULE) or il._compile(il._lire(METIERS), METIERS) or il._compile(il._lire(MOTEUR_PY), MOTEUR_PY)
     if erreur:
         print("ARRET : " + erreur + ". Rien n'a ete change.")
         return 1
     if "jarvis_voix.dire_matin" not in il._lire(METIERS):
         print("ARRET : jarvis_metiers.py n'est pas la version qui sait parler. Rien n'a ete change.")
+        return 1
+    if "def demander_au_service" not in il._lire(MODULE) or "note AVANT la voix" not in il._lire(METIERS):
+        print("ARRET : jarvis_voix.py ou jarvis_metiers.py n'est pas la version qui va avec le service de fabrication. Rien n'a ete change.")
         return 1
     f = fichier_telegram()
     if not f:
@@ -321,8 +521,10 @@ def installer():
             print("ARRET : il reste %.1f Go de libre, il en faut %.1f pour la voix. Rien n'a ete change." % (libre, PLACE_MIN_GO))
             return 1
     memoire = io._memoire_disponible_go()
+    print("VPS : memoire %s, disponible %s ; disque libre %.1f Go." % (_memoire_totale(), "%.1f Go" % memoire if memoire is not None else "inconnue",
+                                                                       io._go_libres(os.path.expanduser("~"))))
     if memoire is not None and memoire < 0.4:
-        print("ATTENTION : il reste %.1f Go de memoire disponible ; la fabrication d'un vocal en demande environ 0,3." % memoire)
+        print("ATTENTION : il reste %.1f Go de memoire disponible ; la fabrication d'un vocal par Piper en demande environ 0,3." % memoire)
 
     # 1. les metiers d'abord, s'ils manquent (le resume du matin en depend)
     if not _metiers_poses():
@@ -352,10 +554,41 @@ def installer():
     if not ok:
         print("ARRET : la fabrication d'un vocal a rate (" + detail + "). Rien n'a ete change dans OpenJarvis ni dans le bot.")
         return 1
-    print("Vocal fabrique : " + detail + ".")
+    print("Vocal fabrique par Piper : " + detail + ".")
     _noter(pose=True, coupe=False, voix=voix, pose_le=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()))
 
-    # 5. le bloc dans le canal Telegram d'OpenJarvis
+    # 5. Estelle, si le VPS peut la porter
+    moteur = "piper"
+    if (os.environ.get("MOTEUR") or "pocket").strip().lower() == "piper":
+        print("Estelle : non demandee (MOTEUR=piper). La voix est Piper.")
+    else:
+        ok, detail = poser_pocket()
+        if ok:
+            moteur = "pocket"
+            print("Estelle : essai reussi (" + detail + ").")
+        else:
+            print("ESTELLE NON RETENUE : " + detail + ".")
+            print("La voix reste Piper. Rien d'autre n'est change ; relancer cette commande plus tard refait l'essai.")
+    _noter(moteur=moteur)
+
+    # 6. le service de fabrication : tout le calcul se fait chez lui
+    service = poser_service_moteur()
+    _noter(service=bool(service))
+    if service:
+        ok, servi, detail = moteur_servi()
+        if not ok:
+            _noter(service=False)
+            service = False
+            print("ATTENTION : le service de fabrication repond mais n'a rien fabrique (" + detail + ").")
+        else:
+            print("Service de fabrication : en marche. Vocal fabrique par %s : %s." % ("Estelle" if servi == "pocket" else "Piper", detail))
+            if moteur == "pocket" and servi != "pocket":
+                print("ATTENTION : Estelle n'a pas parle a travers le service, Piper a pris le relais. Detail : python3 jarvis_voix_moteur.py etat")
+    if not service:
+        print("ATTENTION : sans le service de fabrication, la voix est Piper, fabriquee sur place pour les reponses du chat ;")
+        print("le resume du matin ne sera PAS lu a voix haute (le service de lecture n'a que 300 Mo de memoire).")
+
+    # 7. le bloc dans le canal Telegram d'OpenJarvis
     chat = True
     if e == "deja":
         print("Canal Telegram d'OpenJarvis : bloc deja pose.")
@@ -375,16 +608,20 @@ def installer():
             print("Canal Telegram d'OpenJarvis : bloc %s. OpenJarvis : %s." % ("remis a jour" if e == "rafraichi" else "pose",
                   {"ok": "relance, il repond", "inactif": "il ne tournait pas", "saute": "relance sautee (SANS_REDEMARRAGE=1)"}[r]))
 
-    # 6. le service de lecture charge le nouveau jarvis_metiers.py
+    # 8. le service de lecture charge le nouveau jarvis_metiers.py
     if not SANS_SYSTEMD and il._actif(il.SERVICE):
         il._sudo("systemctl", "restart", il.SERVICE)
         time.sleep(3)
         print("Service %s : %s." % (il.SERVICE, "relance et actif" if il._actif(il.SERVICE) else "PAS actif (sudo journalctl -u %s -n 20 --no-pager)" % il.SERVICE))
 
-    # 7. vocal d'essai
+    # 9. vocal d'essai
     envoyer_essai()
     _module("etat", delai=60)
     print("Couper : JARVIS_VOIX=0 dans le .env | Voir : python3 installer_jarvis_voix.py etat | Retirer : python3 installer_jarvis_voix.py annuler")
+    print("Revenir a Piper : python3 installer_jarvis_voix.py piper | Reprendre Estelle : python3 installer_jarvis_voix.py estelle")
+    for cle in interrupteurs_coupes():
+        print("RAPPEL : %s=0 est dans le .env du bot : cette partie de la voix reste coupee tant que la ligne est la." % cle)
+    print("JARVIS_VOIX_MOTEUR : " + ("Estelle, Piper en secours." if moteur == "pocket" else "Piper."))
     print("JARVIS_VOIX_POSE : en place" + ("." if chat else " pour le resume du matin seulement."))
     return 0
 
@@ -397,7 +634,9 @@ if __name__ == "__main__":
         sys.exit(annuler())
     if mode == "essai":
         sys.exit(0 if envoyer_essai() else 1)
+    if mode in ("piper", "estelle"):
+        sys.exit(choisir("pocket" if mode == "estelle" else "piper"))
     if mode:
-        print("Usage : python3 installer_jarvis_voix.py [etat|essai|annuler]")
+        print("Usage : python3 installer_jarvis_voix.py [etat|essai|piper|estelle|annuler]")
         sys.exit(2)
     sys.exit(installer())

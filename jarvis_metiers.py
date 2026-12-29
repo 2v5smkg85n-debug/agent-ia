@@ -973,12 +973,16 @@ def matin(maintenant, poster=None, envoyer=None, force=False, vocal=None):
     d = etat()
     d["matin"] = {"jour": jour, "envoye": parti, "t": maintenant,
                   "essais": (int(m.get("essais") or 0) if m.get("jour") == jour else 0) + 1}
+    _sauver(d)                                    # note AVANT la voix : un arret pendant le vocal ne fait jamais renvoyer le resume
     if parti and (vocal or envoyer is None):      # la voix vient apres l'ecrit, jamais a sa place
         try:
-            d["matin"]["vocal"] = str((vocal or _vocal)(texte))[:40]
+            resultat = str((vocal or _vocal)(texte))[:40]
         except Exception:
-            d["matin"]["vocal"] = "erreur"
-    _sauver(d)
+            resultat = "erreur"
+        d = etat()
+        if (d.get("matin") or {}).get("jour") == jour:
+            d["matin"]["vocal"] = resultat
+            _sauver(d)
     return "envoye" if parti else "echec"
 
 

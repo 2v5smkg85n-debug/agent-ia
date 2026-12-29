@@ -6,8 +6,12 @@ jarvis_voix.py — Jarvis parle : le resume du matin et ses reponses Telegram ar
 LA DEMANDE (29/12/2026) : « C'est possible que Jarvis reponde en vocal », puis « Oui, construis les deux niveaux de voix ».
 
 COMMENT CA MARCHE
-  La voix est Piper, un programme libre qui tourne sur le VPS : aucun service payant, aucune cle, rien ne sort de la machine
-  avant l'envoi a Telegram. Piper vit dans son propre Python (~/.jarvis_voix/venv) : celui du bot n'est pas touche.
+  La voix se fabrique sur le VPS : aucun service payant, aucune cle, rien ne sort de la machine avant l'envoi a Telegram.
+  Deux moteurs, chacun dans son propre Python (~/.jarvis_voix) : celui du bot n'est pas touche.
+    - Estelle (Pocket TTS, de Kyutai) : la voix choisie le 29/12/2026 (« Je choisis la lettre B »), plus naturelle, plus lourde ;
+    - Siwis (Piper) : la premiere voix, legere, gardee EN SECOURS. Elle parle des qu'Estelle ne peut pas (memoire, panne).
+  Quand le service de fabrication est pose (jarvis_voix_moteur.py), tout le calcul se fait chez lui, sous son propre plafond
+  de memoire : ni OpenJarvis ni le service de lecture ne portent ce poids. Sans lui, Piper est lance directement, comme avant.
   1. Resume du matin  : apres le message ecrit, jarvis_metiers envoie une version courte lue a voix haute.
   2. Reponses du chat : un petit bloc pose dans OpenJarvis lance ce fichier apres chaque reponse ecrite (commande
                         « repondre »), sans attendre : la reponse ecrite n'est jamais retardee, et une panne de la voix
@@ -48,6 +52,19 @@ DELAI_SYNTHESE_S = 240
 ATTENTE_VERROU_S = 180
 MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 SUITE = " La suite est dans le message écrit."
+PORT_MOTEUR = 8019         # le service de fabrication n'ecoute que sur 127.0.0.1
+DELAI_MOTEUR_S = 420
+SERVICE_ABSENT = ("ConnectionRefusedError", "ConnectionResetError")
+PLAFOND_MIN_MO = 600       # sans le service : aucune fabrication dans un groupe systemd plus petit que ca
+DERNIER_MOTEUR = [""]      # le moteur qui a fabrique le dernier vocal de ce processus ("pocket", "piper" ou "")
+
+# Mots que chaque moteur dit mal, ecrits comme ils se prononcent. Piper lit « bot » comme « beau » (ecoute du 29/12/2026).
+PRONONCIATION = {
+    "piper": {"bot": "botte", "bots": "bottes"},
+    "pocket": {},
+}
+FEMININS = ("heure", "minute", "seconde", "position", "place", "fois", "crypto", "semaine", "journée", "action", "vente", "ouverture",
+            "perte", "hausse", "baisse", "alerte", "annonce", "leçon", "erreur", "bougie", "fiche", "ligne", "note", "conversation")
 
 
 # ------------------------------------------------------------------ reglages
@@ -93,6 +110,27 @@ def nom_voix():
 
 def chemin_voix():
     return os.path.join(maison(), nom_voix() + ".onnx")
+
+
+def moteur_choisi():
+    """'pocket' (Estelle) ou 'piper' (Siwis) : le moteur demande en premier."""
+    return "pocket" if str(etat().get("moteur") or "") == "pocket" else "piper"
+
+
+def python_pocket():
+    return os.path.join(maison(), "venv_pocket", "bin", "python")
+
+
+def port_moteur():
+    try:
+        return int(os.environ.get("JARVIS_VOIX_PORT") or etat().get("port") or PORT_MOTEUR)
+    except (TypeError, ValueError):
+        return PORT_MOTEUR
+
+
+def service_pose():
+    """True si la fabrication passe par le service (jarvis_voix_moteur.py)."""
+    return bool(etat().get("service"))
 
 
 def actif(niveau=None):
@@ -174,6 +212,91 @@ def parler(texte, maxi=MAX_CHAT):
     return t
 
 
+# ------------------------------------------------------------------ nombres en lettres et prononciation
+_U = ("zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize")
+_D = {20: "vingt", 30: "trente", 40: "quarante", 50: "cinquante", 60: "soixante"}
+
+
+def _sous_cent(n, feminin=False):
+    if n < 17:
+        return "une" if (n == 1 and feminin) else _U[n]
+    if n < 20:
+        return "dix-" + _U[n - 10]
+    if n < 70:
+        d, u = n // 10 * 10, n % 10
+        if u == 0:
+            return _D[d]
+        return _D[d] + (" et " + ("une" if feminin else "un") if u == 1 else "-" + _U[u])
+    if n < 80:
+        return "soixante et onze" if n == 71 else "soixante-" + _sous_cent(n - 60)
+    return "quatre-vingts" if n == 80 else "quatre-vingt-" + _sous_cent(n - 80, feminin)
+
+
+def _sous_mille(n, feminin=False):
+    c, r = divmod(n, 100)
+    if c == 0:
+        return _sous_cent(r, feminin)
+    tete = "cent" if c == 1 else _U[c] + " cent"
+    return tete + ("s" if c > 1 else "") if r == 0 else tete + " " + _sous_cent(r, feminin)
+
+
+def nombre_en_lettres(n, feminin=False):
+    """Un entier ecrit en toutes lettres (« 1071 » -> « mille soixante et onze »). Au-dela de 999 milliards : chiffre par chiffre."""
+    n = int(n)
+    if n < 0:
+        return "moins " + nombre_en_lettres(-n, feminin)
+    if n >= 10 ** 12:
+        return " ".join(_U[int(c)] for c in str(n))
+    if n == 0:
+        return "zéro"
+    morceaux = []
+    for valeur, nom in ((10 ** 9, "milliard"), (10 ** 6, "million")):
+        q, n = divmod(n, valeur)
+        if q:
+            morceaux.append(_sous_mille(q) + " " + nom + ("s" if q > 1 else ""))
+    q, n = divmod(n, 1000)
+    if q:
+        morceaux.append("mille" if q == 1 else re.sub(r"(cent|vingt)s$", r"\1", _sous_mille(q)) + " mille")
+    if n:
+        morceaux.append(_sous_mille(n, feminin))
+    return " ".join(morceaux)
+
+
+def _ordinal(n):
+    if n == 1:
+        return "premier"
+    mot = nombre_en_lettres(n)
+    mot = mot[:-1] if mot.endswith("e") else mot + "u" if mot.endswith("cinq") else mot[:-1] + "v" if mot.endswith("neuf") else mot
+    return re.sub(r"s$", "", mot) + "ième" if not mot.endswith(("u", "v")) else mot + "ième"
+
+
+def chiffres_en_lettres(texte):
+    """Tous les nombres du texte en toutes lettres : certains moteurs (Pocket TTS) lisent mal les chiffres."""
+    t = str(texte or "")
+    t = re.sub(r"\b1(?:ère|ere|re)\b", "première", t)
+    t = re.sub(r"\b(\d{1,4})(?:er|ème|eme|e)\b", lambda m: _ordinal(int(m.group(1))), t)
+
+    def un(m):
+        chiffres = m.group(0)
+        if (len(chiffres) > 1 and chiffres[0] == "0") or len(chiffres) > 12:      # « 02 », numeros longs : chiffre par chiffre
+            return " " + " ".join(_U[int(c)] for c in chiffres) + " "
+        suite = t[m.end():m.end() + 16].lstrip().lower()
+        return " " + nombre_en_lettres(int(chiffres), suite.startswith(FEMININS)) + " "
+
+    t = re.sub(r"\d+", un, t)
+    t = re.sub(r"\s+([.,;:!?)])", r"\1", t)
+    t = re.sub(r"\(\s+", "(", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def pour_moteur(texte, moteur):
+    """Le texte tel qu'il est donne a un moteur : mots ecrits comme ils se prononcent, nombres en lettres pour Pocket TTS."""
+    t = str(texte or "")
+    for mot, dit in (PRONONCIATION.get(moteur) or {}).items():
+        t = re.sub(r"(?<![\w'-])%s(?![\w-])" % re.escape(mot), dit, t, flags=re.I)
+    return chiffres_en_lettres(t) if moteur == "pocket" else t
+
+
 def _rubrique(ligne):
     """True pour un titre de rubrique du resume (ecrit en capitales, avec ou sans precision entre parentheses)."""
     tete = ligne.split("(")[0].strip()
@@ -243,16 +366,17 @@ def _encoder_ici(wav, ogg):
     return 0
 
 
-def fabriquer(texte, dossier=None):
-    """Chemin d'un fichier OGG/Opus qui dit `texte`, ou None. L'appelant efface le fichier (et son dossier s'il est temporaire)."""
+def fabriquer_piper(texte, dossier=None):
+    """Chemin d'un fichier OGG/Opus qui dit `texte` avec Piper, ou None. L'appelant efface le fichier (et son dossier s'il est temporaire)."""
     if not texte or not os.path.exists(python_voix()) or not os.path.exists(chemin_voix()):
         return None
     cree = dossier is None
     dossier = dossier or tempfile.mkdtemp(prefix="jarvis_voix_")
     wav, ogg = os.path.join(dossier, "voix.wav"), os.path.join(dossier, "voix.ogg")
     ok = False
+    dit = pour_moteur(texte, "piper")
     for module in ("piper", "piper_tts"):            # le paquet a change de nom d'une version a l'autre
-        if _lancer([python_voix(), "-W", "ignore", "-m", module, "-m", chemin_voix(), "-f", wav], entree=texte.encode("utf-8")):
+        if _lancer([python_voix(), "-W", "ignore", "-m", module, "-m", chemin_voix(), "-f", wav], entree=dit.encode("utf-8")):
             ok = os.path.exists(wav) and os.path.getsize(wav) > 2000
             if ok:
                 break
@@ -265,6 +389,83 @@ def fabriquer(texte, dossier=None):
         if cree:
             shutil.rmtree(dossier, ignore_errors=True)
         return None
+    return ogg
+
+
+def demander_au_service(texte, delai=DELAI_MOTEUR_S, ouvrir=None):
+    """(octets OGG/Opus, moteur) fabriques par le service local, ou (None, raison). Ne leve jamais."""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:%d/dire" % port_moteur(), data=json.dumps({"texte": texte}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        with (ouvrir or urllib.request.urlopen)(req, timeout=delai) as r:
+            son = r.read()
+            moteur = str(r.headers.get("X-Moteur") or "")
+        if son[:4] != b"OggS" or len(son) < 500:
+            return None, "reponse inattendue du service"
+        return son, moteur
+    except Exception as e:
+        cause = getattr(e, "reason", None)           # urllib enveloppe le refus de connexion dans URLError
+        return None, type(cause).__name__ if isinstance(cause, Exception) else type(e).__name__
+
+
+def plafond_memoire_mo(lire=None):
+    """Plafond de memoire (Mo) du groupe systemd dans lequel tourne ce processus, ou None s'il n'y en a pas."""
+    def _lire(chemin):
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    lire = lire or _lire
+    try:
+        groupe = [x.split("::", 1)[1].strip() for x in lire("/proc/self/cgroup").splitlines() if x.startswith("0::")][0]
+    except Exception:
+        return None
+    plus_bas = None
+    while groupe and groupe != "/":
+        try:
+            v = lire("/sys/fs/cgroup" + groupe + "/memory.max").strip()
+            if v.isdigit():
+                plus_bas = int(v) // 1048576 if plus_bas is None else min(plus_bas, int(v) // 1048576)
+        except Exception:
+            pass
+        groupe = groupe.rsplit("/", 1)[0]
+    return plus_bas
+
+
+def _piper_sur_place(texte, dossier):
+    """Piper dans ce processus, sauf si son groupe systemd est trop petit pour lui (ex. le service de lecture, 300 Mo)."""
+    plafond = plafond_memoire_mo()
+    if plafond is not None and plafond < PLAFOND_MIN_MO:
+        DERNIER_MOTEUR[0] = "plafond"
+        return None
+    ogg = fabriquer_piper(texte, dossier)
+    DERNIER_MOTEUR[0] = "piper" if ogg else ""
+    return ogg
+
+
+def fabriquer(texte, dossier=None):
+    """Chemin d'un fichier OGG/Opus qui dit `texte`, ou None. L'appelant efface le fichier (et son dossier s'il est temporaire).
+    Avec le service de fabrication : c'est lui qui calcule (Estelle, sinon Piper). Sans lui, ou s'il ne repond pas du tout :
+    Piper, ici meme, quand la memoire accordee a ce processus le permet."""
+    DERNIER_MOTEUR[0] = ""
+    if not texte:
+        return None
+    if not service_pose():
+        return _piper_sur_place(texte, dossier)
+    son, moteur = demander_au_service(texte)
+    if not son:
+        if moteur in SERVICE_ABSENT:                 # personne sur le port : le service est arrete. Un refus (503) ou une lenteur ne passent pas ici.
+            return _piper_sur_place(texte, dossier)
+        return None
+    cree = dossier is None
+    dossier = dossier or tempfile.mkdtemp(prefix="jarvis_voix_")
+    ogg = os.path.join(dossier, "voix.ogg")
+    try:
+        with open(ogg, "wb") as f:
+            f.write(son)
+    except OSError:
+        if cree:
+            shutil.rmtree(dossier, ignore_errors=True)
+        return None
+    DERNIER_MOTEUR[0] = moteur
     return ogg
 
 
@@ -374,7 +575,7 @@ def dire(texte_a_dire, chats=None, poster=None, fabrique=None, attente=ATTENTE_V
 def _noter(quoi, resultat):
     try:
         d = etat()
-        d["dernier"] = {"quoi": quoi, "resultat": resultat, "t": time.time()}
+        d["dernier"] = {"quoi": quoi, "resultat": resultat, "t": time.time(), "moteur": DERNIER_MOTEUR[0] if resultat == "envoye" or DERNIER_MOTEUR[0] == "plafond" else ""}
         d["compte"] = dict(d.get("compte") or {}, **{resultat: int((d.get("compte") or {}).get(resultat) or 0) + 1})
         _sauver(d)
     except Exception:
@@ -416,11 +617,14 @@ def texte_etat(maintenant=None):
         branche = False
     return "\n".join([
         "Voix de Jarvis : " + ("posee" if d.get("pose") else "PAS posee") + (", COUPEE" if d.get("coupe") or not _oui("JARVIS_VOIX") else "") + ".",
-        "Voix : %s (%s)." % (nom_voix(), "fichier present" if os.path.exists(chemin_voix()) else "FICHIER ABSENT"),
-        "Python de la voix : " + ("present" if os.path.exists(python_voix()) else "ABSENT") + ".",
+        "Voix demandee : " + ("Estelle (Pocket TTS), Piper en secours" if moteur_choisi() == "pocket" else "Siwis (Piper)") + ".",
+        "Estelle : " + ("installee" if os.path.exists(python_pocket()) else "pas installee") + ". Piper : %s (%s), Python %s." % (
+            nom_voix(), "fichier present" if os.path.exists(chemin_voix()) else "FICHIER ABSENT", "present" if os.path.exists(python_voix()) else "ABSENT"),
+        "Fabrication : " + ("par le service jarvis_voix_moteur (port %d)" % port_moteur() if service_pose() else "directe, sans service (Piper seulement)") + ".",
         "Resume du matin en vocal : " + ("oui" if actif("MATIN") else "non") + ". Reponses du chat en vocal : " + ("oui" if actif("CHAT") else "non") + ".",
         "Telegram de Jarvis : " + ("branche" if branche else "pas branche, aucun vocal ne peut partir") + ".",
-        "Dernier vocal : " + (("%s, %s, il y a %d min" % (der.get("quoi"), der.get("resultat"), max(0, int(maintenant - float(der.get("t") or 0)) // 60))) if der else "aucun") + ".",
+        "Dernier vocal : " + (("%s, %s%s, il y a %d min" % (der.get("quoi"), der.get("resultat"), {"pocket": " par Estelle", "piper": " par Piper", "plafond": " (memoire du service appelant trop petite, service de fabrication absent)"}.get(der.get("moteur"), ""),
+                                                           max(0, int(maintenant - float(der.get("t") or 0)) // 60))) if der else "aucun") + ".",
         "Compte : " + (", ".join("%s %d" % kv for kv in sorted((d.get("compte") or {}).items())) or "rien") + "."])
 
 

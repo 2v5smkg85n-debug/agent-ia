@@ -15,7 +15,9 @@ import installer_jarvis_voix as INST  # noqa: E402
 import jarvis_lecteur as JL  # noqa: E402
 import jarvis_metiers as JM  # noqa: E402
 import jarvis_voix as JV  # noqa: E402
+import jarvis_voix_moteur as MO  # noqa: E402
 
+VRAI_POSER_POCKET = INST.poser_pocket
 JETON = "1234567890:AAH9xyzABCDEFGHIJKLMNOPQRSTUVWX_1234"
 
 MATIN = """Bonjour. Relevé du bot du 29/12 à 08:00 (heure de Paris). Les chiffres sont calculés par un programme à partir des fichiers du bot ; seules les lignes signées Jarvis sont des commentaires.
@@ -79,8 +81,10 @@ def dossier(tmp_path, monkeypatch):
     monkeypatch.setattr(JM, "ETAT", str(bot / "jarvis_metiers.json"))
     monkeypatch.setattr(JV, "ETAT", str(bot / "jarvis_voix.json"))
     monkeypatch.setenv("HOME", str(maison))
+    monkeypatch.setattr(JV, "DERNIER_MOTEUR", [""])
     for cle in ("JARVIS_VOIX", "JARVIS_VOIX_CHAT", "JARVIS_VOIX_MATIN", "JARVIS_TELEGRAM_API", "JARVIS_METIERS", "JARVIS_LECTEUR",
-                "JARVIS_MATIN", "JARVIS_MATIN_HEURE", "VOIX"):
+                "JARVIS_MATIN", "JARVIS_MATIN_HEURE", "VOIX", "MOTEUR", "JARVIS_VOIX_PORT", "JARVIS_VOIX_REPOS_S", "JARVIS_VOIX_MEMOIRE_MIN_MO",
+                "JARVIS_VOIX_FILS"):
         monkeypatch.delenv(cle, raising=False)
     return bot
 
@@ -424,7 +428,7 @@ def test_le_bloc_ne_casse_jamais_l_envoi(tmp_path):
 @pytest.fixture
 def pose(dossier, tmp_path, monkeypatch):
     """Un faux VPS : dossier du bot avec les modules, OpenJarvis avec son canal Telegram, tout le reste remplace."""
-    for nom in ("jarvis_voix.py", "jarvis_metiers.py", "jarvis_lecteur.py"):
+    for nom in ("jarvis_voix.py", "jarvis_metiers.py", "jarvis_lecteur.py", "jarvis_voix_moteur.py"):
         with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
             (dossier / nom).write_text(f.read(), encoding="utf-8")
     canal = tmp_path / "telegram.py"
@@ -432,6 +436,11 @@ def pose(dossier, tmp_path, monkeypatch):
     monkeypatch.setattr(INST, "RACINE", str(dossier))
     monkeypatch.setattr(INST, "MODULE", str(dossier / "jarvis_voix.py"))
     monkeypatch.setattr(INST, "METIERS", str(dossier / "jarvis_metiers.py"))
+    monkeypatch.setattr(INST, "MOTEUR_PY", str(dossier / "jarvis_voix_moteur.py"))
+    monkeypatch.setattr(INST, "poser_pocket", lambda: (True, "chargement 4 s, phrase 2.9 s, memoire au pic 1033 Mo"))
+    monkeypatch.setattr(INST, "poser_service_moteur", lambda: True)
+    monkeypatch.setattr(INST, "moteur_servi", lambda: (True, JV.moteur_choisi(), "52000 octets en 3.4 s"))
+    monkeypatch.setattr(INST, "_moteur", lambda *a, **k: 0)
     monkeypatch.setattr(INST, "DOSSIER_SAUVEGARDE", str(dossier / "sauvegardes" / "jarvis_voix"))
     monkeypatch.setattr(IL, "MODULE", str(dossier / "jarvis_lecteur.py"))
     monkeypatch.setattr(INST, "SANS_SYSTEMD", True)
@@ -454,6 +463,8 @@ def test_installer_pose_puis_annule(pose, capsys):
     texte = pose["canal"].read_text(encoding="utf-8")
     assert INST.retirer_bloc(texte) == (CANAL, "retire") and str(pose["bot"] / "jarvis_voix.py") in texte and sys.executable in texte
     assert JV.etat()["pose"] is True and JV.etat()["coupe"] is False and JV.etat()["voix"] == "fr_FR-siwis-medium"
+    assert JV.etat()["moteur"] == "pocket" and JV.etat()["service"] is True and "JARVIS_VOIX_MOTEUR : Estelle, Piper en secours." in sortie
+    assert "Vocal fabrique par Estelle" in sortie and "ESTELLE NON RETENUE" not in sortie
     assert len(pose["relances"]) == 1
     sauvegardes = os.listdir(str(pose["bot"] / "sauvegardes" / "jarvis_voix"))
     assert len(sauvegardes) == 1
@@ -463,6 +474,7 @@ def test_installer_pose_puis_annule(pose, capsys):
     assert INST.annuler() == 0
     assert "JARVIS_VOIX_RETRAIT : fait." in capsys.readouterr().out
     assert pose["canal"].read_text(encoding="utf-8") == CANAL and JV.etat()["coupe"] is True and len(pose["relances"]) == 2
+    assert JV.etat()["service"] is False and JV.etat()["moteur"] == "pocket"                                        # le choix de la voix survit au retrait
     assert INST.annuler() == 0 and "aucun bloc a retirer" in capsys.readouterr().out and len(pose["relances"]) == 2
     assert INST.installer() == 0 and JV.etat()["coupe"] is False                                                    # nouvelle pose apres retrait
     assert INST.retirer_bloc(pose["canal"].read_text(encoding="utf-8"))[1] == "retire"
@@ -514,9 +526,398 @@ def test_installer_change_de_voix(pose, monkeypatch):
 
 
 def test_aucun_secret_dans_les_fichiers_de_la_voix():
-    for nom in ("jarvis_voix.py", "installer_jarvis_voix.py"):
+    for nom in ("jarvis_voix.py", "installer_jarvis_voix.py", "jarvis_voix_moteur.py"):
         with open(os.path.join(RACINE, nom), encoding="utf-8") as f:
             texte = f.read()
         import re
         assert not re.search(r"\d{5,}:[\w-]{25,}|\b(sk|gsk|nvapi|pplx|xai)[-_][\w\-]{12,}", texte), nom + " contient quelque chose qui ressemble a un secret"
         assert "print(jeton" not in texte and "journal_erreurs.json" not in texte
+
+
+# ================================================================== la voix Estelle (Pocket TTS) et le service de fabrication
+@pytest.mark.parametrize("n, lettres", [
+    (0, "zéro"), (1, "un"), (16, "seize"), (17, "dix-sept"), (21, "vingt et un"), (70, "soixante-dix"), (71, "soixante et onze"),
+    (80, "quatre-vingts"), (81, "quatre-vingt-un"), (91, "quatre-vingt-onze"), (99, "quatre-vingt-dix-neuf"), (100, "cent"),
+    (101, "cent un"), (200, "deux cents"), (201, "deux cent un"), (1000, "mille"), (1071, "mille soixante et onze"),
+    (2026, "deux mille vingt-six"), (80000, "quatre-vingt mille"), (200000, "deux cent mille"), (1000000, "un million"),
+    (2500000, "deux millions cinq cent mille"), (-3, "moins trois"),
+])
+def test_nombre_en_lettres(n, lettres):
+    assert JV.nombre_en_lettres(n) == lettres
+
+
+def test_nombre_en_lettres_feminin_et_trop_long():
+    assert JV.nombre_en_lettres(1, True) == "une" and JV.nombre_en_lettres(21, True) == "vingt et une" and JV.nombre_en_lettres(71, True) == "soixante et onze"
+    assert JV.nombre_en_lettres(10 ** 12 + 5) == "un zéro zéro zéro zéro zéro zéro zéro zéro zéro zéro zéro cinq"
+
+
+@pytest.mark.parametrize("ecrit, dit", [
+    ("Le bot a 2 positions et 820 euros 50.", "Le bot a deux positions et huit cent vingt euros cinquante."),
+    ("Il est 1 heure, 21 minutes, 1 position, 1 euro.", "Il est une heure, vingt et une minutes, une position, un euro."),
+    ("AVAX: moins 1 euro 02 (moins 2 virgule 1 pour cent).", "AVAX: moins un euro zéro deux (moins deux virgule un pour cent)."),
+    ("Le 1er janvier, la 2e place, le 9ème agent, le 5e.", "Le premier janvier, la deuxième place, le neuvième agent, le cinquième."),
+    ("L'agent 1071 a vu 41 refus.", "L'agent mille soixante et onze a vu quarante et un refus."),
+    ("Aucun chiffre ici.", "Aucun chiffre ici."),
+    ("", ""),
+])
+def test_chiffres_en_lettres(ecrit, dit):
+    assert JV.chiffres_en_lettres(ecrit) == dit
+    assert not any(c.isdigit() for c in JV.chiffres_en_lettres(ecrit))
+
+
+def test_pour_moteur():
+    assert JV.pour_moteur("Le bot a 2 bots. Robot, bottes, sabot.", "piper") == "Le botte a 2 bottes. Robot, bottes, sabot."     # Piper dit « bot » comme « beau »
+    assert JV.pour_moteur("Le bot a 2 positions.", "pocket") == "Le bot a deux positions."                                         # Estelle : mots intacts, nombres en lettres
+    assert not any(c.isdigit() for c in JV.pour_moteur(JV.resume_parle(MATIN), "pocket"))
+
+
+class _Reponse:
+    def __init__(self, corps, moteur="pocket"):
+        self.corps, self.headers = corps, {"X-Moteur": moteur}
+
+    def read(self):
+        return self.corps
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_demander_au_service(dossier):
+    vues = []
+
+    def ouvrir(req, timeout=0):
+        vues.append((req.full_url, json.loads(req.data.decode("utf-8")), timeout))
+        return _Reponse(b"OggS" + b"x" * 900, "pocket")
+    assert JV.demander_au_service("Bonjour.", ouvrir=ouvrir) == (b"OggS" + b"x" * 900, "pocket")
+    assert vues == [("http://127.0.0.1:8019/dire", {"texte": "Bonjour."}, JV.DELAI_MOTEUR_S)]
+    assert JV.demander_au_service("Bonjour.", ouvrir=lambda req, timeout=0: _Reponse(b"<html>")) == (None, "reponse inattendue du service")
+    assert JV.demander_au_service("Bonjour.", ouvrir=lambda req, timeout=0: 1 / 0) == (None, "ZeroDivisionError")
+    JV._sauver({"port": 8123})
+    assert JV.port_moteur() == 8123
+
+
+def test_fabriquer_par_le_service_et_replis(dossier, tmp_path, monkeypatch):
+    _poser(service=True, moteur="pocket")
+    monkeypatch.setattr(JV, "demander_au_service", lambda texte, **k: (b"OggS" + b"y" * 800, "pocket"))
+    piper = []
+    monkeypatch.setattr(JV, "fabriquer_piper", lambda texte, d=None: piper.append(texte) or None)
+    ogg = JV.fabriquer("Bonjour.", str(tmp_path))
+    assert ogg == str(tmp_path / "voix.ogg") and open(ogg, "rb").read(4) == b"OggS" and JV.DERNIER_MOTEUR[0] == "pocket" and piper == []
+    monkeypatch.setattr(JV, "demander_au_service", lambda texte, **k: (None, "HTTPError"))      # le service a dit non : Piper a deja ete essaye chez lui
+    assert JV.fabriquer("Bonjour.") is None and piper == [] and JV.DERNIER_MOTEUR[0] == ""
+    monkeypatch.setattr(JV, "demander_au_service", lambda texte, **k: (None, "TimeoutError"))
+    assert JV.fabriquer("Bonjour.") is None and piper == []
+    monkeypatch.setattr(JV, "demander_au_service", lambda texte, **k: (None, "ConnectionRefusedError"))      # service arrete : Piper, sur place
+    monkeypatch.setattr(JV, "plafond_memoire_mo", lambda lire=None: None)
+    assert JV.fabriquer("Bonjour.") is None and piper == ["Bonjour."]
+    monkeypatch.setattr(JV, "plafond_memoire_mo", lambda lire=None: 300)                                     # ... sauf dans un groupe trop petit
+    assert JV.fabriquer("Bonjour.") is None and piper == ["Bonjour."] and JV.DERNIER_MOTEUR[0] == "plafond"
+
+
+def test_plafond_memoire():
+    fichiers = {"/proc/self/cgroup": "0::/system.slice/jarvis_lecteur.service\n",
+                "/sys/fs/cgroup/system.slice/jarvis_lecteur.service/memory.max": "314572800\n", "/sys/fs/cgroup/system.slice/memory.max": "max\n"}
+    assert JV.plafond_memoire_mo(lambda c: fichiers[c]) == 300
+    fichiers["/sys/fs/cgroup/system.slice/jarvis_lecteur.service/memory.max"] = "max\n"
+    assert JV.plafond_memoire_mo(lambda c: fichiers[c]) is None
+    fichiers["/sys/fs/cgroup/system.slice/memory.max"] = "209715200\n"
+    assert JV.plafond_memoire_mo(lambda c: fichiers[c]) == 200                                  # le plafond d'un groupe parent compte aussi
+    assert JV.plafond_memoire_mo(lambda c: {"/proc/self/cgroup": "0::/\n"}[c]) is None
+    assert JV.plafond_memoire_mo(lambda c: 1 / 0) is None
+
+
+def test_sans_service_le_lecteur_ne_fabrique_jamais_sur_place(dossier, tmp_path, monkeypatch):
+    """Le defaut de la version du 29/12 au matin : Piper (250 Mo) dans le service de lecture (plafond 300 Mo)."""
+    _poser()
+    _brancher(tmp_path)
+    piper = []
+    monkeypatch.setattr(JV, "fabriquer_piper", lambda texte, d=None: piper.append(texte) or None)
+    monkeypatch.setattr(JV, "plafond_memoire_mo", lambda lire=None: 300)
+    assert JV.dire_matin(MATIN) == "fabrication ratee" and piper == []
+    assert "memoire du service appelant trop petite" in JV.texte_etat()
+    monkeypatch.setattr(JV, "plafond_memoire_mo", lambda lire=None: 1500)                      # OpenJarvis : assez de place pour Piper
+    assert JV.repondre("111", "Bonjour.") == "fabrication ratee" and len(piper) == 1
+
+
+def test_matin_enregistre_avant_de_parler(dossier, tmp_path, monkeypatch):
+    """Si le service est arrete pendant le vocal, le resume ecrit ne doit jamais repartir a la relance."""
+    monkeypatch.setattr(JM, "texte_matin", lambda maintenant, poster=None, commentaires=True: MATIN)
+    monkeypatch.setattr(JM, "_telegram", lambda: (JETON, ["111"]))
+    maintenant = time.time()
+    ecrits, vus = [], []
+
+    def vocal(t):
+        vus.append(dict(JM.etat().get("matin") or {}))
+        raise SystemExit("arret pendant le vocal")                                              # ce que ferait un arret brutal du service
+    with pytest.raises(SystemExit):
+        JM.matin(maintenant, envoyer=lambda t: ecrits.append(t) or True, force=True, vocal=vocal)
+    assert len(ecrits) == 1 and vus and vus[0].get("jour") and "vocal" not in vus[0]            # l'etat etait deja sur le disque
+    assert JM.etat()["matin"]["jour"] == vus[0]["jour"]
+    resultat = JM.matin(maintenant, envoyer=lambda t: ecrits.append(t) or True, vocal=lambda t: "envoye")
+    assert len(ecrits) == 1 and resultat != "envoye"                                            # a la relance : rien ne repart
+
+
+# ------------------------------------------------------------------ le moteur (service)
+class _Tuyau:
+    """La sortie du faux ouvrier : se lit ligne a ligne, attend la suivante, se termine quand l'ouvrier s'arrete."""
+
+    def __init__(self):
+        import queue
+        self.q = queue.Queue()
+
+    def __iter__(self):
+        while True:
+            ligne = self.q.get()
+            if ligne is None:
+                return
+            yield ligne
+
+
+class _FauxOuvrier:
+    """Tient lieu du Python d'Estelle : repond comme l'ouvrier, sans rien charger."""
+
+    def __init__(self, pret=True, ok=True, meurt_apres=None):
+        self.lu, self.vivant, self.ok, self.meurt_apres = [], True, ok, meurt_apres
+        self.stdout = _Tuyau()
+        self.stdin = self
+        self.stdout.q.put(json.dumps({"pret": True, "t": 0.1} if pret else {"pret": False, "raison": "ImportError : pocket_tts"}) + "\n")
+        if not pret:
+            self._finir()
+
+    def _finir(self):
+        if self.vivant:
+            self.vivant = False
+            self.stdout.q.put(None)
+
+    # --- cote entree
+    def write(self, ligne):
+        if not self.vivant:
+            raise BrokenPipeError()
+        d = json.loads(ligne)
+        self.lu.append(d["texte"])
+        if self.meurt_apres is not None and len(self.lu) > self.meurt_apres:
+            return self._finir()
+        if self.ok:
+            with open(d["wav"], "wb") as f:
+                f.write(b"RIFF" + b"w" * 4000)
+        self.stdout.q.put(json.dumps({"ok": self.ok, "raison": "" if self.ok else "ValueError : son trop court"}) + "\n")
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self._finir()
+
+    # --- cote processus
+    def poll(self):
+        return None if self.vivant else 0
+
+    def wait(self, timeout=None):
+        self._finir()
+        return 0
+
+    def kill(self):
+        self._finir()
+
+
+@pytest.fixture
+def moteur(dossier, tmp_path, monkeypatch):
+    os.makedirs(os.path.join(JV.maison(), "venv_pocket", "bin"))
+    open(JV.python_pocket(), "w").close()
+    _poser(moteur="pocket", service=True)
+    lances, piper, memoire, temps, options = [], [], [4000], [1000.0], {}
+
+    def lancer():
+        lances.append(_FauxOuvrier(**options))
+        return lances[-1]
+
+    def faux_piper(texte, d):
+        piper.append(texte)
+        chemin = os.path.join(d, "voix.ogg")
+        with open(chemin, "wb") as f:
+            f.write(b"OggS" + b"p" * 700)
+        return chemin
+
+    def encoder(wav, ogg):
+        with open(ogg, "wb") as f:
+            f.write(b"OggS" + b"e" * 700)
+        return True
+    m = MO.Moteur(lancer=lancer, memoire=lambda: memoire[0], piper=faux_piper, encoder=encoder, horloge=lambda: temps[0])
+    return {"m": m, "lances": lances, "piper": piper, "memoire": memoire, "temps": temps, "options": options}
+
+
+def test_moteur_estelle_puis_repos(moteur):
+    m = moteur["m"]
+    son, nom, detail = m.fabriquer("Le bot a 2 positions.")
+    assert son[:4] == b"OggS" and nom == "pocket" and detail == "" and moteur["piper"] == []
+    assert moteur["lances"][-1].lu == ["Le bot a deux positions."]                              # nombres en lettres pour Estelle, « bot » intact
+    assert m.vivant() and m.etat()["estelle_chargee"] is True and m.etat()["compte"] == {"pocket": 1}
+    m.fabriquer("Encore une phrase.")
+    assert len(moteur["lances"]) == 1                                                           # le meme ouvrier sert deux fois
+    moteur["temps"][0] += MO.repos_s() - 1
+    assert m.veiller() is False and m.vivant()
+    moteur["temps"][0] += 2
+    assert m.veiller() is True and not m.vivant() and m.etat()["estelle_chargee"] is False      # au repos : memoire rendue
+    assert m.veiller() is False
+    son, nom, _ = m.fabriquer("Retour.")
+    assert nom == "pocket" and len(moteur["lances"]) == 2                                       # relance a la demande
+
+
+def test_moteur_memoire_insuffisante_piper_parle(moteur):
+    m = moteur["m"]
+    moteur["memoire"][0] = 900
+    son, nom, detail = m.fabriquer("Le bot a 2 positions.")
+    assert son[:4] == b"OggS" and nom == "piper" and "memoire disponible 900 Mo, il en faut 1400" in detail
+    assert moteur["lances"] == [] and moteur["piper"] == ["Le bot a 2 positions."] and not m.vivant()      # Estelle n'a meme pas ete lancee
+    moteur["memoire"][0] = None                                                                  # mesure impossible : on essaie Estelle
+    assert m.fabriquer("Bonjour.")[1] == "pocket"
+
+
+def test_moteur_ouvrier_mort_ou_en_panne(moteur):
+    m = moteur["m"]
+    moteur["options"].update(meurt_apres=1)
+    assert m.fabriquer("Une.")[1] == "pocket"
+    son, nom, detail = m.fabriquer("Deux.")                                                      # l'ouvrier est arrete en pleine phrase (memoire ?)
+    assert nom == "piper" and "arrete en cours de phrase" in detail and not m.vivant() and moteur["piper"] == ["Deux."]
+    moteur["options"].clear()
+    assert m.fabriquer("Trois.")[1] == "pocket" and len(moteur["lances"]) == 2                   # un ouvrier neuf a la demande suivante
+    m.arreter()
+    moteur["options"].update(pret=False)
+    son, nom, detail = m.fabriquer("Quatre.")
+    assert nom == "piper" and "ImportError" in detail
+    moteur["options"].clear()
+    moteur["options"].update(ok=False)
+    son, nom, detail = m.fabriquer("Cinq.")
+    assert nom == "piper" and "son trop court" in detail and m.vivant()                          # une phrase ratee ne tue pas l'ouvrier
+
+
+def test_moteur_piper_demande_ou_tout_en_panne(moteur):
+    m = moteur["m"]
+    JV._sauver(dict(JV.etat(), moteur="piper"))                                                  # le reglage est relu a chaque demande
+    assert m.fabriquer("Bonjour.")[1] == "piper" and moteur["lances"] == []
+    m.piper = lambda texte, d: None
+    assert m.fabriquer("Bonjour.") == (None, "", "Piper n'a rien fabrique") and m.etat()["compte"] == {"piper": 1, "rate": 1}
+    assert m.fabriquer("   ") == (None, "", "rien a dire")
+    os.remove(JV.python_pocket())
+    JV._sauver(dict(JV.etat(), moteur="pocket"))
+    m.piper = lambda texte, d: None
+    assert m.fabriquer("Bonjour.") == (None, "", "Estelle n'est pas installee")
+
+
+def test_service_http(moteur, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+    serveurs = []
+    fil = threading.Thread(target=MO.servir, kwargs={"port": 0, "moteur": moteur["m"], "pret": serveurs.append}, daemon=True)
+    fil.start()
+    for _ in range(100):
+        if serveurs:
+            break
+        time.sleep(0.05)
+    port = serveurs[0].server_address[1]
+    assert serveurs[0].server_address[0] == "127.0.0.1"                                          # jamais ouvert sur l'exterieur
+    monkeypatch.setenv("JARVIS_VOIX_PORT", str(port))
+    try:
+        d = MO.demander_etat()
+        assert d["service"] == "jarvis_voix_moteur" and d["moteur"] == "pocket" and d["estelle_chargee"] is False
+        son, nom = JV.demander_au_service("Le bot a 2 positions.")
+        assert son[:4] == b"OggS" and nom == "pocket"
+        t = MO.texte_etat()
+        assert "repond" in t and "Estelle 1" in t and "chargee en memoire" in t and "Le bot" not in t
+        moteur["m"].piper = lambda texte, d: None
+        moteur["memoire"][0] = 100
+        moteur["m"].arreter()
+        assert JV.demander_au_service("Bonjour.") == (None, "HTTPError")                         # rien fabrique : 503
+        for chemin, corps, code in (("/dire", b"pas du json", 400), ("/autre", b"{}", 404), ("/dire", b"", 400)):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d%s" % (port, chemin), data=corps), timeout=10)
+            assert e.value.code == code
+    finally:
+        serveurs[0].shutdown()
+        fil.join(timeout=10)
+    assert MO.demander_etat(2) is None and "ne repond pas" in MO.texte_etat()
+    assert JV.demander_au_service("Bonjour.", delai=3) == (None, "ConnectionRefusedError")
+
+
+def test_reglages_du_moteur(dossier, monkeypatch):
+    assert MO.repos_s() == 300 and MO.memoire_min_mo() == 1400 and 1 <= MO.fils() <= 4
+    (dossier / ".env").write_text("JARVIS_VOIX_REPOS_S=5\nJARVIS_VOIX_MEMOIRE_MIN_MO=2000\nJARVIS_VOIX_FILS=1\n", encoding="utf-8")
+    assert MO.repos_s() == 20 and MO.memoire_min_mo() == 2000 and MO.fils() == 1                # plancher de 20 s pour le repos
+    assert "HF_HUB_OFFLINE" not in MO.env_ouvrier()
+    JV._sauver({"pocket_telecharge": True})
+    e = MO.env_ouvrier()
+    assert e["HF_HUB_OFFLINE"] == "1" and e["HF_HOME"] == os.path.join(JV.maison(), "modeles") and e["OMP_NUM_THREADS"] == "1"
+
+
+# ------------------------------------------------------------------ l'installateur et Estelle
+def test_installer_estelle_non_retenue_piper_reste(pose, monkeypatch, capsys):
+    monkeypatch.setattr(INST, "poser_pocket", lambda: (False, "il reste 900 Mo de memoire disponible, Estelle en demande 1400 pour etre chargee"))
+    assert INST.installer() == 0
+    sortie = capsys.readouterr().out
+    assert "ESTELLE NON RETENUE : il reste 900 Mo" in sortie and "JARVIS_VOIX_MOTEUR : Piper." in sortie and "JARVIS_VOIX_POSE : en place." in sortie
+    assert JV.etat()["moteur"] == "piper" and JV.etat()["service"] is True and "Vocal fabrique par Piper" in sortie
+
+
+def test_installer_moteur_piper_demande(pose, monkeypatch, capsys):
+    monkeypatch.setenv("MOTEUR", "piper")
+    monkeypatch.setattr(INST, "poser_pocket", lambda: 1 / 0)                                     # Estelle n'est meme pas tentee
+    assert INST.installer() == 0 and "non demandee (MOTEUR=piper)" in capsys.readouterr().out and JV.etat()["moteur"] == "piper"
+
+
+def test_installer_sans_service(pose, monkeypatch, capsys):
+    monkeypatch.setattr(INST, "poser_service_moteur", lambda: False)
+    assert INST.installer() == 0
+    sortie = capsys.readouterr().out
+    assert "sans le service de fabrication" in sortie and "ne sera PAS lu a voix haute" in sortie and JV.etat()["service"] is False
+    monkeypatch.setattr(INST, "poser_service_moteur", lambda: True)
+    monkeypatch.setattr(INST, "moteur_servi", lambda: (False, "", "aucun fichier fabrique"))
+    assert INST.installer() == 0 and "n'a rien fabrique" in capsys.readouterr().out and JV.etat()["service"] is False
+    monkeypatch.setattr(INST, "moteur_servi", lambda: (True, "piper", "45000 octets en 1.2 s"))
+    assert INST.installer() == 0
+    sortie = capsys.readouterr().out
+    assert "Estelle n'a pas parle a travers le service" in sortie and JV.etat()["service"] is True and JV.etat()["moteur"] == "pocket"
+
+
+def test_installer_refuse_un_ancien_module(pose, capsys):
+    ancien = (pose["bot"] / "jarvis_metiers.py").read_text(encoding="utf-8").replace("note AVANT la voix", "note")
+    (pose["bot"] / "jarvis_metiers.py").write_text(ancien, encoding="utf-8")
+    assert INST.installer() == 1 and "version qui va avec le service de fabrication" in capsys.readouterr().out and not JV.etat().get("pose")
+    os.remove(str(pose["bot"] / "jarvis_voix_moteur.py"))
+    assert INST.installer() == 1 and "introuvable" in capsys.readouterr().out
+
+
+def test_changer_de_voix_sans_reinstaller(pose, capsys):
+    assert INST.choisir("pocket") == 1 and "Estelle n'est pas installee" in capsys.readouterr().out
+    os.makedirs(os.path.join(JV.maison(), "venv_pocket", "bin"))
+    open(JV.python_pocket(), "w").close()
+    assert INST.choisir("pocket") == 0 and JV.moteur_choisi() == "pocket"
+    assert INST.choisir("piper") == 0 and JV.moteur_choisi() == "piper" and "JARVIS_VOIX_CHOIX : fait." in capsys.readouterr().out
+
+
+def test_poser_pocket_refuse_sans_memoire_ni_place(pose, monkeypatch):
+    import installer_openjarvis as IO
+    monkeypatch.setattr(IO, "_memoire_disponible_go", lambda: 0.9)
+    assert VRAI_POSER_POCKET() == (False, "il reste 921 Mo de memoire disponible, Estelle en demande 1400 pour etre chargee")
+    monkeypatch.setattr(IO, "_memoire_disponible_go", lambda: 3.0)
+    monkeypatch.setattr(IO, "_go_libres", lambda d: 1.2)
+    assert VRAI_POSER_POCKET() == (False, "il reste 1.2 Go de libre, il en faut 2.5 pour Estelle")
+    monkeypatch.setattr(IO, "_go_libres", lambda d: 9.0)
+    monkeypatch.setattr(IO, "trouver_uv", lambda: None)
+    monkeypatch.setattr(IO, "installer_uv", lambda: None)
+    assert VRAI_POSER_POCKET() == (False, "l'outil uv est introuvable")
+    assert not os.path.exists(os.path.join(JV.maison(), "venv_pocket"))                           # rien n'a ete commence
+
+
+def test_unite_du_moteur_et_interrupteurs(pose):
+    u = INST.texte_unite_moteur("ubuntu", "/home/ubuntu")
+    for attendu in ("User=ubuntu", "Environment=HOME=/home/ubuntu", "MemoryMax=1800M", "OOMPolicy=continue", "Nice=15", "Restart=on-failure",
+                    "jarvis_voix_moteur.py servir", "WorkingDirectory=" + str(pose["bot"])):
+        assert attendu in u
+    assert "TOKEN" not in u.upper() and "EnvironmentFile" not in u                               # le moteur ne recoit aucun secret
+    assert INST.interrupteurs_coupes() == []
+    (pose["bot"] / ".env").write_text("AUTRE=1\nJARVIS_VOIX_MATIN=0\n JARVIS_VOIX_CHAT = 1\n#JARVIS_VOIX=0\n", encoding="utf-8")
+    assert INST.interrupteurs_coupes() == ["JARVIS_VOIX_MATIN"]
