@@ -526,7 +526,7 @@ def test_essai_de_condition_sans_toucher_a_env_et_bilan(tmp_path, monkeypatch):
     texte = "\n".join(dits)
     assert "avant l'essai" in texte and "2 ouverture(s) ; 2 fermée(s) : 1 gagnante(s), total +1,00 EUR" in texte
     assert "pendant l'essai" in texte and "1 encore ouverte(s)" in texte and "1 refus ; 0 laissée(s) passer" in texte and "XUSDT".replace("USDT", "") in texte
-    assert "ne promet aucun gain" in texte and "50" not in texte.replace("+1,00", "")
+    assert "ne promet aucun gain" in texte and "50,00" not in texte        # "50,00" et non "50" : une heure affichee en xx:50 faisait echouer le test
     assert E.cmd_arreter(dire=dits.append) == 0 and st.hausse_hebdo("XUSDT", b1d=b)["signal"] is True
 
 
