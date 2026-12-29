@@ -61,3 +61,10 @@ agents_mille_etat/argent_monde/cles.json
 agents_mille_etat/argent_monde/cles.json.tmp
 kimi_carnet.jsonl
 kimi_carnet.jsonl.1
+# Jarvis lecteur d actualite (29/12/2026) : carnets et reglage propres a chaque machine
+jarvis_notes.json
+jarvis_notes.json.tmp
+jarvis_lecteur_reglage.json
+jarvis_lecteur_reglage.json.tmp
+jarvis_carnet.jsonl
+jarvis_lecteur.service
