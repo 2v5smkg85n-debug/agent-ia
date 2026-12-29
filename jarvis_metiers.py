@@ -17,7 +17,8 @@ LES SIX METIERS
                                 Jarvis ecrit la phrase. Rangee dans jarvis_lecons.json ; journal_erreurs.json n'est JAMAIS
                                 ecrit d'ici (le bot y ecrit, deux ecrivains s'ecraseraient).
   2. Resume du matin          : un message Telegram par jour (8 h, heure de Paris) envoye par le bot de Jarvis : etat,
-                                24 dernieres heures, refus, calendrier du jour, Kraken, journal, lecons.
+                                24 dernieres heures, refus, calendrier du jour, Kraken, journal, lecons. Si la voix
+                                est posee (jarvis_voix.py), une version courte suit en message vocal.
   3. Calendrier economique    : les publications a fort impact (dollar, euro). L'analyste recoit le FAIT (« publication
                                 dans 1 h 20 ») ; l'explication en mots simples est pour toi, dans le resume du matin.
   4. Annonces de Kraken       : page d'etat officielle (incidents en cours) et annonces de cotation. Les incidents vont en
@@ -943,7 +944,16 @@ def envoyer_telegram(texte, poster=None):
     return ok
 
 
-def matin(maintenant, poster=None, envoyer=None, force=False):
+def _vocal(texte):
+    """Le resume lu a voix haute apres le message ecrit, si la voix est posee (jarvis_voix.py). Ne leve jamais."""
+    try:
+        import jarvis_voix
+        return jarvis_voix.dire_matin(texte)
+    except Exception:
+        return "absente"
+
+
+def matin(maintenant, poster=None, envoyer=None, force=False, vocal=None):
     """Envoie le resume une fois par jour apres l'heure reglee. Rend 'envoye', 'pas l'heure', 'deja', 'coupe', 'sans telegram' ou 'echec'."""
     if not actif() or not _oui("JARVIS_MATIN"):
         return "coupe"
@@ -963,15 +973,26 @@ def matin(maintenant, poster=None, envoyer=None, force=False):
     d = etat()
     d["matin"] = {"jour": jour, "envoye": parti, "t": maintenant,
                   "essais": (int(m.get("essais") or 0) if m.get("jour") == jour else 0) + 1}
+    if parti and (vocal or envoyer is None):      # la voix vient apres l'ecrit, jamais a sa place
+        try:
+            d["matin"]["vocal"] = str((vocal or _vocal)(texte))[:40]
+        except Exception:
+            d["matin"]["vocal"] = "erreur"
     _sauver(d)
     return "envoye" if parti else "echec"
 
 
-def essai_matin(maintenant=None, poster=None, envoyer=None):
+def essai_matin(maintenant=None, poster=None, envoyer=None, vocal=None):
     """Envoie tout de suite un resume marque ESSAI, sans compter pour celui du jour. True s'il est parti."""
     maintenant = time.time() if maintenant is None else maintenant
     texte = "ESSAI DE POSE — c'est ici que le résumé arrivera chaque matin.\n\n" + texte_matin(maintenant, poster)
-    return bool((envoyer or envoyer_telegram)(texte[:3900]))
+    parti = bool((envoyer or envoyer_telegram)(texte[:3900]))
+    if parti and (vocal or envoyer is None):
+        try:
+            (vocal or _vocal)(texte)
+        except Exception:
+            pass
+    return parti
 
 
 # ------------------------------------------------------------------ la boucle (appelee par jarvis_lecteur.boucle)
@@ -1017,7 +1038,8 @@ def texte_etat(maintenant=None):
                   sum(1 for x in lec.values() if x.get("texte")), len(trades_sans_lecon()), "" if _oui("JARVIS_LECONS") else " (metier coupe)"),
               "2. Resume du matin : %s ; dernier %s%s." % (
                   ("%d h, heure de Paris" % jl._entier("JARVIS_MATIN_HEURE", 8, 0, 23)) if _oui("JARVIS_MATIN") else "coupe",
-                  quand(m.get("t")), "" if not m else (" (parti)" if m.get("envoye") else " (PAS parti)")),
+                  quand(m.get("t")), "" if not m else ((" (parti%s)" % ((", vocal : " + str(m["vocal"])) if m.get("vocal") not in (None, "absente", "coupe") else ""))
+                                                       if m.get("envoye") else " (PAS parti)")),
               "   Telegram de Jarvis : " + ("branche" if all(_telegram()) else "pas branche, le resume ne peut pas partir") + ".",
               "3. Calendrier : lu %s, %d publications a fort impact dans les 24 h." % (quand(c.get("t")), len(evenements(maintenant, 0, 86400, d))),
               "4. Kraken : etat lu %s, %d incident(s) en cours, %d annonce(s) de cotation en memoire." % (

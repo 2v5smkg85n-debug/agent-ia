@@ -75,3 +75,7 @@ jarvis_metiers.json.tmp
 jarvis_lecons.json
 jarvis_lecons.json.tmp
 10-fiche-jarvis.conf
+
+# voix de Jarvis (29/12/2026) : reglage ecrit sur le VPS
+jarvis_voix.json
+jarvis_voix.json.tmp
